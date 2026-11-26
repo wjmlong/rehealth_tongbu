@@ -29,6 +29,11 @@ final class TelemetryRecordReader {
         return value == null ? defaultValue : number(value, keys[0]).intValue();
     }
 
+    static Integer optionalInteger(Map<String, Object> record, String... keys) {
+        Object value = value(record, keys);
+        return value == null ? null : number(value, keys[0]).intValue();
+    }
+
     static Double optionalDouble(Map<String, Object> record, String... keys) {
         Object value = value(record, keys);
         return value == null ? null : number(value, keys[0]).doubleValue();

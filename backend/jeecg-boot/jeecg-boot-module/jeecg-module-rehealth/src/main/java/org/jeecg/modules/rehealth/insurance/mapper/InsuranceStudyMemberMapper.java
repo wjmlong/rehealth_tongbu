@@ -38,10 +38,10 @@ public interface InsuranceStudyMemberMapper extends BaseMapper<InsuranceStudyMem
              AND p.status = 'active'
              AND (#{periodEnd} IS NULL OR p.effective_on IS NULL OR p.effective_on <= #{periodEnd})
              AND (#{periodStart} IS NULL OR p.expires_on IS NULL OR p.expires_on >= #{periodStart})
-            LEFT JOIN rehealth_patient_profile profile ON profile.user_id = s.rehealth_user_id
+            LEFT JOIN rehealth_patient_profile profile ON profile.user_id = s.rehealth_user_id COLLATE utf8mb4_0900_ai_ci
             LEFT JOIN rehealth_cvd_risk_result risk ON risk.id = (
                 SELECT candidate.id FROM rehealth_cvd_risk_result candidate
-                WHERE candidate.user_id = s.rehealth_user_id AND candidate.is_mock = 0
+                WHERE candidate.user_id = s.rehealth_user_id COLLATE utf8mb4_0900_ai_ci AND candidate.is_mock = 0
                   AND (#{periodStart} IS NULL OR DATE(candidate.evaluated_at) <= #{periodStart})
                 ORDER BY candidate.evaluated_at DESC, candidate.id DESC LIMIT 1
             )

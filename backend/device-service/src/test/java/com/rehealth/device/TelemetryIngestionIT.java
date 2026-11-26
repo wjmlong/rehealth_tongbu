@@ -129,6 +129,7 @@ class TelemetryIngestionIT {
         assertEquals("measurement-1", response.measurements.get(0).id);
         assertEquals(1, response.sleepSessions.size());
         assertEquals("sleep-1", response.sleepSessions.get(0).id);
+        assertEquals(480, response.sleepSessions.get(0).totalSleepMinutes);
         assertEquals(1, response.activities.size());
         assertEquals("activity-1", response.activities.get(0).id);
     }
@@ -321,6 +322,7 @@ class TelemetryIngestionIT {
         sleep.awakeMinutes = 20;
         sleep.remMinutes = 80;
         sleep.interruptionMinutes = 10;
+        sleep.totalSleepMinutes = 480;
         sleep.source = "MRD";
         request.sleepSessions.add(sleep);
 

@@ -149,4 +149,29 @@ class WechatAppLoginServiceTest {
         assertEquals("user-2", result.getJSONObject("userInfo").getString("id"));
         verify(valueOperations).set(anyString(), anyString(), any(Long.class), eq(TimeUnit.SECONDS));
     }
+
+    @Test
+    void rejectsFrozenExistingWechatUser() {
+        SysUser frozen = new SysUser();
+        frozen.setId("user-frozen");
+        frozen.setUsername("openid-code-3");
+        frozen.setPassword("encrypted");
+        frozen.setStatus(2);
+
+        SysThirdAccount bound = new SysThirdAccount();
+        bound.setId("account-3");
+        bound.setThirdType("wechat_app");
+        bound.setThirdUserUuid("openid-code-3");
+        bound.setThirdUserId("openid-code-3");
+        bound.setSysUserId("user-frozen");
+
+        when(thirdAccountService.list(any(Wrapper.class))).thenReturn(List.of(bound));
+        when(sysUserService.getById("user-frozen")).thenReturn(frozen);
+
+        JSONObject result = service.login("code-3");
+
+        assertFalse(result.getBoolean("success"));
+        assertEquals("账号已冻结或已注销", result.getString("message"));
+        verify(valueOperations, never()).set(anyString(), anyString(), any(Long.class), eq(TimeUnit.SECONDS));
+    }
 }

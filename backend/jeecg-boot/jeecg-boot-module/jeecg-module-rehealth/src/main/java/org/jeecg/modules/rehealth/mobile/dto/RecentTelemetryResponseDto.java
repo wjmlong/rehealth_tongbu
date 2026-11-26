@@ -32,6 +32,7 @@ public class RecentTelemetryResponseDto {
         public Integer awakeMinutes;
         public Integer remMinutes;
         public Integer interruptionMinutes;
+        public Integer totalSleepMinutes;
         public String source;
     }
 

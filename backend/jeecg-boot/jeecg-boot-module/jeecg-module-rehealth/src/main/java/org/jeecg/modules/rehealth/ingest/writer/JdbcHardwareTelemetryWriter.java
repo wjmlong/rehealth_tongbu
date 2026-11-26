@@ -149,8 +149,8 @@ public class JdbcHardwareTelemetryWriter implements HardwareTelemetryWriter {
                     INSERT INTO hardware_sleep_session (
                         id, upload_batch_id, client_record_id, user_id, device_id,
                         started_at, ended_at, deep_minutes, light_minutes, awake_minutes,
-                        rem_minutes, interruption_minutes, source, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        rem_minutes, interruption_minutes, total_sleep_minutes, source, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     UUID.randomUUID().toString(), uploadBatchId,
                     TelemetryRecordReader.optionalString(record, "id"), request.userId, request.deviceId,
@@ -161,6 +161,7 @@ public class JdbcHardwareTelemetryWriter implements HardwareTelemetryWriter {
                     TelemetryRecordReader.integerOrDefault(record, 0, "awakeMinutes", "awake_minutes"),
                     TelemetryRecordReader.integerOrDefault(record, 0, "remMinutes", "rem_minutes"),
                     TelemetryRecordReader.integerOrDefault(record, 0, "interruptionMinutes", "interruption_minutes"),
+                    TelemetryRecordReader.optionalInteger(record, "totalSleepMinutes", "total_sleep_minutes"),
                     TelemetryRecordReader.optionalString(record, "source"), now
             );
         }

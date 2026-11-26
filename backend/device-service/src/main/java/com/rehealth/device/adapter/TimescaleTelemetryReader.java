@@ -58,7 +58,7 @@ public class TimescaleTelemetryReader implements TelemetryReadPort {
     private static final String SLEEP_SQL = """
             SELECT source_record_id, started_at, ended_at, deep_minutes,
                    light_minutes, awake_minutes, rem_minutes,
-                   interruption_minutes, source
+                   interruption_minutes, total_sleep_minutes, source
             FROM hardware_sleep_session
             WHERE tenant_id = ? AND user_id = ? AND device_id = ?
             ORDER BY started_at DESC
@@ -84,7 +84,10 @@ public class TimescaleTelemetryReader implements TelemetryReadPort {
               AND started_at >= ? AND started_at < ?
             """;
     private static final String TODAY_SLEEP_SQL = """
-            SELECT round(extract(epoch FROM (ended_at - started_at)) / 60.0)::integer AS sleep_minutes,
+            SELECT COALESCE(
+                       NULLIF(total_sleep_minutes, 0),
+                       round(extract(epoch FROM (ended_at - started_at)) / 60.0)::integer
+                   ) AS sleep_minutes,
                    ended_at
             FROM hardware_sleep_session
             WHERE tenant_id = ? AND user_id = ?
@@ -154,10 +157,18 @@ public class TimescaleTelemetryReader implements TelemetryReadPort {
               AND started_at >= ? AND started_at < ?
             """;
     private static final String SLEEP_CHANGE_SQL = """
-            SELECT avg(extract(epoch FROM (ended_at - started_at)) / 60.0)
-                       FILTER (WHERE ended_at >= ?) AS recent_average,
-                   avg(extract(epoch FROM (ended_at - started_at)) / 60.0)
-                       FILTER (WHERE ended_at >= ? AND ended_at < ?) AS previous_average,
+            SELECT avg(
+                       COALESCE(
+                           NULLIF(total_sleep_minutes, 0)::double precision,
+                           extract(epoch FROM (ended_at - started_at)) / 60.0
+                       )
+                   ) FILTER (WHERE ended_at >= ?) AS recent_average,
+                   avg(
+                       COALESCE(
+                           NULLIF(total_sleep_minutes, 0)::double precision,
+                           extract(epoch FROM (ended_at - started_at)) / 60.0
+                       )
+                   ) FILTER (WHERE ended_at >= ? AND ended_at < ?) AS previous_average,
                    count(*) FILTER (WHERE ended_at >= ?) AS recent_count,
                    count(*) FILTER (WHERE ended_at >= ? AND ended_at < ?) AS previous_count
             FROM hardware_sleep_session
@@ -593,6 +604,7 @@ public class TimescaleTelemetryReader implements TelemetryReadPort {
         record.awakeMinutes = integer(result, "awake_minutes");
         record.remMinutes = integer(result, "rem_minutes");
         record.interruptionMinutes = integer(result, "interruption_minutes");
+        record.totalSleepMinutes = integer(result, "total_sleep_minutes");
         record.source = result.getString("source");
         return record;
     }

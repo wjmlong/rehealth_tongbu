@@ -91,6 +91,21 @@ public class WechatAppLoginServiceImpl implements IWechatAppLoginService {
             result.put("message", "微信登录失败：无法创建或获取用户");
             return result;
         }
+        if (CommonConstant.DEL_FLAG_1.equals(sysUser.getDelFlag())
+                || CommonConstant.USER_FREEZE.equals(sysUser.getStatus())) {
+            result.put("success", false);
+            result.put("message", "账号已冻结或已注销");
+            return result;
+        }
+        org.jeecg.common.api.vo.Result<?> effective = sysUserService.checkUserIsEffective(sysUser);
+        if (effective != null && !effective.isSuccess()) {
+            result.put("success", false);
+            result.put(
+                    "message",
+                    oConvertUtils.isNotEmpty(effective.getMessage()) ? effective.getMessage() : "账号不可用"
+            );
+            return result;
+        }
 
         // 3. 签发 APP token（与 mLogin / 小程序登录一致）
         String token = JwtUtil.sign(sysUser.getUsername(), sysUser.getPassword(), CommonConstant.CLIENT_TYPE_APP);

@@ -53,7 +53,7 @@ public class JdbcHardwareTelemetryQuery implements HardwareTelemetryQuery {
         response.sleepSessions = jdbcTemplate.query("""
                         SELECT COALESCE(client_record_id, id) AS source_record_id,
                                device_id, started_at, ended_at, deep_minutes, light_minutes,
-                               awake_minutes, rem_minutes, interruption_minutes, source
+                               awake_minutes, rem_minutes, interruption_minutes, total_sleep_minutes, source
                         FROM hardware_sleep_session
                         WHERE user_id = ?
                         ORDER BY started_at DESC, id DESC
@@ -70,6 +70,7 @@ public class JdbcHardwareTelemetryQuery implements HardwareTelemetryQuery {
                     item.awakeMinutes = resultSet.getInt("awake_minutes");
                     item.remMinutes = resultSet.getInt("rem_minutes");
                     item.interruptionMinutes = resultSet.getInt("interruption_minutes");
+                    item.totalSleepMinutes = nullableInteger(resultSet, "total_sleep_minutes");
                     item.source = resultSet.getString("source");
                     return item;
                 }, userId, boundedLimit);
@@ -107,6 +108,11 @@ public class JdbcHardwareTelemetryQuery implements HardwareTelemetryQuery {
 
     private Double nullableDouble(java.sql.ResultSet resultSet, String column) throws java.sql.SQLException {
         double value = resultSet.getDouble(column);
+        return resultSet.wasNull() ? null : value;
+    }
+
+    private Integer nullableInteger(java.sql.ResultSet resultSet, String column) throws java.sql.SQLException {
+        int value = resultSet.getInt(column);
         return resultSet.wasNull() ? null : value;
     }
 }

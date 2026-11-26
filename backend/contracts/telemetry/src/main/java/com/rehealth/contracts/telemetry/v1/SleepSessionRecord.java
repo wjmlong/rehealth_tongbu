@@ -11,5 +11,6 @@ public final class SleepSessionRecord extends TelemetryRecord {
     @JsonAlias("awake_minutes") public Integer awakeMinutes;
     @JsonAlias("rem_minutes") public Integer remMinutes;
     @JsonAlias("interruption_minutes") public Integer interruptionMinutes;
+    @JsonAlias("total_sleep_minutes") public Integer totalSleepMinutes;
     public String source;
 }

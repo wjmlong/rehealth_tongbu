@@ -68,15 +68,15 @@ final class TimescaleRecordWriter {
                               id, upload_batch_id, tenant_id, user_id, device_id,
                               source_record_id, started_at, ended_at, deep_minutes,
                               light_minutes, awake_minutes, rem_minutes,
-                              interruption_minutes, source
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              interruption_minutes, total_sleep_minutes, source
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                     UUID.randomUUID(), batchId, claims.tenantId(), claims.userId(), claims.deviceId(),
                     payloads.sourceId(record.id, request.batchId, "sleep", index),
                     payloads.timestamp(record.startedAt), payloads.timestamp(record.endedAt),
                     payloads.value(record.deepMinutes), payloads.value(record.lightMinutes),
                     payloads.value(record.awakeMinutes), payloads.value(record.remMinutes),
-                    payloads.value(record.interruptionMinutes), record.source);
+                    payloads.value(record.interruptionMinutes), record.totalSleepMinutes, record.source);
         }
     }
 

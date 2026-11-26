@@ -50,6 +50,10 @@ class MobileAccountBindPhoneServiceTest {
         assertFalse(result.isSuccess());
         assertEquals("请输入正确的手机号", result.getMessage());
         verify(registrationSmsState, never()).allowSend(anyString(), anyString());
+
+        Result<String> badPrefix = service.sendCode(USER_ID, "12800138000", "1.2.3.4");
+        assertFalse(badPrefix.isSuccess());
+        assertEquals("请输入正确的手机号", badPrefix.getMessage());
     }
 
     @Test

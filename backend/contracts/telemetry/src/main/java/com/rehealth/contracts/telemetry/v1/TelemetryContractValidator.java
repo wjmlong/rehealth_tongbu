@@ -96,6 +96,7 @@ public final class TelemetryContractValidator {
             requireNonNegative(errors, record.awakeMinutes, path + ".awakeMinutes");
             requireNonNegative(errors, record.remMinutes, path + ".remMinutes");
             requireNonNegative(errors, record.interruptionMinutes, path + ".interruptionMinutes");
+            requireNonNegative(errors, record.totalSleepMinutes, path + ".totalSleepMinutes");
             rejectRawExtensions(errors, record, path);
         }
     }

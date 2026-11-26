@@ -127,6 +127,12 @@ class AliyunSmsVerificationServiceTest {
         assertEquals(providerException, exception.getCause());
     }
 
+    @Test
+    void rejectsBlankPhoneOrCodeBeforeCallingProvider() {
+        assertThrows(SmsVerificationException.class, () -> service.sendRegistrationCode(" ", "out-1"));
+        assertThrows(SmsVerificationException.class, () -> service.checkRegistrationCode("13800138000", "", "out-1"));
+    }
+
     private static CheckSmsVerifyCodeResponse checkResponse(String verifyResult) {
         CheckSmsVerifyCodeResponseBody.CheckSmsVerifyCodeResponseBodyModel model =
                 new CheckSmsVerifyCodeResponseBody.CheckSmsVerifyCodeResponseBodyModel()

@@ -1181,11 +1181,16 @@ public class SysUserController {
 	 * @return
 	 */
 	@PostMapping("/register")
-	public Result<JSONObject> userRegister(@RequestBody JSONObject jsonObject, SysUser user) {
+	public Result<JSONObject> userRegister(@RequestBody(required = false) JSONObject jsonObject, SysUser user) {
+		Result<JSONObject> invalid = new Result<>();
+		if (jsonObject == null) {
+			invalid.setMessage("请求参数不能为空");
+			invalid.setSuccess(false);
+			return invalid;
+		}
 		String phone = jsonObject.getString("phone");
 		String smscode = jsonObject.getString("smscode");
-		Result<JSONObject> invalid = new Result<>();
-		if (oConvertUtils.isEmpty(phone) || !phone.matches("^1\\d{10}$")) {
+		if (oConvertUtils.isEmpty(phone) || !phone.matches("^1[3-9]\\d{9}$")) {
 			invalid.setMessage("请输入正确的手机号");
 			invalid.setSuccess(false);
 			return invalid;

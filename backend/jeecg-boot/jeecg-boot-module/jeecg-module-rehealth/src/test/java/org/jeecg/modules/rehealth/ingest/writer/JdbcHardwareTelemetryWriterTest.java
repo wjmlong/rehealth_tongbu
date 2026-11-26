@@ -30,7 +30,8 @@ class JdbcHardwareTelemetryWriterTest {
         dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:hardware-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         new ResourceDatabasePopulator(
-                new ClassPathResource("db/hardware/mysql/V1__create_hardware_telemetry_tables.sql")
+                new ClassPathResource("db/hardware/mysql/V1__create_hardware_telemetry_tables.sql"),
+                new ClassPathResource("db/hardware/mysql/V2__add_sleep_total_minutes.sql")
         ).execute(dataSource);
         jdbcTemplate = new JdbcTemplate(dataSource);
         writer = new JdbcHardwareTelemetryWriter(
@@ -118,6 +119,7 @@ class JdbcHardwareTelemetryWriterTest {
                 "awakeMinutes", 5,
                 "remMinutes", 10,
                 "interruptionMinutes", 2,
+                "totalSleepMinutes", 60,
                 "source", "MRD"
         ));
         request.activitySessions.add(Map.ofEntries(

@@ -73,4 +73,13 @@ class RegistrationSmsStateTest {
         assertEquals("dypns", session.provider());
         assertEquals("out-1", session.outId());
     }
+
+    @Test
+    void handlesNullClientIpAndBlankPhoneSafely() {
+        when(values.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        when(redisTemplate.execute(any(), any(), anyString())).thenReturn(1L);
+
+        assertFalse(state.allowSend("", "127.0.0.1"));
+        assertTrue(state.allowSend("13800138000", null));
+    }
 }

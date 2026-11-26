@@ -28,7 +28,8 @@ class JdbcHardwareTelemetryQueryTest {
         JdbcDataSource dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:hardware-query-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         new ResourceDatabasePopulator(
-                new ClassPathResource("db/hardware/mysql/V1__create_hardware_telemetry_tables.sql")
+                new ClassPathResource("db/hardware/mysql/V1__create_hardware_telemetry_tables.sql"),
+                new ClassPathResource("db/hardware/mysql/V2__add_sleep_total_minutes.sql")
         ).execute(dataSource);
         JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
         writer = new JdbcHardwareTelemetryWriter(
@@ -53,6 +54,45 @@ class JdbcHardwareTelemetryQueryTest {
         assertEquals("user-a", response.userId);
         assertTrue(response.sleepSessions.isEmpty());
         assertTrue(response.activities.isEmpty());
+    }
+
+    @Test
+    void returnsPersistedTotalSleepMinutesWhenPresentAndNullWhenAbsent() {
+        TelemetryBatchRequestDto withTotal = batch("user-a", "batch-sleep-total", 1_720_000_001_000L, 70);
+        withTotal.sleepSessions.add(Map.of(
+                "id", "sleep-with-total",
+                "startedAt", 1_720_000_000_000L,
+                "endedAt", 1_720_028_800_000L,
+                "deepMinutes", 80,
+                "lightMinutes", 300,
+                "awakeMinutes", 20,
+                "remMinutes", 80,
+                "interruptionMinutes", 10,
+                "totalSleepMinutes", 460,
+                "source", "HBAND"
+        ));
+        TelemetryBatchRequestDto withoutTotal = batch("user-a", "batch-sleep-null", 1_720_000_002_000L, 71);
+        withoutTotal.sleepSessions.add(Map.of(
+                "id", "sleep-without-total",
+                "startedAt", 1_720_100_000_000L,
+                "endedAt", 1_720_120_000_000L,
+                "deepMinutes", 60,
+                "lightMinutes", 200,
+                "awakeMinutes", 10,
+                "remMinutes", 50,
+                "interruptionMinutes", 5,
+                "source", "MRD"
+        ));
+        writer.write(withTotal);
+        writer.write(withoutTotal);
+
+        RecentTelemetryResponseDto response = query.recentForUser("user-a", 10);
+
+        assertEquals(2, response.sleepSessions.size());
+        assertEquals("sleep-without-total", response.sleepSessions.get(0).id);
+        assertEquals(null, response.sleepSessions.get(0).totalSleepMinutes);
+        assertEquals("sleep-with-total", response.sleepSessions.get(1).id);
+        assertEquals(460, response.sleepSessions.get(1).totalSleepMinutes);
     }
 
     private TelemetryBatchRequestDto batch(String userId, String batchId, long measuredAt, int value) {
