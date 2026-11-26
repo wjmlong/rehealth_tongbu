@@ -7,6 +7,11 @@
 
 下文旧版 Jeecg/MySQL E2.1 Schema 仅作为历史回滚背景保留。遥测切换获批后，Device Service 拥有 `hardware_db`，并应用 `device-service/src/main/resources/db/migration/timescale/` 下的 Flyway 迁移。Jeecg 和模型代码通过已认证的 Device Service API 读取硬件事实，不直接查询或关联 TimescaleDB。
 
+TimescaleDB V5（`V5__add_sleep_total_minutes.sql`）：
+
+- 向 `hardware_sleep_session` 增加可空 `total_sleep_minutes integer` 及非负约束 `ck_hardware_sleep_total_minutes`（`total_sleep_minutes IS NULL OR total_sleep_minutes >= 0`），用于无损保存端侧权威总睡眠时长并在 `/measurements/recent` 回填返回。
+- 旧版 MySQL 硬件兼容库同步新增 `V2__add_sleep_total_minutes.sql`（`ADD COLUMN total_sleep_minutes INT NULL AFTER interruption_minutes`）。
+
 TimescaleDB V4 只新增内容：
 
 - 向 `hardware_upload_batch` 增加 `diet_record_count`；

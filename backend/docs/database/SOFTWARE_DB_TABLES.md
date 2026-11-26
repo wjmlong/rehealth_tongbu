@@ -2,6 +2,7 @@
 
 > 本文件由 `tools/generate_database_schema_docs.py` 根据只读结构元数据生成。
 > 不包含数据库账号、密码、业务行内容或原始健康数据。
+> 2026-11-27 增量注记：MySQL 已追加 `software-V20260827.1`（为 5 张保险表补齐 `PRIMARY KEY (id)`、统一 `insured_subject_ref`/`subject_ref` 为 `ascii/ascii_bin`、补建 3 个查询索引并幂等预置 `third_role`）以及旧 MySQL 硬件兼容表 `V2__add_sleep_total_minutes.sql`；待连接迁移后运行库重新执行 `tools/generate_database_schema_docs.py` 刷新本附录。
 
 结构来自运行中的 `rehealth_software`（MySQL 8.4.6）information_schema，共 194 张基础表。InnoDB 行数为当前本地实例估算。
 

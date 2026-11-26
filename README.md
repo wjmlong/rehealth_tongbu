@@ -495,7 +495,7 @@ python backend/qa/rehealth_stack_gate.py topology `
 - Android 已有 MRD/RWFit/HBand 单一有效 Provider 路由；RWFit 的具体型号、固件、HRV
   单位和长时间采集仍待真机确认；HBand 的扫描、认证、画像同步、数据准确性和后台
   稳定性仍待完整真机验证；不支持多设备同时连接或数据融合。
-- 本地遥测与上传队列仍需进一步按用户和设备隔离，并改成完整增量同步。
+- 本地遥测、上传队列、RHI/RDI 与登录/个人/数据页面已按登录用户与设备隔离，`RingCloudRepository` 已实现 30 天增量分批上传与 `totalSleepMinutes` 回填保留；仍待完成物理设备长时间稳定性和端到端真机 QA。
 - Kafka 当前主要承载持久化/质量事件和运营投影，云端连续 Feature Pipeline 尚未实现。
 - 独立 IoT 设备直连所需的 MQTT、mTLS、设备证书、激活和吊销体系尚未实现。
 - 生产容量、故障转移、备份恢复和长时间硬件压力测试仍需专项验收。

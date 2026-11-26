@@ -59,8 +59,9 @@ The order exactly matches Android C1 and backend E1. Optional lab values remain 
 
 ## Artifact Policy
 
-- Canonical deployment names are `rehealth_cvd_catboost.pkl`, `feature_cols.pkl`, and `model_meta_v2.json`.
-- Historical aliases `rehealth_v2_final.pkl`, `feature_cols_v2.pkl`, and `model_metadata.json` remain loader-compatible.
+- Canonical deployment names are `rehealth_cvd_catboost.pkl`, `feature_cols.pkl`, and `model_meta_v2.json` (plus optional `cat_cols.pkl` / `cat_cols_v2.pkl` for direct `CatBoostClassifier` categorical columns).
+- Historical aliases `rehealth_v2_final.pkl`, `feature_cols_v2.pkl`, `cat_cols_v2.pkl`, and `model_metadata.json` remain loader-compatible.
+- Use `python scripts/sync_local_artifacts.py` inside `model-service/` to copy and SHA-256 verify `rehealth_v2_final.pkl`, `feature_cols_v2.pkl`, `cat_cols_v2.pkl`, and `model_meta_v2.json` into gitignored `model-service/models/` without committing binaries.
 - Model binaries and serialized feature-order files must not be committed without explicit approval.
 - Artifacts must come from the reviewed training pipeline and stay under the configured local artifact root.
 - Joblib/pickle-compatible loading can execute code. Never load an untrusted artifact.

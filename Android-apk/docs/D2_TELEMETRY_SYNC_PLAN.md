@@ -1,6 +1,6 @@
 # D2 Telemetry Sync Status and Remaining QA
 
-Status: implemented software path; updated 2026-08-21.
+Status: implemented software path; updated 2026-11-27.
 
 ## Implemented
 
@@ -101,7 +101,10 @@ Status: implemented software path; updated 2026-08-21.
   service, or trigger an immediate ring collection. This restores the device connection without
   repeating the long measurement step every time an older user reopens the app. The same device
   page can explicitly stop collection, and logout still stops it.
-- 2026-08-23 隔离与队列强化：Room v20 为通用上传队列 `sync_upload_queue` 增加
+- 2026-11-27 后台恢复与多日增量同步强化：
+  - `RingForegroundService` 采集协程切至 `Dispatchers.IO`，并使用 `ServiceCompat.startForeground`（API 29+ 显式声明 `FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE`）与 `context.stopService` 停止；捕获 `ForegroundServiceStartNotAllowedException`/`SecurityException` 时**不再清除** `RingBackgroundCollectionSettings.isActive`，并由 `RingBackgroundRecoveryWorker` 按 `StartAttemptOutcome` 对系统后台限制返回 `Result.retry()`、对非 BLE 或缺权限返回 `Result.success()`。
+  - 新增非 BLE 绑定（`VIOMI_CLOUD`/`CLOUD`）立即自停、`intervalMs <= 0`/时钟回拨/未来时间戳单调保护，以及在 `Mrd`/`RwFit`/`Viomi` 与服务入口校验 `boundToCurrentUser()`；`SyncRepository` 在完成/重试/死信转换时重置 `claimTime = null`。
+  - `RingCloudRepository.enqueueLatestTelemetry()` 通过 `buildIncrementalTelemetryBatches()` 升级为 30 天 owner+vendor+device 作用域多日增量分批（按 1,000 条切片，按本地日去重睡眠/活动，结合待上传队列指纹与作用域水位线避免 5 分钟轮次重复上传历史），并携带 `totalSleepMinutes`；`/measurements/recent` 回填映射并保留 `totalSleepMinutes`，当本地已存在精确 `(startedAt, endedAt)` 睡眠记录时不重复写入 `cloud-sleep-` 行。
   `owner_user_id` 与 in-flight `claim_time` 抢占（Worker 先原子认领再上传，崩溃遗留行 10 分钟
   租约后回收；周期任务与“立即上传”不再并发重发同一批次），所有入队按当前登录用户盖章、所有
   pending 读取按 owner 过滤；通用队列 transient 重试改为 10 次封顶后进入 `dead_letter`；

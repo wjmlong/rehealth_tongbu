@@ -62,11 +62,11 @@ http://localhost:8080/jeecg-boot/rehealth/mobile
 | `POST` | `/rehealth/mobile/viomi/bind` | 使用服务端云米账号验证 IMEI，并持久化哈希后的 ReHealth 绑定。 |
 | `POST` | `/rehealth/mobile/viomi/sync` | 在最长 31 天的 Epoch 毫秒时间窗内拉取心率、血压和血氧历史；将无偏移量的厂商时间戳按 Asia/Shanghai 解释，拒绝无效生理值，通过硬件接入完成持久化后返回规范化记录。 |
 | `POST` | `/rehealth/mobile/measurements/batch` | 经 Gateway 路由的 Device Service 权威端校验 `telemetry-v2`，并在事务中将测量、睡眠、活动和饮食记录写入 TimescaleDB；重复重试返回现有收据。 |
-| `GET` | `/rehealth/mobile/measurements/recent?limit=50` | 只读取当前认证用户最新的规范化测量、睡眠和活动记录；`limit` 被限制在 1–200，且绝不返回原始信号载荷。规范化记录包含稳定的来源记录 `id`，使 Android 登录后能幂等恢复到 Room。 |
+| `GET` | `/rehealth/mobile/measurements/recent?limit=50` | 只读取当前认证用户最新的规范化测量、睡眠和活动记录；`limit` 被限制在 1–200，且绝不返回原始信号载荷。规范化记录包含稳定的来源记录 `id`（睡眠会话同时透传可选非负 `totalSleepMinutes`），使 Android 登录后能幂等恢复到 Room。 |
 | `POST` | `/rehealth/mobile/features/evaluate` | 调用 model-service 的 `POST /v1/cvd/risk/evaluate`；不可用时返回受控错误；将 M1 引入的治理跟踪块 `model_trace` 从 model-service 透传到 Android 客户端，该字段可空；详见 `model-service/docs/MODEL_REGISTRY.md`。 |
 | `POST` | `/rehealth/mobile/rhi/evaluate-series` | 认证的 RHI 预览。接受 1–120 个有序的 RHI v2 每日请求，依次调用 `model-service POST /v2/rhi/evaluate`，并返回数量相同且顺序一致的评估结果。它不持久化权威 RHI 快照。 |
 | `POST` | `/rehealth/mobile/rhi/daily-snapshot` | 接收 Android App 本地计算并供管理平台使用的 RHI 每日快照。请求体为 `RhiDailySnapshotBatchDto`：一个 `userId` 和一个 `RhiDailyIndexDto` 列表；每项包含当日总分、领域分数、特征快照和数据质量快照。后端按 `(user_id, scored_on)` 新增或更新，并返回 `{accepted, persisted, status}`。这是为管理端 RHI 视图提供数据的权威上传路径；`rhi/evaluate-series` 仍是独立的远程复算通道，不写入该存储。 |
-| `POST` | `/rehealth/mobile/rdi/daily-snapshot` | 接收认证 Android App 在 Room 落库后排队上传的 RDI 每日快照。请求体包含 `userId`、日级总分、置信度、状态、Mock 标记、算法版本和结构化贡献项；后端从认证上下文确认数据归属，按 `(user_id, scored_on)` 幂等更新快照并原子替换贡献项。只接收管理端展示所需的聚合值，不接收原始遥测或自由文本证据。 |
+| `POST` | `/rehealth/mobile/rdi/daily-snapshot` | 接收认证 Android App 在 Room 落库后排队上传的 RDI 每日快照。请求体包含 `userId`、日级总分、置信度、状态、Mock 标记、算法版本和结构化贡献项；后端从认证上下文确认数据归属，按 `(user_id, scored_on)` 幂等更新快照并原子替换贡献项（请求体中存在重复 `factor_code` 时以 `400` 拒绝而非 500）。只接收管理端展示所需的聚合值，不接收原始遥测或自由文本证据。 |
 | `GET` | `/rehealth/mobile/risk/latest` | 读取当前认证用户最新的已持久化风险。 |
 | `GET` | `/rehealth/mobile/risk/history?limit=90` | 读取当前认证用户有界的已持久化 CVD 风险历史，用于趋势展示；`limit` 被限制在 2–365。 |
 | `POST` | `/rehealth/mobile/interventions/generate` | 忽略客户端拥有的健康上下文，重新加载档案、访谈、最新风险及按租户限定的 Device Service 遥测上下文，通过 LangChain4j 生成结构化行动，再持久化版本化 JSON 计划。 |
@@ -83,6 +83,9 @@ http://localhost:8080/jeecg-boot/rehealth/mobile
 | `POST` | `/rehealth/mobile/attribution/events` | 通过认证代理到 PIAS `POST /api/pias/v2/attribute/individual`；`software_db` 启用时，在当前用户下持久化请求和结果。 |
 | `POST` | `/rehealth/mobile/agent/messages` | 认证的健康助手代理；后端组装已持久化的用户上下文、执行限流，并默认使用 Java LangChain4j。Provider 凭据绝不进入 APK。 |
 | `GET` | `/rehealth/mobile/agent/conversations/latest` | 读取当前用户+租户隔离的最新会话（含消息历史），登录后恢复本机/服务端最新会话。 |
+| `POST` | `/rehealth/mobile/insurance/assignments/scan` | 扫描员工二维码创建一次性扫码关联会话并返回脱敏预览。 |
+| `POST` | `/rehealth/mobile/insurance/assignments/scan/{sessionId}/confirm` | 确认待处理的扫码关联会话并建立/替换当前服务关系（已同步至 `rehealth-mobile-v1.openapi.json`）。 |
+| `POST` | `/rehealth/mobile/insurance/assignments/scan/{sessionId}/cancel` | 取消待处理的扫码关联会话（已同步至 `rehealth-mobile-v1.openapi.json`）。 |
 
 云米平台主动上报回调 `POST /rehealth/viomi/report`（`@IgnoreAuth`，JWT HS256 验签）
 不属于移动端点，契约见 `HARDWARE_INGEST_ARCHITECTURE.md` 的“云米适配器”一节。

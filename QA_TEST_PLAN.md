@@ -10,7 +10,7 @@
 6. With network or hardware persistence unavailable, no new Viomi Room record is written; retry succeeds after recovery.
 7. Verify `viomi_cloud` records never create a second `/measurements/batch` upload.
 
-Last reviewed: 2026-08-04
+Last reviewed: 2026-11-27
 Scope: Android MVP, backend services, model-service, contract gates, and release QA. This plan is not final release approval; see `STATUS.md` for current blockers.
 
 ## Test Environment
@@ -542,7 +542,9 @@ git diff --check
 
 ## Exit Criteria
 
-- All automated commands pass or each failure has a dated blocker.
+- Confirm `DataScreen` (`DataRiskCard`) formats confirmed non-Mock CVD-16 / RDI-16 risk as a percentage (`%.1f%%`, never `分`), hides Mock scores with conservative hints, surfaces missing cuff BP / hospital lab hints, and isolates `RhiViewModel` + screen state per signed-in account.
+- Confirm `QueueStatusBanner` surfaces both `intervention_feedback_queue` and generic `sync_upload_queue` `dead_letter` failures clearly, and that logout / screen exit resets `LoginViewModel`/`RegisterViewModel`/`BindPhoneViewModel` state while HTTP 401 on `bindPhoneSms`/`bindPhone` clears the stored session.
+- Confirm all automated commands pass or each failure has a dated blocker (on hosts without JDK/`javac`, Android SDK, or `mvn`, document Gradle/Maven as pending verification).
 - Android physical ring QA evidence exists for scan/connect, manual metrics, background collection, lock screen, app killed, and Bluetooth off.
 - No production claim is made while `MockRiskScorer` is active.
 - `/measurements/batch` is not treated as durable telemetry sync until E2.

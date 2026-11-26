@@ -52,6 +52,8 @@ Flyway 校验和及既有环境的升级链。
 - `V20260817_1__add_insurance_adherence_events.sql`：保险计划执行事件与依从性统计基础。
 - `V20260819_1__create_versioned_care_plans.sql`：整合后的机构计划主表、不可变版本、版本项目、任务实例和审计表；5 个表和 71 个字段均带中文注释。
 - `V20260821_1__add_password_management.sql`：员工密码强制修改状态表，以及保险机构管理员重置成员密码权限；状态表及字段均带中文注释。
+- `V20260827_1__schema_hardening_collations_pks_and_third_role.sql`：为 5 张保险表补齐 `PRIMARY KEY (id)`、统一 `insured_subject_ref`/`subject_ref` 为 `CHAR(64) CHARACTER SET ascii COLLATE ascii_bin`、补建 3 个查询索引，并幂等预置第三方登录所需的 `sys_role('third_role')`。
+- `hardware/mysql/V2__add_sleep_total_minutes.sql`：旧 MySQL 硬件兼容表 `hardware_sleep_session` 新增可空 `total_sleep_minutes`。
 
 ## 本地测试数据
 
