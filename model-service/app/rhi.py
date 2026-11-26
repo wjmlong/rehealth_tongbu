@@ -210,6 +210,7 @@ class PersonalBaseline(BaseModel):
 class RhiHistoryContext(BaseModel):
     available_days: int = Field(default=1, ge=0)
     previous_display_score: float | None = Field(default=None, ge=0, le=100)
+    previous_confidence: float | None = Field(default=None, ge=0, le=1)
     display_score_7d_ago: float | None = Field(default=None, ge=0, le=100)
     display_score_28d_ago: float | None = Field(default=None, ge=0, le=100)
 
@@ -445,9 +446,12 @@ class RhiPreviewEngine:
             if domains[name] is not None
         }
         weight_total = sum(applicable_domain_weights.values())
-        raw_rhi = sum(
-            domains[name] * weight for name, weight in applicable_domain_weights.items()
-        ) / weight_total
+        raw_rhi = (
+            sum(domains[name] * weight for name, weight in applicable_domain_weights.items())
+            / weight_total
+            if weight_total > 0.0
+            else 50.0
+        )
         confidence = self._data_confidence(request)
         previous = request.history.previous_display_score
         display_rhi = (
@@ -455,8 +459,13 @@ class RhiPreviewEngine:
             if previous is None
             else self.smoothing_alpha * raw_rhi + (1 - self.smoothing_alpha) * previous
         )
-        if previous is not None and confidence.missing_fields:
-            display_rhi = min(display_rhi, previous)
+        if previous is not None:
+            prev_conf = request.history.previous_confidence
+            if prev_conf is not None:
+                if confidence.score < prev_conf and display_rhi > previous:
+                    display_rhi = previous
+            elif confidence.missing_fields:
+                display_rhi = min(display_rhi, previous)
 
         drivers = sorted(
             (
@@ -571,11 +580,19 @@ class RhiPreviewEngine:
     def _expected_confidence_fields(tier: ProductTier) -> list[str]:
         if tier == ProductTier.CLINICAL:
             return RHI_FEATURE_FIELDS
-        return [
+        scoring = [
             name
             for name, spec in INDICATORS.items()
             if TIER_RANK[tier] >= TIER_RANK[spec.minimum_tier]
         ]
+        if tier == ProductTier.STANDARD:
+            return scoring + [
+                "age",
+                "biological_sex",
+                "diabetes_status",
+                "premature_cvd_family_history",
+            ]
+        return scoring
 
     @staticmethod
     def _quality_confidence(quality: FeatureQuality, device: DeviceContext) -> float:

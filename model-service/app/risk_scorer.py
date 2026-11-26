@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 import joblib
-from catboost import Pool
+from catboost import CatBoostError, Pool
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +42,10 @@ MODEL_METADATA_CANDIDATES = (
     Path("models/model_meta_v2.json"),
     Path("models/model_metadata.json"),
 )
+CAT_COLS_ARTIFACT_CANDIDATES = (
+    Path("models/cat_cols.pkl"),
+    Path("models/cat_cols_v2.pkl"),
+)
 DEFAULT_MODEL_PATH = MODEL_ARTIFACT_CANDIDATES[0]
 DEFAULT_FEATURE_ORDER_PATH = FEATURE_ORDER_ARTIFACT_CANDIDATES[0]
 DEFAULT_MODEL_META_PATH = MODEL_METADATA_CANDIDATES[0]
@@ -57,9 +61,11 @@ class RealModelArtifacts:
     model_path: Path | None = None
     feature_order_path: Path | None = None
     metadata_path: Path | None = None
+    cat_cols_path: Path | None = None
     model_paths: Sequence[Path] = MODEL_ARTIFACT_CANDIDATES
     feature_order_paths: Sequence[Path] = FEATURE_ORDER_ARTIFACT_CANDIDATES
     metadata_paths: Sequence[Path] = MODEL_METADATA_CANDIDATES
+    cat_cols_paths: Sequence[Path] = CAT_COLS_ARTIFACT_CANDIDATES
 
     def model_candidates(self) -> list[Path]:
         return [self.model_path] if self.model_path is not None else list(self.model_paths)
@@ -72,6 +78,13 @@ class RealModelArtifacts:
     def metadata_candidates(self) -> list[Path]:
         return [self.metadata_path] if self.metadata_path is not None else list(self.metadata_paths)
 
+    def cat_cols_candidates(self) -> list[Path]:
+        if self.cat_cols_path is not None:
+            return [self.cat_cols_path]
+        if self.artifact_root != LOCAL_ARTIFACT_ROOT and self.cat_cols_paths == CAT_COLS_ARTIFACT_CANDIDATES:
+            return [self.artifact_root / path.name for path in self.cat_cols_paths]
+        return list(self.cat_cols_paths)
+
 
 @dataclass(frozen=True)
 class ArtifactValidationResult:
@@ -82,6 +95,8 @@ class ArtifactValidationResult:
     model_path: Path | None = None
     feature_order_path: Path | None = None
     metadata_path: Path | None = None
+    cat_cols_path: Path | None = None
+    cat_cols: list[str] | None = None
     loaded_artifact_name: str | None = None
     model_auc: float | None = None
     expected_model_artifacts: list[str] | None = None
@@ -132,6 +147,22 @@ class RiskScorer(ABC):
     @abstractmethod
     def evaluate(self, vector: CvdFeatureVector) -> RiskEvaluateResponse:
         raise NotImplementedError
+
+    def _quality_warnings(self, vector: CvdFeatureVector) -> list[str]:
+        warnings = []
+        for field, quality in vector.feature_quality.items():
+            if quality.status in {FeatureQualityStatus.STALE, FeatureQualityStatus.LOW_CONFIDENCE}:
+                warnings.append(f"{field}:{quality.status.value}")
+        return warnings
+
+    def _risk_level(self, score: float) -> str:
+        if score < 0.25:
+            return "low"
+        if score < 0.50:
+            return "moderate"
+        if score < 0.75:
+            return "high"
+        return "very_high"
 
 
 class MockRiskScorer(RiskScorer):
@@ -322,28 +353,12 @@ class MockRiskScorer(RiskScorer):
             return -0.025
         return 0.04
 
-    def _quality_warnings(self, vector: CvdFeatureVector) -> list[str]:
-        warnings = []
-        for field, quality in vector.feature_quality.items():
-            if quality.status in {FeatureQualityStatus.STALE, FeatureQualityStatus.LOW_CONFIDENCE}:
-                warnings.append(f"{field}:{quality.status.value}")
-        return warnings
-
     def _summary(self, score: float, missing: list[str], warnings: list[str]) -> str:
         level = self._risk_level(score)
         quality_note = " Some fields are missing or lower confidence; complete clinical inputs before making care decisions."
         if missing or warnings:
             return f"Baseline CVD risk estimate is {level}.{quality_note}"
         return f"Baseline CVD risk estimate is {level}. This is not a diagnosis."
-
-    def _risk_level(self, score: float) -> str:
-        if score < 0.25:
-            return "low"
-        if score < 0.50:
-            return "moderate"
-        if score < 0.75:
-            return "high"
-        return "very_high"
 
     def _valid_number(self, value: float | None) -> bool:
         return value is not None and isfinite(value)
@@ -368,6 +383,7 @@ class RealCatBoostRiskScorer(RiskScorer):
         supported_model_artifact_aliases: Sequence[str] | None = None,
         expected_feature_order_artifacts: Sequence[str] | None = None,
         contribution_method: str = REAL_CONTRIBUTION_SHAP,
+        cat_cols: Sequence[str] | None = None,
     ) -> None:
         self._model = model
         self._feature_order = list(feature_order)
@@ -384,6 +400,8 @@ class RealCatBoostRiskScorer(RiskScorer):
         self._contribution_method = contribution_method
         self._base_value: float | None = None
         self._validate_feature_order(self._feature_order)
+        self._cat_cols = self._resolve_cat_cols(model, self._feature_order, cat_cols)
+        self._cat_col_set = set(self._cat_cols)
 
     @property
     def model_version(self) -> str:
@@ -417,12 +435,22 @@ class RealCatBoostRiskScorer(RiskScorer):
     def model_auc(self) -> float | None:
         return self._model_auc
 
+    @property
+    def cat_cols(self) -> list[str]:
+        return list(self._cat_cols)
+
     def evaluate(self, vector: CvdFeatureVector) -> RiskEvaluateResponse:
         probability = self._predict_probability(vector)
         contributions, base_value = self._shap_feature_contributions(vector)
         self._base_value = base_value
         contribution_method = self._contribution_method if base_value is not None else REAL_CONTRIBUTION_FALLBACK
+        warnings = self._quality_warnings(vector)
         factor_result = Factor16ContributionEngine().evaluate(vector)
+        summary = (
+            "CatBoost CVD risk estimate with SHAP attribution. This is not a diagnosis."
+            if contribution_method == REAL_CONTRIBUTION_SHAP
+            else "CatBoost CVD risk estimate. This is not a diagnosis."
+        )
         return RiskEvaluateResponse(
             risk_score=round(probability, 4),
             risk_level=self._risk_level(probability),
@@ -434,45 +462,53 @@ class RealCatBoostRiskScorer(RiskScorer):
             model_version=self.model_version,
             is_mock=self.is_mock,
             missing_fields=vector.missing_fields(),
-            quality_warnings=[],
-            summary="CatBoost CVD risk estimate with SHAP attribution. This is not a diagnosis.",
+            quality_warnings=warnings,
+            summary=summary,
             contribution_method=contribution_method,
             base_value=base_value,
             model_trace=ModelRegistry(self).active_trace(),
         )
 
     def _predict_probability(self, vector: CvdFeatureVector) -> float:
-        row = [[self._model_value(getattr(vector, field)) for field in self._feature_order]]
+        model_input: Any = self._build_pool(vector) if self._is_direct_catboost_model() else [self._build_row(vector)]
         if hasattr(self._model, "predict_proba"):
-            probabilities = self._model.predict_proba(row)
+            probabilities = self._model.predict_proba(model_input)
             probability = probabilities[0][1]
         elif hasattr(self._model, "predict"):
-            predictions = self._model.predict(row)
+            predictions = self._model.predict(model_input)
             probability = predictions[0]
         else:
             raise ModelUnavailableError("model artifact must expose predict_proba or predict")
-        return min(max(float(probability), 0.0), 1.0)
+        value = float(probability)
+        if not isfinite(value):
+            raise ModelUnavailableError("model produced non-finite probability")
+        return min(max(value, 0.0), 1.0)
 
     def _shap_feature_contributions(self, vector: CvdFeatureVector) -> tuple[dict[str, float], float | None]:
-        """Return base-CatBoost log-odds SHAP values after the scoring imputer.
+        """Return base-CatBoost log-odds SHAP values.
 
-        The production artifact calibrates a ``SimpleImputer -> CatBoostClassifier``
-        pipeline with ``CalibratedClassifierCV``. CatBoost's native SHAP API must be
-        called on that inner classifier and receive the same imputed input used by the
-        pipeline. These values explain the uncalibrated CatBoost log-odds, not the
-        separately calibrated probability returned as ``risk_score``.
+        Supports both direct ``CatBoostClassifier`` artifacts (with optional
+        ``cat_features``) and ``CalibratedClassifierCV`` pipelines wrapping
+        ``SimpleImputer -> CatBoostClassifier``.
         """
-        row = [[self._model_value(getattr(vector, field)) for field in self._feature_order]]
         try:
-            calibrated = self._model.calibrated_classifiers_[0]
-            pipeline = calibrated.estimator.estimator
-            imputer = pipeline.named_steps["imputer"]
-            catboost_model = pipeline.named_steps["model"]
-            shap_values = catboost_model.get_feature_importance(
-                type="ShapValues",
-                data=Pool(imputer.transform(row)),
-            )
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            if self._is_direct_catboost_model():
+                shap_values = self._model.get_feature_importance(
+                    type="ShapValues",
+                    data=self._build_pool(vector),
+                )
+            else:
+                calibrated = self._model.calibrated_classifiers_[0]
+                estimator = calibrated.estimator
+                pipeline = getattr(estimator, "estimator", estimator)
+                imputer = pipeline.named_steps["imputer"]
+                catboost_model = pipeline.named_steps["model"]
+                row = [self._build_row(vector)]
+                shap_values = catboost_model.get_feature_importance(
+                    type="ShapValues",
+                    data=Pool(imputer.transform(row)),
+                )
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError, CatBoostError) as exc:
             logger.warning("SHAP attribution failed; returning zero contributions: %s", exc)
             return {field: 0.0 for field in FEATURE_FIELDS}, None
 
@@ -485,25 +521,61 @@ class RealCatBoostRiskScorer(RiskScorer):
         baseline_probability = 1.0 / (1.0 + exp(-base_log_odds))
         return contributions, round(baseline_probability, 4)
 
-    def _model_value(self, value: float | int | None) -> float | int:
+    def _is_direct_catboost_model(self) -> bool:
+        return hasattr(self._model, "get_feature_importance") and hasattr(
+            self._model, "get_cat_feature_indices"
+        )
+
+    def _build_row(self, vector: CvdFeatureVector) -> list[Any]:
+        return [self._model_value(field, getattr(vector, field)) for field in self._feature_order]
+
+    def _build_pool(self, vector: CvdFeatureVector) -> Pool:
+        row = [self._build_row(vector)]
+        return Pool(
+            row,
+            cat_features=self._cat_cols if self._cat_cols else None,
+            feature_names=self._feature_order,
+        )
+
+    def _model_value(self, field: str, value: float | int | None) -> float | int | str:
+        if field in self._cat_col_set:
+            if value is None or (isinstance(value, float) and not isfinite(value)):
+                return "missing"
+            return int(value)
         if value is None:
             return float("nan")
         return value
+
+    def _resolve_cat_cols(
+        self,
+        model: Any,
+        feature_order: Sequence[str],
+        explicit_cat_cols: Sequence[str] | None,
+    ) -> list[str]:
+        if explicit_cat_cols is not None:
+            resolved = [str(col) for col in explicit_cat_cols]
+        elif hasattr(model, "get_cat_feature_indices"):
+            try:
+                indices = model.get_cat_feature_indices()
+                resolved = [
+                    feature_order[int(idx)]
+                    for idx in indices
+                    if 0 <= int(idx) < len(feature_order)
+                ]
+            except (TypeError, ValueError, AttributeError):
+                resolved = []
+        else:
+            resolved = []
+        unknown = [col for col in resolved if col not in feature_order]
+        if unknown:
+            raise ModelUnavailableError(f"categorical columns missing from feature order: {unknown}")
+        return resolved
 
     def _validate_feature_order(self, feature_order: Sequence[str]) -> None:
         if list(feature_order) != FEATURE_FIELDS:
             raise ModelUnavailableError(
                 "feature order mismatch; expected Android C1 CVD 16 fields in canonical order"
             )
-
-    def _risk_level(self, score: float) -> str:
-        if score < 0.25:
-            return "low"
-        if score < 0.50:
-            return "moderate"
-        if score < 0.75:
-            return "high"
-        return "very_high"
 
 
 CatBoostRiskScorer = RealCatBoostRiskScorer
@@ -532,6 +604,7 @@ def load_risk_scorer(artifacts: RealModelArtifacts | None = None) -> RiskScorer:
             expected_model_artifacts=validation.expected_model_artifacts,
             supported_model_artifact_aliases=validation.supported_model_artifact_aliases,
             expected_feature_order_artifacts=validation.expected_feature_order_artifacts,
+            cat_cols=validation.cat_cols,
         )
     except Exception as exc:
         reason = f"real model failed to load: {exc}"
@@ -542,11 +615,13 @@ def artifacts_from_environment() -> RealModelArtifacts:
     model_path = os.environ.get("REHEALTH_CVD_MODEL_PATH")
     feature_order_path = os.environ.get("REHEALTH_CVD_FEATURE_ORDER_PATH")
     metadata_path = os.environ.get("REHEALTH_CVD_MODEL_META_PATH")
+    cat_cols_path = os.environ.get("REHEALTH_CVD_CAT_COLS_PATH")
     return RealModelArtifacts(
         artifact_root=Path(os.environ.get("REHEALTH_CVD_ARTIFACT_ROOT", LOCAL_ARTIFACT_ROOT)),
         model_path=Path(model_path) if model_path else None,
         feature_order_path=Path(feature_order_path) if feature_order_path else None,
         metadata_path=Path(metadata_path) if metadata_path else None,
+        cat_cols_path=Path(cat_cols_path) if cat_cols_path else None,
     )
 
 
@@ -564,6 +639,9 @@ def validate_real_model_artifacts(artifacts: RealModelArtifacts) -> ArtifactVali
         resolved_metadata_paths = [
             _resolve_local_artifact_path(path, artifacts.artifact_root) for path in artifacts.metadata_candidates()
         ]
+        resolved_cat_cols_paths = [
+            _resolve_local_artifact_path(path, artifacts.artifact_root) for path in artifacts.cat_cols_candidates()
+        ]
     except ModelUnavailableError as exc:
         return ArtifactValidationResult(
             available=False,
@@ -577,6 +655,7 @@ def validate_real_model_artifacts(artifacts: RealModelArtifacts) -> ArtifactVali
     model_path = _first_existing_path(resolved_model_paths)
     feature_order_path = _first_existing_path(resolved_feature_order_paths)
     metadata_path = _first_existing_path(resolved_metadata_paths)
+    cat_cols_path = _first_existing_path(resolved_cat_cols_paths)
 
     if model_path is None:
         return ArtifactValidationResult(
@@ -614,6 +693,23 @@ def validate_real_model_artifacts(artifacts: RealModelArtifacts) -> ArtifactVali
                 expected_feature_order_artifacts=expected_feature_order_artifacts,
             )
         model_metadata = _load_model_metadata(metadata_path)
+        cat_cols = _load_cat_cols(cat_cols_path, model_metadata)
+        if cat_cols is not None:
+            unknown = [col for col in cat_cols if col not in feature_order]
+            if unknown:
+                return ArtifactValidationResult(
+                    available=False,
+                    reason=f"cat_cols mismatch; unknown categorical fields: {unknown}",
+                    feature_order=feature_order,
+                    model_path=model_path,
+                    feature_order_path=feature_order_path,
+                    metadata_path=metadata_path,
+                    cat_cols_path=cat_cols_path,
+                    loaded_artifact_name=model_path.name,
+                    expected_model_artifacts=expected_model_artifacts,
+                    supported_model_artifact_aliases=supported_model_artifact_aliases,
+                    expected_feature_order_artifacts=expected_feature_order_artifacts,
+                )
         return ArtifactValidationResult(
             available=True,
             reason=None,
@@ -622,6 +718,8 @@ def validate_real_model_artifacts(artifacts: RealModelArtifacts) -> ArtifactVali
             model_path=model_path,
             feature_order_path=feature_order_path,
             metadata_path=metadata_path,
+            cat_cols_path=cat_cols_path,
+            cat_cols=cat_cols,
             loaded_artifact_name=model_path.name,
             model_auc=model_metadata["model_auc"],
             expected_model_artifacts=expected_model_artifacts,
@@ -656,9 +754,9 @@ def _load_feature_order(path: Path) -> list[str]:
     return [str(item) for item in loaded]
 
 
-def _load_model_metadata(path: Path | None) -> dict[str, str | float | None]:
+def _load_model_metadata(path: Path | None) -> dict[str, Any]:
     if path is None or not path.exists():
-        return {"model_version": REAL_MODEL_VERSION_FALLBACK, "model_auc": None}
+        return {"model_version": REAL_MODEL_VERSION_FALLBACK, "model_auc": None, "cat_features": None}
     data = json.loads(path.read_text(encoding="utf-8"))
     version = data.get("model_version")
     if not isinstance(version, str) or not version:
@@ -667,7 +765,21 @@ def _load_model_metadata(path: Path | None) -> dict[str, str | float | None]:
     if auc is None:
         auc = data.get("auc")
     model_auc = float(auc) if isinstance(auc, (int, float)) and isfinite(float(auc)) else None
-    return {"model_version": version, "model_auc": model_auc}
+    raw_cats = data.get("cat_features")
+    cat_features = [str(item) for item in raw_cats] if isinstance(raw_cats, list) else None
+    return {"model_version": version, "model_auc": model_auc, "cat_features": cat_features}
+
+
+def _load_cat_cols(path: Path | None, metadata: dict[str, Any]) -> list[str] | None:
+    if path is not None and path.exists():
+        loaded = _load_serialized_file(path)
+        if not isinstance(loaded, list):
+            raise ValueError("cat_cols artifact must contain a list")
+        return [str(item) for item in loaded]
+    meta_cats = metadata.get("cat_features")
+    if isinstance(meta_cats, list):
+        return [str(item) for item in meta_cats]
+    return None
 
 
 def _load_local_serialized_artifact(path: Path, artifact_root: Path) -> Any:
