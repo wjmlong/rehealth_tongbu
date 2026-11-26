@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,11 +60,17 @@ fun BindPhoneScreen(
     val context = LocalContext.current
     val viewModel: BindPhoneViewModel = viewModel(factory = BindPhoneViewModel.Factory(context))
     val uiState by viewModel.uiState.collectAsState()
-    LaunchedEffect(uiState.bound) {
-        if (uiState.bound) onBound()
+    LaunchedEffect(uiState.bound, uiState.loggedOut) {
+        if (uiState.bound) {
+            viewModel.resetState()
+            onBound()
+        } else if (uiState.loggedOut) {
+            viewModel.resetState()
+            onLoggedOut()
+        }
     }
-    LaunchedEffect(uiState.loggedOut) {
-        if (uiState.loggedOut) onLoggedOut()
+    DisposableEffect(Unit) {
+        onDispose { viewModel.resetState() }
     }
     var phone by remember { mutableStateOf("") }
     var smsCode by remember { mutableStateOf("") }
@@ -175,7 +183,7 @@ fun BindPhoneScreen(
                 ) {
                     if (uiState.isLoading) {
                         CircularProgressIndicator(
-                            modifier = Modifier.height(20.dp),
+                            modifier = Modifier.size(20.dp),
                             color = Color.White,
                             strokeWidth = 2.dp,
                         )

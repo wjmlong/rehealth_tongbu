@@ -6,7 +6,7 @@ import com.rehealth.genie.ring.data.RingMeasurementEntity
 import com.rehealth.genie.ring.data.RingSleepSessionEntity
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
+import java.time.ZoneId
 
 data class HealthMemorySnapshot(
     val profile: BaselineHealthProfile? = null,
@@ -97,7 +97,10 @@ data class SleepSummary(
     val nights: Int,
 )
 
-private fun summarizeSleep(sessions: List<RingSleepSessionEntity>): SleepSummary? {
+private fun summarizeSleep(
+    sessions: List<RingSleepSessionEntity>,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): SleepSummary? {
     val validSessions = sessions
         .filter { it.endedAt > it.startedAt }
         .mapNotNull { session ->
@@ -109,18 +112,18 @@ private fun summarizeSleep(sessions: List<RingSleepSessionEntity>): SleepSummary
         }
         .sortedByDescending { it.first.endedAt }
     val latest = validSessions.firstOrNull() ?: return null
-    val latestDate = Instant.ofEpochMilli(latest.first.endedAt).atZone(ZoneOffset.UTC).toLocalDate()
+    val latestDate = latest.first.endedAt.toLocalDate(zoneId)
     val recent = validSessions.filter { (session, _) ->
-        val date = Instant.ofEpochMilli(session.endedAt).atZone(ZoneOffset.UTC).toLocalDate()
+        val date = session.endedAt.toLocalDate(zoneId)
         !date.isBefore(latestDate.minusDays(6))
     }
     return SleepSummary(
         latestTotalMinutes = latest.second,
         latestEndedAt = latest.first.endedAt,
         sevenDayAverageMinutes = recent.map { it.second }.average(),
-        nights = recent.map { it.first.endedAt.toUtcDate() }.distinct().size,
+        nights = recent.map { it.first.endedAt.toLocalDate(zoneId) }.distinct().size,
     )
 }
 
-private fun Long.toUtcDate(): LocalDate =
-    Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()
+private fun Long.toLocalDate(zoneId: ZoneId): LocalDate =
+    Instant.ofEpochMilli(this).atZone(zoneId).toLocalDate()

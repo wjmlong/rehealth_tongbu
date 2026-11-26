@@ -35,12 +35,45 @@ class DataScorePresentationTest {
                 isMock = true,
                 riskLevel = "low",
                 riskScore = 0.12,
+                missingFields = listOf("sbp", "dbp", "ldl"),
                 summary = "模拟评估",
             ),
         )
 
         assertEquals("--", presentation.scoreText)
         assertEquals("结果不可用", presentation.sourceText)
+        assertTrue(presentation.summary.contains("模拟") || presentation.summary.contains("真实性校验"))
+        assertTrue(presentation.summary.contains("袖带血压") && presentation.summary.contains("血检"))
+    }
+
+    @Test
+    fun `riskScoreLabel formats probability as percentage and never points`() {
+        assertEquals("2.8%", 0.028.riskScoreLabel())
+        assertEquals("0.0%", 0.0.riskScoreLabel())
+        assertEquals("100.0%", 1.0.riskScoreLabel())
+        assertEquals("--", (null as Double?).riskScoreLabel())
+        assertEquals("--", Double.NaN.riskScoreLabel())
+        assertEquals("--", (-0.1).riskScoreLabel())
+        assertEquals("--", 1.2.riskScoreLabel())
+        assertTrue(!0.42.riskScoreLabel().contains("分"))
+    }
+
+    @Test
+    fun `confirmed risk with missing cuff BP carries conservative hint`() {
+        val presentation = dataRiskPresentation(
+            RemoteFeatureEvaluateStatus(
+                reachable = true,
+                modelVersion = "cvd-core16-v1",
+                isMock = false,
+                riskLevel = "moderate",
+                riskScore = 0.035,
+                missingFields = listOf("sbp", "dbp"),
+                summary = "云端评估完成",
+            ),
+        )
+
+        assertEquals("3.5%", presentation.scoreText)
+        assertTrue(presentation.summary.contains("袖带血压"))
     }
 
     @Test

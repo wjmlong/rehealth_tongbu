@@ -23,6 +23,7 @@ data class InsurancePlanBindingUiState(
     val agreed: Boolean = false,
     val binding: Boolean = false,
     val message: String? = null,
+    val isError: Boolean = false,
 )
 
 /** 读取当前用户的保险计划绑定状态与可绑定保单，并执行一键授权绑定。 */
@@ -41,20 +42,24 @@ class InsurancePlanBindingViewModel(context: Context) : ViewModel() {
 
     fun refresh() {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(loading = true, message = null)
-            val plans = when (val result = app.authenticatedApiClient.getActiveInsurancePlans()) {
-                is ApiResult.Success -> result.data
-                else -> emptyList()
-            }
-            val candidates = when (val result = app.authenticatedApiClient.getBindableInsurancePolicies()) {
-                is ApiResult.Success -> result.data
-                else -> emptyList()
-            }
+            _uiState.value = _uiState.value.copy(loading = true, message = null, isError = false)
+            val plansResult = app.authenticatedApiClient.getActiveInsurancePlans()
+            val candidatesResult = app.authenticatedApiClient.getBindableInsurancePolicies()
+            val plans = (plansResult as? ApiResult.Success)?.data ?: _uiState.value.bindings
+            val candidates = (candidatesResult as? ApiResult.Success)?.data ?: _uiState.value.candidates
+            val fetchFailed = plansResult !is ApiResult.Success || candidatesResult !is ApiResult.Success
+            val unauthorized = plansResult is ApiResult.Unauthorized || candidatesResult is ApiResult.Unauthorized
             _uiState.value = _uiState.value.copy(
                 loading = false,
                 bindings = plans,
                 candidates = candidates,
-                message = if (plans.isEmpty() && candidates.isEmpty()) "未发现可绑定的保单，请联系您的保险机构" else null,
+                message = when {
+                    unauthorized -> "登录已失效，请重新登录后查看保险计划"
+                    fetchFailed -> "保险计划暂时无法加载，请检查网络后刷新"
+                    plans.isEmpty() && candidates.isEmpty() -> "未发现可绑定的保单，请联系您的保险机构"
+                    else -> null
+                },
+                isError = fetchFailed,
             )
         }
     }
@@ -67,7 +72,7 @@ class InsurancePlanBindingViewModel(context: Context) : ViewModel() {
     fun bindSelected(candidate: InsuranceMobileBindablePolicyDto) {
         if (_uiState.value.binding) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(binding = true, message = null)
+            _uiState.value = _uiState.value.copy(binding = true, message = null, isError = false)
             val request = InsurancePlanBindRequestDto(
                 tenantId = candidate.tenantId.toString(),
                 policyNo = candidate.policyNo,
@@ -78,10 +83,28 @@ class InsurancePlanBindingViewModel(context: Context) : ViewModel() {
             )
             when (val result = app.authenticatedApiClient.bindInsurancePlan(request)) {
                 is ApiResult.Success -> {
-                    _uiState.value = _uiState.value.copy(binding = false, message = "已同意并加入健康管理计划")
+                    _uiState.value = _uiState.value.copy(
+                        binding = false,
+                        message = "已同意并加入健康管理计划",
+                        isError = false,
+                    )
                     refresh()
                 }
-                else -> _uiState.value = _uiState.value.copy(binding = false, message = "绑定失败，请稍后重试")
+                is ApiResult.Unauthorized -> _uiState.value = _uiState.value.copy(
+                    binding = false,
+                    message = "登录已失效，请重新登录后再绑定",
+                    isError = true,
+                )
+                is ApiResult.InvalidRequest -> _uiState.value = _uiState.value.copy(
+                    binding = false,
+                    message = result.message.ifBlank { "绑定失败，请稍后重试" },
+                    isError = true,
+                )
+                else -> _uiState.value = _uiState.value.copy(
+                    binding = false,
+                    message = "绑定失败，请稍后重试",
+                    isError = true,
+                )
             }
         }
     }

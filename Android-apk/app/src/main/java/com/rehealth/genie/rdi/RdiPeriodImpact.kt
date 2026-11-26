@@ -37,7 +37,9 @@ object RdiPeriodImpactAggregator {
         require(periodDays in setOf(7, 30, 90)) { "RDI period must be 7, 30, or 90 days" }
         val cutoff = scoredOn.minusDays((periodDays - 1).toLong())
         val selected = dailyCalculations.filter { it.date in cutoff..scoredOn }
-            .filter { it.calculation.contributions.isNotEmpty() }
+            .filter { it.calculation.contributions.isNotEmpty() && it.calculation.confidence.isFinite() }
+            .associateBy { it.date }
+            .values
             .sortedBy { it.date }
         val validDays = selected.size
         val confidence = selected.map { it.calculation.confidence }.medianOrNull()?.round3()

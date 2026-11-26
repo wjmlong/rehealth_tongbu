@@ -104,24 +104,22 @@ import com.rehealth.genie.ui.theme.Muted
 
 @Composable
 internal fun HomeScreen() {
-    var input by remember { mutableStateOf("") }
-    var showActions by remember { mutableStateOf(false) }
-    var voiceMessage by remember { mutableStateOf<String?>(null) }
-    var showMicrophonePermissionDialog by remember { mutableStateOf(false) }
-    var showMicrophoneSettingsDialog by remember { mutableStateOf(false) }
-    var showConversationManager by remember { mutableStateOf(false) }
-    var conversationToDelete by remember { mutableStateOf<HealthChatConversationEntity?>(null) }
-    var showClearConversationsConfirmation by remember { mutableStateOf(false) }
-    var pendingPhotoPath by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val application = context.applicationContext as ReHealthApplication
     val chatOwnerKey = remember(application.sessionStore.userId, application.sessionStore.username) {
-        profileAvatarStorageKey(
-            application.sessionStore.userId ?: application.sessionStore.username ?: "signed-out",
-        )
+        accountOwnerKey(application.sessionStore.userId, application.sessionStore.username)
     }
+    var input by remember(chatOwnerKey) { mutableStateOf("") }
+    var showActions by remember(chatOwnerKey) { mutableStateOf(false) }
+    var voiceMessage by remember(chatOwnerKey) { mutableStateOf<String?>(null) }
+    var showMicrophonePermissionDialog by remember(chatOwnerKey) { mutableStateOf(false) }
+    var showMicrophoneSettingsDialog by remember(chatOwnerKey) { mutableStateOf(false) }
+    var showConversationManager by remember(chatOwnerKey) { mutableStateOf(false) }
+    var conversationToDelete by remember(chatOwnerKey) { mutableStateOf<HealthChatConversationEntity?>(null) }
+    var showClearConversationsConfirmation by remember(chatOwnerKey) { mutableStateOf(false) }
+    var pendingPhotoPath by rememberSaveable(chatOwnerKey) { mutableStateOf<String?>(null) }
     val chatViewModel: HealthChatViewModel = viewModel(
-        key = "health-chat-$chatOwnerKey",
+        key = scopedViewModelKey("health-chat", chatOwnerKey),
         factory = remember(application) { HealthChatViewModel.Factory(application) },
     )
     val messages by chatViewModel.messages.collectAsState()
@@ -129,7 +127,7 @@ internal fun HomeScreen() {
     val activeConversationId by chatViewModel.activeConversationId.collectAsState()
     val chatState by chatViewModel.uiState.collectAsState()
     val behaviorViewModel: BehaviorRecordViewModel = viewModel(
-        key = "behavior-records-$chatOwnerKey",
+        key = scopedViewModelKey("behavior-records", chatOwnerKey),
         factory = remember(application) { BehaviorRecordViewModel.Factory(application) },
     )
     val behaviorState by behaviorViewModel.state.collectAsState()

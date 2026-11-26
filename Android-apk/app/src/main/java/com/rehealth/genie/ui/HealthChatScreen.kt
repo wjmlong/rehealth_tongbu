@@ -68,19 +68,21 @@ fun HealthChatScreen(
     @Suppress("UNUSED_PARAMETER") ringViewModel: RingViewModel,
 ) {
     val application = LocalContext.current.applicationContext as ReHealthApplication
+    val ownerKey = remember(application.sessionStore.userId, application.sessionStore.username) {
+        accountOwnerKey(application.sessionStore.userId, application.sessionStore.username)
+    }
     val chatViewModel: HealthChatViewModel = viewModel(
+        key = scopedViewModelKey("health-chat", ownerKey),
         factory = remember(application) { HealthChatViewModel.Factory(application) },
     )
     val messages by chatViewModel.messages.collectAsState()
     val uiState by chatViewModel.uiState.collectAsState()
-    var inputText by remember { mutableStateOf("") }
+    var inputText by remember(ownerKey) { mutableStateOf("") }
     val messageListState = rememberLazyListState()
 
-    // The ViewModel survives logout/login (activity-scoped), so re-bind its
-    // user-scoped flows whenever the authenticated user changes. Without this,
-    // a second account would keep observing the previous account's conversation.
+    // The ViewModel is scoped by ownerKey, and we also refresh when sessionUserId changes.
     val sessionUserId = application.sessionStore.userId
-    LaunchedEffect(sessionUserId) {
+    LaunchedEffect(ownerKey, sessionUserId) {
         chatViewModel.refresh()
     }
 

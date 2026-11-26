@@ -50,6 +50,7 @@ class RwFitRingRepository internal constructor(
         if (connectionState.value == RingConnectionState.CONNECTED) return true
         val binding = activeWearableStore.activeBinding.value
         if (binding.vendor != WearableVendor.RWFIT || binding.address.isNullOrBlank()) return false
+        if (!activeWearableStore.boundToCurrentUser()) return false
         runCatching { connect(RingDevice(binding.address, binding.deviceName, null)) }
             .getOrElse { return false }
         return connectionState.value == RingConnectionState.CONNECTED

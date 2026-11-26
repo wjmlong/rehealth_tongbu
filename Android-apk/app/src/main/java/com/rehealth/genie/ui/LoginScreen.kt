@@ -3,7 +3,6 @@ package com.rehealth.genie.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,12 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -36,22 +35,21 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -62,6 +60,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rehealth.genie.BuildConfig
 import com.rehealth.genie.R
 import com.rehealth.genie.ui.theme.Ink
@@ -79,20 +78,33 @@ fun LoginScreen(
     val uiState by viewModel.uiState.collectAsState()
     LaunchedEffect(uiState.isLoggedIn, uiState.requiresPhoneBinding) {
         // 微信新建账号（未绑定手机）走强制绑定页，不触发正常登录成功导航
-        if (uiState.isLoggedIn && !uiState.requiresPhoneBinding) onLoginSuccess()
+        if (uiState.requiresPhoneBinding) {
+            viewModel.consumeNavigation()
+            onBindPhoneRequired()
+        } else if (uiState.isLoggedIn) {
+            viewModel.consumeNavigation()
+            onLoginSuccess()
+        }
     }
-    LaunchedEffect(uiState.requiresPhoneBinding) {
-        if (uiState.requiresPhoneBinding) onBindPhoneRequired()
+    DisposableEffect(Unit) {
+        onDispose { viewModel.resetState() }
     }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var agreed by remember { mutableStateOf(false) }
     var showAgreementHint by remember { mutableStateOf(false) }
     var showLoginHint by remember { mutableStateOf(false) }
+    var openLegalDocument by remember { mutableStateOf<AuthLegalDocument?>(null) }
     val canLogin = username.isNotBlank() && password.isNotBlank() && agreed && !uiState.isLoading
     val brandGreen = Color(0xFF08A97B)
     val outlineGreen = Color(0xFFB9DDD5)
     val density = LocalDensity.current
+
+    AuthLegalDocumentDialog(
+        document = openLegalDocument,
+        brandGreen = brandGreen,
+        onDismiss = { openLegalDocument = null },
+    )
 
     CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
         Box(
@@ -211,7 +223,7 @@ fun LoginScreen(
                             if (!agreed) showAgreementHint = true
                         }
                     },
-                    enabled = canLogin,
+                    enabled = !uiState.isLoading,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 14.dp)
@@ -326,44 +338,16 @@ fun LoginScreen(
                             .padding(start = 4.dp),
                     )
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .clickable {
-                            agreed = !agreed
-                            if (agreed) showAgreementHint = false
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (agreed) brandGreen else Color.White)
-                            .border(
-                                1.5.dp,
-                                if (agreed) brandGreen else Color(0xFF6C7880),
-                                RoundedCornerShape(4.dp),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (agreed) {
-                            Icon(
-                                Icons.Outlined.Check,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        "我已阅读并同意《用户协议》与《隐私政策》",
-                        color = Muted,
-                        fontSize = 10.sp,
-                        modifier = Modifier.padding(start = 10.dp),
-                    )
-                }
+                AgreementCheckboxRow(
+                    agreed = agreed,
+                    brandGreen = brandGreen,
+                    onToggleAgreed = {
+                        agreed = !agreed
+                        if (agreed) showAgreementHint = false
+                    },
+                    onOpenUserAgreement = { openLegalDocument = AuthLegalDocument.UserAgreement },
+                    onOpenPrivacyPolicy = { openLegalDocument = AuthLegalDocument.PrivacyPolicy },
+                )
                 if (showAgreementHint) {
                     Text(
                         "请先阅读并同意用户协议与隐私政策",

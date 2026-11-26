@@ -104,6 +104,19 @@ class RdiPeriodImpactAggregatorTest {
         assertEquals(1.0, result.factors.single { it.factorCode == "resting_hr" }.changePoints)
     }
 
+    @Test
+    fun `duplicate daily entries are deduplicated before counting valid days`() {
+        val daily = (0 until 7).flatMap { daysAgo ->
+            val date = today.minusDays(daysAgo.toLong())
+            val calc = calculation(contribution("steps", "activity", if (daysAgo == 0) -1.0 else 0.5))
+            listOf(RdiPeriodCalculation(date, calc), RdiPeriodCalculation(date, calc))
+        }
+
+        val result = RdiPeriodImpactAggregator.summarize(7, today, daily)
+
+        assertEquals(7, result.validDays)
+    }
+
     private fun calculation(vararg contributions: RdiContribution) = RdiCalculation(
         rawScore = 50.0 + contributions.sumOf { it.finalPoints },
         displayScore = 50.0 + contributions.sumOf { it.finalPoints },

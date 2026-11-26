@@ -34,7 +34,12 @@ object RdiPeriodAggregator {
         scenario: RdiScenarioForecast? = null,
     ): RdiPeriodSummary {
         require(periodDays in SUPPORTED_PERIODS) { "RDI period must be 7, 30, or 90 days" }
-        val ordered = dailyScores.sortedBy { it.date }.takeLast(periodDays)
+        val ordered = dailyScores
+            .filter { it.score.isFinite() && it.confidence.isFinite() }
+            .associateBy { it.date }
+            .values
+            .sortedBy { it.date }
+            .takeLast(periodDays)
         val required = when (periodDays) {
             7 -> 1
             30 -> 7
@@ -42,12 +47,15 @@ object RdiPeriodAggregator {
         }
         val useCurrent = periodDays == 7
         val score = if (useCurrent) {
-            currentScore?.takeIf { currentConfidence != null && currentConfidence >= MIN_VALID_CONFIDENCE }
+            currentScore?.takeIf {
+                it.isFinite() && currentConfidence != null && currentConfidence.isFinite() &&
+                    currentConfidence >= MIN_VALID_CONFIDENCE
+            }
         } else {
             ordered.map { it.score }.takeIf { it.size >= required }?.median()
         }
         val confidence = if (useCurrent) {
-            currentConfidence?.takeIf { score != null }
+            currentConfidence?.takeIf { it.isFinite() && score != null }
         } else {
             ordered.map { it.confidence }.takeIf { it.size >= required }?.median()
         }

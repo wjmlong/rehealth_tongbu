@@ -446,6 +446,41 @@ class AttributionUiStateTest {
         assertEquals("offline", failed.errorMessage)
     }
 
+    @Test
+    fun `cloud CVD risk presentation formats percentage and conservative mock or missing hints`() {
+        val confirmed = attributionCloudRiskPresentation(
+            AttributionRiskEvaluation(
+                riskScore = 0.042,
+                riskLevel = "moderate",
+                contributions = emptyMap(),
+                confirmed = true,
+                isMock = false,
+                reachable = true,
+                missingFields = listOf("ldl"),
+            ),
+        )
+        assertTrue(confirmed.confirmed)
+        assertEquals("4.2%", confirmed.riskText)
+        assertEquals("中", confirmed.levelText)
+        assertTrue(confirmed.statusHint.contains("血检"))
+
+        val mocked = attributionCloudRiskPresentation(
+            AttributionRiskEvaluation(
+                riskScore = 0.25,
+                riskLevel = "high",
+                contributions = emptyMap(),
+                confirmed = false,
+                isMock = true,
+                reachable = true,
+                missingFields = listOf("sbp", "dbp"),
+            ),
+        )
+        assertFalse(mocked.confirmed)
+        assertEquals("--", mocked.riskText)
+        assertTrue(mocked.statusHint.contains("模拟评估"))
+        assertTrue(mocked.statusHint.contains("袖带血压"))
+    }
+
     private fun map(
         history: List<AttributionHistoryPoint> = emptyList(),
         period: AttributionPeriod = AttributionPeriod.DAYS_7,

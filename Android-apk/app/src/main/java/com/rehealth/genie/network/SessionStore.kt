@@ -5,11 +5,21 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
 /**
+ * Minimal token-session contract consumed by [AuthenticatedApiClient] for 401 clearing
+ * and unit-test substitution without requiring Android keystore context.
+ */
+interface SessionTokenStore {
+    var token: String?
+    val isLoggedIn: Boolean
+    fun clear()
+}
+
+/**
  * Encrypted, local-first store for the JeecgBoot APP token.
  * Token is never logged and only sent via [AuthInterceptor] as `X-Access-Token`.
  * On a 401 the caller must call [clear] and force re-login (no refresh token exists).
  */
-class SessionStore(context: Context) {
+class SessionStore(context: Context) : SessionTokenStore {
 
     private val masterKey = MasterKey.Builder(context)
         .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -23,7 +33,7 @@ class SessionStore(context: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
 
-    var token: String?
+    override var token: String?
         get() = prefs.getString(KEY_TOKEN, null)
         set(value) = prefs.edit().putString(KEY_TOKEN, value).apply()
 
@@ -44,14 +54,14 @@ class SessionStore(context: Context) {
         get() = prefs.getString(KEY_PHONE, null)
         set(value) = prefs.edit().putString(KEY_PHONE, value).apply()
 
-    val isLoggedIn: Boolean
+    override val isLoggedIn: Boolean
         get() = !token.isNullOrBlank()
 
     /**
      * Clears authentication state only. `first_use_at` is a device-local anchor
      * ("已陪伴 X 天") and must survive logout and 401-driven re-login.
      */
-    fun clear() {
+    override fun clear() {
         prefs.edit()
             .remove(KEY_TOKEN)
             .remove(KEY_USER_ID)

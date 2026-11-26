@@ -15,6 +15,7 @@ import androidx.work.WorkerParameters
 import com.rehealth.genie.ReHealthApplication
 import com.rehealth.genie.ring.RingBackgroundCollectionSettings
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -26,7 +27,7 @@ class TelemetryUploadWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val repository = (applicationContext as ReHealthApplication).syncRepository
         if (!repository.canUpload()) return@withContext Result.success()
-        runCatching {
+        try {
             while (true) {
                 val item = repository.claimNextByKind(TELEMETRY_BATCH_KIND) ?: break
                 when (measurementWorkerAction(repository.uploadQueuedItem(item))) {
@@ -43,7 +44,9 @@ class TelemetryUploadWorker(
             }
             repository.pruneDone()
             Result.success()
-        }.getOrElse { error ->
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
             Log.w(TAG, "telemetry upload failed", error)
             Result.retry()
         }

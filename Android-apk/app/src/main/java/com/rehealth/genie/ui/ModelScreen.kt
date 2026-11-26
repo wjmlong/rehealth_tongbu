@@ -42,8 +42,11 @@ internal fun ModelScreen(
     state: RingUiState,
     canonicalRiskStatus: androidx.compose.runtime.State<RemoteFeatureEvaluateStatus?>,
 ) {
-    val inputs = remember { modelPreviewInputs() }
-    Page("端侧健康模型", "你的健康 AI 正在本机运行") {
+    val inputs = remember(state.measurements, state.sleep, state.activity) {
+        modelInputsFromRingState(state)
+    }
+    val confirmedRisk = canonicalRiskStatus.value?.confirmedRiskScore != null
+    Page("端侧健康模型", "端侧特征整理与云端 CVD-16 风险评估 · 仅供健康参考") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ReHealthCardBlock {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -54,20 +57,29 @@ internal fun ModelScreen(
                         Icon(Icons.Outlined.SmartToy, null, tint = Mint, modifier = Modifier.size(24.dp))
                     }
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text("本机运行中", color = Mint, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text("5 项健康数据 · 2 项设备功能", color = Muted, fontSize = 11.sp)
+                        Text("本机特征就绪", color = Mint, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("5 项核心穿戴指标 · 2 项设备能力", color = Muted, fontSize = 11.sp)
                     }
                     Text("7 项", color = Mint, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 }
             }
+            SectionTitle("云端 CVD-16 风险评估状态")
+            ReHealthCardBlock {
+                RemoteFeatureEvaluateRow(canonicalRiskStatus)
+            }
             SectionTitle("端侧学习流程")
             ReHealthCardBlock {
-                ModelPipelineRow("1", "戒指数据采集", "5 项健康数据", true)
+                ModelPipelineRow("1", "穿戴数据采集", "5 项核心健康数据", true)
                 ModelPipelineRow("2", "本地特征工程", "趋势与个人基线", true)
-                ModelPipelineRow("3", "风险模型推理", "今日已完成", true)
-                ModelPipelineRow("4", "个性化学习", "夜间持续更新", false)
+                ModelPipelineRow(
+                    "3",
+                    "云端 CVD-16 风险评估",
+                    if (confirmedRisk) "已返回风险百分比（非医疗诊断）" else "待确认或等待补充输入",
+                    confirmedRisk,
+                )
+                ModelPipelineRow("4", "个性化学习", "随每日同步持续更新", false)
             }
-            SectionTitle("戒指健康数据输入")
+            SectionTitle("穿戴健康数据输入")
             ReHealthCardBlock {
                 inputs.forEachIndexed { index, input ->
                     ModelInputRow(input)
@@ -95,7 +107,7 @@ internal fun ModelScreen(
             ) {
                 Icon(Icons.Outlined.Shield, null, tint = Mint, modifier = Modifier.size(18.dp))
                 Text(
-                    "戒指数据先在本机形成趋势与个人基线；参与云端模型改进前，将单独征得用户授权。",
+                    "穿戴数据先在本机形成趋势与特征；风险百分比与健康建议仅供管理参考，不能替代医疗诊断。",
                     color = Muted,
                     fontSize = 11.sp,
                     lineHeight = 17.sp,

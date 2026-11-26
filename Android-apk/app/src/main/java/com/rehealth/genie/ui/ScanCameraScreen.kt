@@ -62,10 +62,18 @@ fun ScanCameraScreen(
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var granted by remember { mutableStateOf(isCameraGranted(context)) }
     val found = remember { AtomicBoolean(false) }
+    val executor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember {
         BarcodeScanning.getClient(
             BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build(),
         )
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            executor.shutdown()
+            scanner.close()
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -101,7 +109,6 @@ fun ScanCameraScreen(
                         val analysis = ImageAnalysis.Builder()
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .build()
-                        val executor = Executors.newSingleThreadExecutor()
                         analysis.setAnalyzer(executor) { imageProxy ->
                             val mediaImage = imageProxy.image
                             if (mediaImage != null && !found.get()) {

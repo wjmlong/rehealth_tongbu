@@ -124,18 +124,22 @@ internal fun ProfileScreen(
     onHealthMetricsUpdated: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    var showLogoutDialog by remember { mutableStateOf(false) }
-    var showEditDialog by remember { mutableStateOf(false) }
-    var showRhiInputDialog by remember { mutableStateOf(false) }
-    var showScanLinkDialog by remember { mutableStateOf(false) }
-    var showScanner by remember { mutableStateOf(false) }
     val profile = AttributionDataProvenance.trustedProfile(state.patientMvp)
     val latestInterview = state.patientMvp?.latestHealthInterview
     val session = (context.applicationContext as? ReHealthApplication)?.sessionStore
-    val avatarIdentity = session?.userId ?: session?.username ?: "signed-out"
-    val avatarStorageKey = remember(avatarIdentity) { profileAvatarStorageKey(avatarIdentity) }
+    val avatarIdentity = session?.userId?.takeIf(String::isNotBlank)
+        ?: session?.username?.takeIf(String::isNotBlank)
+        ?: "signed-out"
+    val avatarStorageKey = remember(session?.userId, session?.username) {
+        accountOwnerKey(session?.userId, session?.username)
+    }
+    var showLogoutDialog by remember(avatarStorageKey) { mutableStateOf(false) }
+    var showEditDialog by remember(avatarStorageKey) { mutableStateOf(false) }
+    var showRhiInputDialog by remember(avatarStorageKey) { mutableStateOf(false) }
+    var showScanLinkDialog by remember(avatarStorageKey) { mutableStateOf(false) }
+    var showScanner by remember(avatarStorageKey) { mutableStateOf(false) }
     val avatarViewModel: ProfileAvatarViewModel = viewModel(
-        key = "profile-avatar-$avatarStorageKey",
+        key = scopedViewModelKey("profile-avatar", avatarStorageKey),
         factory = remember(context, avatarIdentity) {
             ProfileAvatarViewModel.Factory(context.applicationContext, avatarIdentity)
         },
@@ -146,27 +150,34 @@ internal fun ProfileScreen(
     ) { uri ->
         uri?.let(avatarViewModel::save)
     }
-    val editViewModel: ProfileEditViewModel = viewModel(factory = ProfileEditViewModel.Factory(context))
+    val editViewModel: ProfileEditViewModel = viewModel(
+        key = scopedViewModelKey("profile-edit", avatarStorageKey),
+        factory = ProfileEditViewModel.Factory(context),
+    )
     val editState by editViewModel.uiState.collectAsState()
     val rhiInputViewModel: RhiManualInputViewModel = viewModel(
+        key = scopedViewModelKey("rhi-manual-input", avatarStorageKey),
         factory = RhiManualInputViewModel.Factory(context),
     )
     val rhiInputState by rhiInputViewModel.uiState.collectAsState()
     val serviceContactViewModel: ServiceContactViewModel = viewModel(
+        key = scopedViewModelKey("service-contact", avatarStorageKey),
         factory = ServiceContactViewModel.Factory(context),
     )
     val serviceContactState by serviceContactViewModel.uiState.collectAsState()
     val scanLinkViewModel: ScanLinkViewModel = viewModel(
+        key = scopedViewModelKey("scan-link", avatarStorageKey),
         factory = ScanLinkViewModel.Factory(context),
     )
     val scanLinkState by scanLinkViewModel.uiState.collectAsState()
     val planBindingViewModel: InsurancePlanBindingViewModel = viewModel(
+        key = scopedViewModelKey("insurance-plan-binding", avatarStorageKey),
         factory = InsurancePlanBindingViewModel.Factory(context),
     )
     val planBindingState by planBindingViewModel.uiState.collectAsState()
     // 机构侧可能随时变更（取消保单关联/换专员等），页面每次回到前台强制刷新保险数据。
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, avatarStorageKey) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 serviceContactViewModel.loadForCurrentUser(force = true)
@@ -176,7 +187,7 @@ internal fun ProfileScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(avatarStorageKey) {
         onRefreshProfile()
         rhiInputViewModel.observeCurrentUser()
         serviceContactViewModel.loadForCurrentUser()
@@ -272,8 +283,16 @@ internal fun ProfileScreen(
                 val contact = serviceContactState.contact
                 if (contact == null) {
                     Text(
-                        if (serviceContactState.loading) "正在获取服务关系…" else "暂无专属服务专员",
-                        color = Muted,
+                        when {
+                            serviceContactState.loading -> "正在获取服务关系…"
+                            serviceContactState.errorMessage != null -> serviceContactState.errorMessage!!
+                            else -> "暂无专属服务专员"
+                        },
+                        color = if (serviceContactState.errorMessage != null && !serviceContactState.loading) {
+                            Color(0xFFD94C4C)
+                        } else {
+                            Muted
+                        },
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 8.dp),
                     )
@@ -359,7 +378,7 @@ internal fun ProfileScreen(
                 if (unboundCandidates.isEmpty() && planBindingState.bindings.isEmpty() && !planBindingState.loading) {
                     Text(
                         planBindingState.message ?: "未发现可绑定的保单",
-                        color = Muted,
+                        color = if (planBindingState.isError) Color(0xFFD94C4C) else Muted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 8.dp),
                     )
@@ -414,8 +433,15 @@ internal fun ProfileScreen(
                         Text("我已阅读并同意《健康数据授权协议》", color = Muted, fontSize = 11.sp)
                     }
                 }
-                planBindingState.message?.takeIf { planBindingState.bindings.isNotEmpty() }?.let { message ->
-                    Text(message, color = Mint, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                if (unboundCandidates.isNotEmpty() || planBindingState.bindings.isNotEmpty()) {
+                    planBindingState.message?.let { message ->
+                        Text(
+                            message,
+                            color = if (planBindingState.isError) Color(0xFFD94C4C) else Mint,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
                 }
             }
             ReHealthCardBlock {
@@ -1036,7 +1062,7 @@ private fun ScanLinkDialog(
                         )
                     }
                 }
-                state.message?.takeIf { state.phase == ScanLinkUiState.Phase.INPUT }?.let { error ->
+                state.message?.takeIf { state.phase != ScanLinkUiState.Phase.DONE }?.let { error ->
                     Text(error, color = Color(0xFFE5484D), fontSize = 12.sp)
                 }
                 if (state.busy) {

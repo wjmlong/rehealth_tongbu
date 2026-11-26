@@ -5,11 +5,12 @@ import com.rehealth.genie.ring.data.RingActivityEntity
 import com.rehealth.genie.ring.data.RingMeasurementEntity
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
+import java.time.ZoneId
 import kotlin.math.pow
 
 class HealthFeatureExtractor(
     private val nowProvider: () -> Long = { System.currentTimeMillis() },
+    private val zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
     fun extract(snapshot: HealthMemorySnapshot): CvdFeatureVector {
         val quality = mutableMapOf<String, FeatureQuality>()
@@ -174,25 +175,25 @@ class HealthFeatureExtractor(
         activities: List<RingActivityEntity>,
     ): ExerciseFeature {
         val now = nowProvider()
-        val today = now.toUtcDate()
+        val today = now.toLocalDate(zoneId)
         val startDate = today.minusDays(EXERCISE_LOOKBACK_DAYS - 1)
-        val validActivityDates = activities
-            .filter { it.startedAt <= now && it.isPlausibleActivity() }
-            .mapNotNull { activity ->
-                val date = activity.startedAt.toUtcDate()
-                if (date in startDate..today && activity.qualifiesAsExerciseDay()) date else null
-            }
-        val validDataPresent = activities.any { it.startedAt <= now && it.isPlausibleActivity() }
-        val invalidDataPresent = activities.any { it.startedAt <= now && !it.isPlausibleActivity() }
+        val historical = activities.filter { it.startedAt <= now }
+        val plausible = historical.filter { it.isPlausibleActivity() }
+        val invalidDataPresent = historical.any { !it.isPlausibleActivity() }
 
-        if (validDataPresent) {
-            val latestAt = activities.filter { it.isPlausibleActivity() }.maxOfOrNull { it.startedAt }
+        if (plausible.isNotEmpty()) {
+            val qualifyingDays = plausible
+                .groupBy { it.startedAt.toLocalDate(zoneId) }
+                .count { (date, dayRecords) ->
+                    date in startDate..today && dayRecords.qualifiesAsExerciseDay()
+                }
+            val latestAt = plausible.maxOfOrNull { it.startedAt }
             return ExerciseFeature(
-                days = validActivityDates.distinct().size.coerceIn(0, EXERCISE_LOOKBACK_DAYS.toInt()),
+                days = qualifyingDays.coerceIn(0, EXERCISE_LOOKBACK_DAYS.toInt()),
                 quality = FeatureQuality.valid(
                     source = FeatureSource.REAL_DEVICE,
                     observedAt = latestAt,
-                    reason = "Derived from qualifying ring activity sessions over the last 7 days.",
+                    reason = "Derived from qualifying ring activity sessions or daily steps over the last 7 days.",
                 ),
             )
         }
@@ -319,15 +320,34 @@ private fun RingActivityEntity.isPlausibleActivity(): Boolean =
         caloriesKcal >= 0.0 &&
         durationMinutes in 0..1_440
 
-private fun RingActivityEntity.qualifiesAsExerciseDay(): Boolean {
-    val vigorous = activityType.lowercase() in setOf(
-        "running",
-        "run",
-        "hiit",
-        "vigorous",
-        "high_intensity",
+private fun List<RingActivityEntity>.qualifiesAsExerciseDay(): Boolean {
+    val aggregates = filter { it.activityType.isDailyAggregate() }
+    val sessions = filterNot { it.activityType.isDailyAggregate() }
+    val dailySteps = maxOf(
+        aggregates.maxOfOrNull { it.steps } ?: 0,
+        sessions.sumOf { it.steps },
     )
-    return durationMinutes >= if (vigorous) 15 else 30
+    if (dailySteps >= DAILY_STEP_QUALIFYING_THRESHOLD) return true
+    val moderateEquivalentMinutes = sumOf { activity ->
+        val vigorous = activity.activityType.lowercase() in VIGOROUS_ACTIVITY_TYPES
+        if (vigorous) activity.durationMinutes * 2 else activity.durationMinutes
+    }
+    return moderateEquivalentMinutes >= 30
+}
+
+private const val DAILY_STEP_QUALIFYING_THRESHOLD = 6_000
+
+private val VIGOROUS_ACTIVITY_TYPES = setOf(
+    "running",
+    "run",
+    "hiit",
+    "vigorous",
+    "high_intensity",
+)
+
+private fun String.isDailyAggregate(): Boolean {
+    val value = lowercase()
+    return value.contains("daily") || value.contains("summary") || value == "steps"
 }
 
 private fun extractBmi(profile: BaselineHealthProfile?): Double? {
@@ -350,5 +370,5 @@ private fun normalizeGender(value: String?): Int? =
 
 private fun Boolean.toIntFlag(): Int = if (this) 1 else 0
 
-private fun Long.toUtcDate(): LocalDate =
-    Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()
+private fun Long.toLocalDate(zoneId: ZoneId): LocalDate =
+    Instant.ofEpochMilli(this).atZone(zoneId).toLocalDate()

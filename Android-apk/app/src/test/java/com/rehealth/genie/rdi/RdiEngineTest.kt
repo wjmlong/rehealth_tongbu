@@ -143,6 +143,33 @@ class RdiEngineTest {
         assertTrue(diet.sumOf { it.finalPoints } < 0.0)
     }
 
+    @Test
+    fun `non finite or zero weight and meal inputs never produce NaN`() {
+        val weights = (0L..14L).map { daysAgo ->
+            WeightPoint(today.minusDays(14L - daysAgo), if (daysAgo == 0L) 0.0 else 70.0)
+        }
+        val meals = listOf(
+            dietRecord("lunch", Double.NaN, proteinGrams = Double.NaN, sodiumMilligrams = Double.NaN),
+        )
+        val result = RdiEngine.calculate(
+            RdiCalculationInput(
+                scoredOn = today,
+                zoneId = zone,
+                activities = emptyList(),
+                sleepSessions = emptyList(),
+                measurements = emptyList(),
+                previousDisplayScore = null,
+                weights = weights,
+                dietRecords = meals,
+            ),
+        )
+
+        assertTrue(result.rawScore.isFinite())
+        assertTrue(result.displayScore.isFinite())
+        assertTrue(result.confidence.isFinite())
+        assertTrue(result.contributions.none { !it.finalPoints.isFinite() })
+    }
+
     private fun dietRecord(
         mealType: String,
         kcal: Double,

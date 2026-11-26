@@ -415,6 +415,32 @@ class RhiLiteEngineTest {
         )
     }
 
+    @Test
+    fun `manual sedentary and vo2max inputs are retained when recent 7d wearable steps are absent`() {
+        val updatedAt = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val result = RhiLiteEngine.calculate(
+            RhiLiteCalculationInput(
+                scoredOn = today,
+                zoneId = zoneId,
+                activities = emptyList(),
+                sleepSessions = emptyList(),
+                measurements = emptyList(),
+                previousDisplayScore = null,
+                context = RhiContextInput(
+                    manual = RhiManualHealthInputEntity(
+                        userId = "user",
+                        sedentaryHoursPerDay = 6.0,
+                        vo2MaxMlKgMin = 42.0,
+                        updatedAt = updatedAt,
+                    ),
+                ),
+            ),
+        )
+
+        assertTrue("sedentary_hours_7d_mean" in result.features)
+        assertTrue("cardiorespiratory_fitness_score" in result.features)
+    }
+
     private fun calculate(
         currentSteps: Int,
         previousDisplay: Double? = null,

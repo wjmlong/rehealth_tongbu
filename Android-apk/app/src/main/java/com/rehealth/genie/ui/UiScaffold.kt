@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import com.rehealth.genie.data.profileAvatarStorageKey
 import com.rehealth.genie.ring.data.RingSleepSessionEntity
 import com.rehealth.genie.ui.theme.Canvas
 import com.rehealth.genie.ui.theme.Ink
@@ -69,6 +70,15 @@ internal fun formatSteps(value: Double?): String =
 internal fun SectionTitle(text: String) {
     Text(text, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
 }
+
+internal fun accountOwnerKey(userId: String?, username: String?): String =
+    profileAvatarStorageKey(
+        userId?.takeIf(String::isNotBlank)
+            ?: username?.takeIf(String::isNotBlank)
+            ?: "signed-out",
+    )
+
+internal fun scopedViewModelKey(scope: String, ownerKey: String): String = "$scope-$ownerKey"
 
 @Composable
 internal fun ReHealthCardBlock(content: @Composable ColumnScope.() -> Unit) {

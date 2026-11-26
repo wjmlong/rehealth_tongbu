@@ -98,34 +98,32 @@ fun AttributionScreen(
 ) {
     val application = LocalContext.current.applicationContext as ReHealthApplication
     val behaviorOwnerKey = remember(application.sessionStore.userId, application.sessionStore.username) {
-        profileAvatarStorageKey(
-            application.sessionStore.userId ?: application.sessionStore.username ?: "signed-out",
-        )
+        accountOwnerKey(application.sessionStore.userId, application.sessionStore.username)
     }
     val dietEntryViewModel: DietEntryViewModel = viewModel(
-        key = "diet-entry-$behaviorOwnerKey",
+        key = scopedViewModelKey("diet-entry", behaviorOwnerKey),
         factory = DietEntryViewModel.Factory(LocalContext.current),
     )
     val dietEntryState by dietEntryViewModel.state.collectAsState()
     val activeWearableBinding by application.activeWearableStore.activeBinding.collectAsState()
     val rhiViewModel: RhiViewModel = viewModel(
-        key = "rhi-$behaviorOwnerKey",
+        key = scopedViewModelKey("rhi", behaviorOwnerKey),
         factory = RhiViewModel.Factory(LocalContext.current),
     )
     val rhiPeriodSummary by rhiViewModel.periodSummary.collectAsState()
     val rhiRefreshError by rhiViewModel.refreshError.collectAsState()
     val rdiViewModel: RdiViewModel = viewModel(
-        key = "rdi-$behaviorOwnerKey",
+        key = scopedViewModelKey("rdi", behaviorOwnerKey),
         factory = RdiViewModel.Factory(LocalContext.current),
     )
     val rdiPeriodSummary by rdiViewModel.periodSummary.collectAsState()
     val behaviorViewModel: BehaviorRecordViewModel = viewModel(
-        key = "behavior-records-$behaviorOwnerKey",
+        key = scopedViewModelKey("behavior-records", behaviorOwnerKey),
         factory = remember(application) { BehaviorRecordViewModel.Factory(application) },
     )
     val behaviorState by behaviorViewModel.state.collectAsState()
     val feedbackViewModel: InterventionFeedbackViewModel = viewModel(
-        key = "insurance-feedback-$behaviorOwnerKey",
+        key = scopedViewModelKey("insurance-feedback", behaviorOwnerKey),
         factory = InterventionFeedbackViewModel.Factory(LocalContext.current),
     )
     val feedbackState by feedbackViewModel.uiState.collectAsState()
@@ -134,10 +132,10 @@ fun AttributionScreen(
         behaviorViewModel.refreshToday()
     }
 
-    var selectedPeriod by remember { mutableStateOf(AttributionPeriod.DAYS_7) }
-    var retryKey by remember { mutableIntStateOf(0) }
-    var requestSequence by remember { mutableLongStateOf(0L) }
-    var refreshState by remember { mutableStateOf(AttributionRefreshState()) }
+    var selectedPeriod by remember(behaviorOwnerKey) { mutableStateOf(AttributionPeriod.DAYS_7) }
+    var retryKey by remember(behaviorOwnerKey) { mutableIntStateOf(0) }
+    var requestSequence by remember(behaviorOwnerKey) { mutableLongStateOf(0L) }
+    var refreshState by remember(behaviorOwnerKey) { mutableStateOf(AttributionRefreshState()) }
     val rdiScenarioInterventions = remember(ringState.patientMvp?.interventionPlan) {
         ringState.patientMvp?.interventionPlan.orEmpty().map { intervention ->
             RdiScenarioIntervention(
@@ -150,11 +148,12 @@ fun AttributionScreen(
         }
     }
 
-    LaunchedEffect(activeWearableBinding.address, activeWearableBinding.vendor) {
+    LaunchedEffect(behaviorOwnerKey, activeWearableBinding.address, activeWearableBinding.vendor) {
         dietEntryViewModel.preparePendingUploads()
     }
 
     LaunchedEffect(
+        behaviorOwnerKey,
         selectedPeriod,
         ringState.lastSyncAt,
         ringState.patientMvp?.profile?.updatedAt,
@@ -166,6 +165,7 @@ fun AttributionScreen(
     }
 
     LaunchedEffect(
+        behaviorOwnerKey,
         selectedPeriod,
         ringState.lastSyncAt,
         activeWearableBinding.address,
@@ -176,6 +176,7 @@ fun AttributionScreen(
     }
 
     LaunchedEffect(
+        behaviorOwnerKey,
         retryKey,
         ringState.lastSyncAt,
         ringState.patientMvp?.updatedAt,
@@ -271,6 +272,7 @@ fun AttributionScreen(
 
     AttributionContent(
         state = uiState,
+        evaluation = evaluation,
         rhiImprovement = rhiImprovement,
         rhiError = rhiRefreshError,
         dietEntryState = dietEntryState,
@@ -303,6 +305,7 @@ fun AttributionScreen(
 @Composable
 private fun AttributionContent(
     state: AttributionUiState,
+    evaluation: AttributionRiskEvaluation?,
     rhiImprovement: AttributionRhiImprovementUi,
     rhiError: String?,
     dietEntryState: DietEntryUiState,
@@ -354,7 +357,7 @@ private fun AttributionContent(
                 )
             }
         }
-        item { AttributionSummaryCard(state, rhiImprovement, rhiError) }
+        item { AttributionSummaryCard(state, evaluation, rhiImprovement, rhiError) }
         item {
             AttributionRiskTrendCard(
                 period = state.period,
@@ -371,7 +374,7 @@ private fun AttributionContent(
             )
         }
         item { AttributionActivityCard(state.activity, behaviorRecords) }
-        item { AttributionFactorsCard(state.factorGroups) }
+        item { AttributionFactorsCard(state.factorGroups, factorConfirmed = evaluation?.factorConfirmed == true) }
         item {
             AttributionPlanCard(
                 interventions = state.interventions,
@@ -470,16 +473,69 @@ private fun AttributionRefreshBanner(
     }
 }
 
+internal data class AttributionCloudRiskPresentation(
+    val riskText: String,
+    val levelText: String,
+    val statusHint: String,
+    val confirmed: Boolean,
+)
+
+internal fun attributionCloudRiskPresentation(
+    evaluation: AttributionRiskEvaluation?,
+): AttributionCloudRiskPresentation {
+    if (evaluation == null) {
+        return AttributionCloudRiskPresentation(
+            riskText = "--",
+            levelText = "评估中",
+            statusHint = "正在请求云端 CVD-16 心血管风险评估（仅供参考，非医疗诊断）",
+            confirmed = false,
+        )
+    }
+    val validScore = evaluation.riskScore?.takeIf {
+        evaluation.confirmed && it.isFinite() && it in 0.0..1.0
+    }
+    val missingHint = missingClinicalInputHint(evaluation.missingFields)
+    return if (validScore != null) {
+        AttributionCloudRiskPresentation(
+            riskText = String.format(Locale.US, "%.1f%%", validScore * 100.0),
+            levelText = evaluation.riskLevel.riskLevelLabel(),
+            statusHint = missingHint
+                ?: "已由云端 CVD-16 / RDI-16 模型计算（概率百分比，非医疗诊断）",
+            confirmed = true,
+        )
+    } else {
+        val hint = when {
+            evaluation.isMock == true -> buildString {
+                append("云端当前返回模拟评估，未展示风险百分比")
+                if (missingHint != null) append("；$missingHint")
+            }
+            !evaluation.reachable -> buildString {
+                append("云端 CVD-16 服务暂不可用，请检查网络和登录状态后重试")
+                if (missingHint != null) append("；$missingHint")
+            }
+            else -> missingHint ?: "云端 CVD-16 风险结果待确认，暂不展示风险百分比"
+        }
+        AttributionCloudRiskPresentation(
+            riskText = "--",
+            levelText = "待确认",
+            statusHint = hint,
+            confirmed = false,
+        )
+    }
+}
+
 @Composable
 private fun AttributionSummaryCard(
     state: AttributionUiState,
+    evaluation: AttributionRiskEvaluation?,
     rhiImprovement: AttributionRhiImprovementUi,
     rhiError: String?,
 ) {
+    val cloudRisk = attributionCloudRiskPresentation(evaluation)
     AttributionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("健康改善得分", color = Palette.TextPrimary, style = Type.CardTitle)
+                Text("健康改善得分（RHI-100）", color = Palette.TextPrimary, style = Type.CardTitle)
                 Text(
                     rhiImprovement.improvementText,
                     color = when {
@@ -491,6 +547,11 @@ private fun AttributionSummaryCard(
                     modifier = Modifier.padding(top = Dimensions.SummaryScoreTop),
                 )
                 Text(
+                    "0–100 分 · 分数越高越健康",
+                    color = Palette.TextSecondary,
+                    style = Type.Micro,
+                )
+                Text(
                     rhiError ?: rhiImprovement.comparisonText,
                     color = Palette.TextSecondary,
                     style = Type.Detail,
@@ -498,12 +559,17 @@ private fun AttributionSummaryCard(
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text("RDI-16 风险指数", color = Palette.TextSecondary, style = Type.Body)
+                Text("本地 RDI 负荷", color = Palette.TextSecondary, style = Type.Body)
                 Text(
                     state.currentRiskText,
                     color = Palette.TextPrimary,
                     style = Type.RiskScore,
                     modifier = Modifier.padding(top = Dimensions.PageSubtitleTop),
+                )
+                Text(
+                    "0–100 · 越低短期负荷越低",
+                    color = Palette.TextSecondary,
+                    style = Type.Micro,
                 )
                 Text(
                     if (state.selectedHistory.isEmpty()) {
@@ -516,6 +582,34 @@ private fun AttributionSummaryCard(
                     modifier = Modifier.padding(top = Dimensions.SummarySupportingTop),
                 )
             }
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(top = Dimensions.FactorRowTop)
+                .clip(RoundedCornerShape(Dimensions.ContentRadius))
+                .background(Palette.SurfaceSubtle)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "CVD-16 / RDI-16 心血管风险",
+                    color = Palette.TextPrimary,
+                    style = Type.Detail,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "${cloudRisk.riskText} · ${cloudRisk.levelText}",
+                    color = if (cloudRisk.confirmed) Palette.Accent else Palette.TextSecondary,
+                    style = Type.Detail,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Text(
+                cloudRisk.statusHint,
+                color = Palette.TextSecondary,
+                style = Type.Micro,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
         if (rhiImprovement.selectedHistory.size >= 2) {
             RhiHistoryChart(
@@ -530,7 +624,7 @@ private fun AttributionSummaryCard(
                     .clip(RoundedCornerShape(Dimensions.ContentRadius)).background(Palette.SurfaceSubtle),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("动态心健康指数趋势正在积累", color = Palette.TextSecondary, style = Type.Body)
+                Text("RHI-100 动态健康指数趋势正在积累", color = Palette.TextSecondary, style = Type.Body)
             }
         }
     }
@@ -546,9 +640,9 @@ private fun AttributionRiskTrendCard(
     AttributionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("个人风险趋势", color = Palette.TextPrimary, style = Type.CardTitle)
+                Text("本地 RDI 负荷趋势", color = Palette.TextPrimary, style = Type.CardTitle)
                 Text(
-                    "RDI-16 · ${period.selectorLabel}每日风险变化",
+                    "0–100 · ${period.selectorLabel}近期可干预负荷（非医疗诊断）",
                     color = Palette.TextSecondary,
                     style = Type.Detail,
                 )
@@ -567,7 +661,7 @@ private fun AttributionRiskTrendCard(
         AttributionRdiTrendContent(history, scenario)
         RdiImpactSection(period.days.toInt(), impact)
         Text(
-            "情景模拟基于近期健康状态，不代表未来疾病发生概率。",
+            "30 天情景模拟（维持现状 vs 执行计划）仅反映近期可干预负荷推演，不代表未来疾病发生概率或医疗诊断。",
             color = Palette.TextSecondary,
             style = Type.Micro,
             modifier = Modifier.padding(top = Dimensions.AttTop),
@@ -597,7 +691,7 @@ private fun AttributionRdiTrendContent(
             )
         }
     } else {
-        AttributionCompactMessage("RDI-16 历史不足 2 个有效日，暂不能绘制变化曲线。")
+        AttributionCompactMessage("本地 RDI 历史不足 2 个有效日，暂不能绘制负荷变化曲线。")
     }
     Column(modifier = Modifier.fillMaxWidth().padding(top = Dimensions.LegendTop)) {
         Row(
@@ -606,7 +700,7 @@ private fun AttributionRdiTrendContent(
         ) {
             AttributionTrendLegend(
                 color = Palette.ForecastActual,
-                label = "已发生的 RDI-16 风险指数",
+                label = "已发生的本地 RDI 负荷（0–100）",
                 modifier = Modifier.weight(1f),
             )
             AttributionTrendLegend(
@@ -964,7 +1058,10 @@ private fun AttributionActivityCard(
 }
 
 @Composable
-private fun AttributionFactorsCard(groups: List<AttributionFactorGroupUi>) {
+private fun AttributionFactorsCard(
+    groups: List<AttributionFactorGroupUi>,
+    factorConfirmed: Boolean,
+) {
     var expandedFactor by remember { mutableStateOf<String?>(null) }
     val factors = groups.flatMap { it.factors }
     val absoluteContributions = factors.mapNotNull { factor ->
@@ -977,8 +1074,11 @@ private fun AttributionFactorsCard(groups: List<AttributionFactorGroupUi>) {
     val ranks = factors.mapIndexed { index, factor -> factor.key to index + 1 }.toMap()
     AttributionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("贡献因素", color = Palette.TextPrimary, style = Type.CardTitle, modifier = Modifier.weight(1f))
-            Text("16 项 · 点击查看依据", color = Palette.TextSecondary, style = Type.Detail)
+            Text("16 项健康因素贡献", color = Palette.TextPrimary, style = Type.CardTitle, modifier = Modifier.weight(1f))
+            Text("Factor16 规则 · 点击查看依据", color = Palette.TextSecondary, style = Type.Detail)
+        }
+        if (!factorConfirmed || absoluteContributions.isEmpty()) {
+            AttributionCompactMessage("尚未获取云端 Factor16 规则贡献，贡献分暂不可用；展开可查看输入与保守建议。")
         }
         groups.forEach { group ->
             Text(
@@ -1582,17 +1682,20 @@ private fun AttributionForecastMetric(label: String, value: String, color: Color
 @Composable
 private fun RhiHistoryChart(history: List<RhiDailyScore>, modifier: Modifier) {
     Canvas(modifier) {
-        if (history.size < 2) return@Canvas
-        val values = history.map { it.score.toFloat() }
-        val minimum = values.minOrNull() ?: return@Canvas
-        val maximum = values.maxOrNull() ?: return@Canvas
-        val range = (maximum - minimum).coerceAtLeast(0.01f)
+        val values = history.map { it.score.toFloat() }.filter { it.isFinite() && it in 0f..100f }
+        if (values.size < 2) return@Canvas
+        val rawMin = values.minOrNull() ?: return@Canvas
+        val rawMax = values.maxOrNull() ?: return@Canvas
+        val pad = ((rawMax - rawMin) * 0.15f).coerceAtLeast(1f)
+        val minimum = (rawMin - pad).coerceAtLeast(0f)
+        val maximum = (rawMax + pad).coerceAtMost(100f).coerceAtLeast(minimum + 0.1f)
+        val range = maximum - minimum
         val top = Dimensions.HistoryChartInset.toPx()
         val bottom = size.height - Dimensions.HistoryChartInset.toPx()
         val path = Path()
         values.forEachIndexed { index, value ->
             val x = size.width * index / values.lastIndex
-            val y = bottom - ((value - minimum) / range) * (bottom - top)
+            val y = (bottom - ((value - minimum) / range) * (bottom - top)).coerceIn(top, bottom)
             if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
             drawCircle(Palette.Accent, radius = Dimensions.HistoryChartDotRadius.toPx(), center = Offset(x, y))
         }

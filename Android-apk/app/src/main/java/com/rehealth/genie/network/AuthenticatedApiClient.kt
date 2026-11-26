@@ -61,15 +61,20 @@ interface RhiManualHealthInputSyncClient {
  *
  * No refresh token exists (per E1.2 frozen contract), so 401 requires full re-login.
  */
-class AuthenticatedApiClient(
+class AuthenticatedApiClient internal constructor(
     private val baseUrl: String,
     private val httpClient: OkHttpClient,
-    private val sessionStore: SessionStore,
+    private val sessionStore: SessionTokenStore,
 ) : MeasurementUploadClient,
     HealthInterviewUploadClient,
     RhiSnapshotUploadClient,
     RdiSnapshotUploadClient,
     RhiManualHealthInputSyncClient {
+    constructor(
+        baseUrl: String,
+        httpClient: OkHttpClient,
+        sessionStore: SessionStore,
+    ) : this(baseUrl, httpClient, sessionStore as SessionTokenStore)
     private var mobileApi = ReHealthMobileApi(
         baseUrl = baseUrl,
         httpClient = httpClient,
@@ -315,26 +320,23 @@ class AuthenticatedApiClient(
 
     /**
      * Send a bind-phone SMS for the authenticated account (registration-SMS infra,
-     * cooldown/quota and Dypnsapi). Maps backend business errors to [ApiResult.InvalidRequest].
+     * cooldown/quota and Dypnsapi). Routed through [executeWithAuth] so HTTP 401
+     * triggers session clearing while Jeecg business errors surface as [ApiResult.InvalidRequest].
      */
-    suspend fun bindPhoneSms(phone: String): ApiResult<Unit> {
-        return when (val outcome = mobileApi.bindPhoneSms(phone)) {
-            is RemotePhmOutcome.Success -> ApiResult.Success(Unit)
-            is RemotePhmOutcome.Failure -> ApiResult.InvalidRequest(outcome.error.message)
+    suspend fun bindPhoneSms(phone: String): ApiResult<Unit> =
+        executeWithAuth(businessErrorsAsInvalidRequest = true) {
+            mobileApi.bindPhoneSms(phone)
         }
-    }
 
     /**
-     * Verify the SMS code and bind the phone to the authenticated account. Backend business
-     * errors (wrong/expired code, phone taken) surface as [ApiResult.InvalidRequest] with the
-     * backend message.
+     * Verify the SMS code and bind the phone to the authenticated account. Routed
+     * through [executeWithAuth] so HTTP 401 triggers session clearing while backend
+     * business errors (wrong/expired code, phone taken) surface as [ApiResult.InvalidRequest].
      */
-    suspend fun bindPhone(phone: String, smsCode: String): ApiResult<BindPhoneResponse> {
-        return when (val outcome = mobileApi.bindPhone(phone, smsCode)) {
-            is RemotePhmOutcome.Success -> ApiResult.Success(outcome.data)
-            is RemotePhmOutcome.Failure -> ApiResult.InvalidRequest(outcome.error.message)
+    suspend fun bindPhone(phone: String, smsCode: String): ApiResult<BindPhoneResponse> =
+        executeWithAuth(businessErrorsAsInvalidRequest = true) {
+            mobileApi.bindPhone(phone, smsCode)
         }
-    }
 
     /**
      * Step 1 of registration: request a registration SMS through the public, rate-limited
@@ -409,6 +411,7 @@ class AuthenticatedApiClient(
     }
 
     private suspend fun <T> executeWithAuth(
+        businessErrorsAsInvalidRequest: Boolean = false,
         block: suspend () -> RemotePhmOutcome<T>,
     ): ApiResult<T> = withContext(Dispatchers.IO) {
         if (!sessionStore.isLoggedIn) {
@@ -432,6 +435,8 @@ class AuthenticatedApiClient(
                             ApiResult.Forbidden(error.message)
                         } else if (error.code == 503) {
                             ApiResult.ServiceUnavailable(error.message)
+                        } else if (businessErrorsAsInvalidRequest) {
+                            ApiResult.InvalidRequest(error.message)
                         } else {
                             ApiResult.NetworkError(error.message)
                         }

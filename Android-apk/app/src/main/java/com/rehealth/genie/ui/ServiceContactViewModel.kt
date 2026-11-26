@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 data class ServiceContactUiState(
     val contact: InsuranceServiceContactDto? = null,
     val loading: Boolean = false,
+    val errorMessage: String? = null,
 )
 
 /** 读取当前登录用户的保险服务专员（服务关系），按账号隔离并避免重复加载。 */
@@ -33,7 +34,12 @@ class ServiceContactViewModel(context: Context) : ViewModel() {
             _uiState.value = ServiceContactUiState(loading = true)
             _uiState.value = when (val result = app.authenticatedApiClient.getServiceContact()) {
                 is ApiResult.Success -> ServiceContactUiState(contact = result.data)
-                else -> ServiceContactUiState()
+                is ApiResult.Unauthorized -> ServiceContactUiState(
+                    errorMessage = "登录已失效，请重新登录后查看服务专员",
+                )
+                else -> ServiceContactUiState(
+                    errorMessage = "服务专员信息暂时无法获取，请检查网络后刷新",
+                )
             }
         }
     }

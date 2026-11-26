@@ -527,6 +527,52 @@ class ReHealthMobileApiRouteContractTest {
         assertRequest("/jeecg-boot/rehealth/mobile/insurance/plans/bindable-policies", "GET")
     }
 
+    @Test
+    fun `auth register wechat login and bind phone endpoints preserve routes`() = runTest {
+        server.start()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(SUCCESS_ENVELOPE))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"success":true,"code":200,"result":{"token":"wx-tok","userInfo":{"id":"u-wx","username":"openid-1","phone":null}}}""",
+            ),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody(SUCCESS_ENVELOPE))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"success":true,"code":200,"result":{"userInfo":{"id":"u-wx","username":"openid-1","phone":"13800138000"}}}""",
+            ),
+        )
+        val unauthApi = ReHealthMobileApi(
+            baseUrl = server.url("/jeecg-boot/").toString(),
+            httpClient = OkHttpClient(),
+        )
+        assertIs<RemotePhmOutcome.Success<*>>(
+            unauthApi.register("13800138000", "123456", "13800138000", "pass1234"),
+        )
+        val regReq = server.takeRequest()
+        assertEquals("/jeecg-boot/sys/user/register", regReq.path)
+        assertEquals("POST", regReq.method)
+        assertEquals(null, regReq.getHeader("X-Access-Token"))
+
+        assertIs<RemotePhmOutcome.Success<*>>(
+            unauthApi.wechatAppLogin(com.rehealth.genie.network.dto.WechatAppLoginRequest("wx-code")),
+        )
+        val wxReq = server.takeRequest()
+        assertEquals("/jeecg-boot/rehealth/mobile/wechat/app-login", wxReq.path)
+        assertEquals("POST", wxReq.method)
+
+        val authApi = ReHealthMobileApi(
+            baseUrl = server.url("/jeecg-boot/").toString(),
+            httpClient = OkHttpClient(),
+            apiToken = "synthetic-test-token",
+        )
+        assertIs<RemotePhmOutcome.Success<*>>(authApi.bindPhoneSms("13800138000"))
+        assertRequest("/jeecg-boot/rehealth/mobile/account/bind-phone/sms", "POST")
+
+        assertIs<RemotePhmOutcome.Success<*>>(authApi.bindPhone("13800138000", "123456"))
+        assertRequest("/jeecg-boot/rehealth/mobile/account/bind-phone", "POST")
+    }
+
     private fun assertRequest(expectedPath: String, expectedMethod: String): okhttp3.mockwebserver.RecordedRequest {
         val request = server.takeRequest()
         assertEquals(expectedPath, request.path)

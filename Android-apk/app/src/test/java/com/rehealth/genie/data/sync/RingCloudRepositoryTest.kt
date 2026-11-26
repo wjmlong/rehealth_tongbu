@@ -5,12 +5,15 @@ import com.rehealth.genie.network.dto.RecentMeasurementDto
 import com.rehealth.genie.network.dto.RecentSleepSessionDto
 import com.rehealth.genie.network.dto.RecentTelemetryResponseDto
 import com.rehealth.genie.ring.RingDevice
+import com.rehealth.genie.ring.data.RingActivityEntity
 import com.rehealth.genie.ring.data.RingMeasurementEntity
+import com.rehealth.genie.ring.data.RingSleepSessionEntity
 import com.rehealth.genie.ring.provider.WearableVendor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RingCloudRepositoryTest {
@@ -42,6 +45,7 @@ class RingCloudRepositoryTest {
                     awakeMinutes = 20,
                     remMinutes = 110,
                     interruptionMinutes = 5,
+                    totalSleepMinutes = 495,
                     source = "MRD",
                 ),
             ),
@@ -72,6 +76,7 @@ class RingCloudRepositoryTest {
         assertTrue(batch.sleepSessions.single().id.startsWith("cloud-sleep-"))
         assertEquals("admin-user", batch.sleepSessions.single().ownerUserId)
         assertEquals("ring-1", batch.sleepSessions.single().deviceId)
+        assertEquals(495, batch.sleepSessions.single().totalSleepMinutes)
         assertTrue(batch.activities.single().id.startsWith("cloud-activity-"))
         assertEquals("admin-user", batch.activities.single().ownerUserId)
         assertEquals("ring-1", batch.activities.single().deviceId)
@@ -296,5 +301,239 @@ class RingCloudRepositoryTest {
 
         assertEquals("synthetic_qa", payload.source)
         assertTrue(payload.deviceId.orEmpty().startsWith("mock-"))
+    }
+
+    @Test
+    fun `incremental telemetry plan preserves multi-day increments and skips unchanged repeats`() {
+        val device = RingDevice("11:22:33:44:55:77", "HBand", -40)
+        val day1 = 1_720_000_000_000L
+        val day2 = day1 + 86_400_000L
+        val measurements = listOf(
+            RingMeasurementEntity(
+                id = "cloud-hr-newer",
+                metricType = "HEART_RATE",
+                measuredAt = day2 + 60_000L,
+                primaryValue = 99.0,
+                unit = "bpm",
+                source = "hband_wearable",
+                ownerUserId = "user-1",
+                deviceId = device.address,
+            ),
+            RingMeasurementEntity(
+                id = "local-hr-day1",
+                metricType = "HEART_RATE",
+                measuredAt = day1,
+                primaryValue = 68.0,
+                unit = "bpm",
+                source = "hband_wearable",
+                ownerUserId = "user-1",
+                deviceId = device.address,
+            ),
+            RingMeasurementEntity(
+                id = "local-hr-day2",
+                metricType = "HEART_RATE",
+                measuredAt = day2,
+                primaryValue = 72.0,
+                unit = "bpm",
+                source = "hband_wearable",
+                ownerUserId = "user-1",
+                deviceId = device.address,
+            ),
+        )
+        val sleeps = listOf(
+            RingSleepSessionEntity(
+                id = "sleep-day1",
+                startedAt = day1 - 8 * 3_600_000L,
+                endedAt = day1,
+                deepMinutes = 90,
+                lightMinutes = 240,
+                awakeMinutes = 0,
+                remMinutes = 0,
+                interruptionMinutes = 0,
+                source = "hband_wearable",
+                totalSleepMinutes = 360,
+                ownerUserId = "user-1",
+                deviceId = device.address,
+            ),
+            RingSleepSessionEntity(
+                id = "sleep-day2",
+                startedAt = day2 - 8 * 3_600_000L,
+                endedAt = day2,
+                deepMinutes = 100,
+                lightMinutes = 260,
+                awakeMinutes = 0,
+                remMinutes = 0,
+                interruptionMinutes = 0,
+                source = "hband_wearable",
+                totalSleepMinutes = 400,
+                ownerUserId = "user-1",
+                deviceId = device.address,
+            ),
+        )
+        val activities = listOf(
+            RingActivityEntity(
+                id = "act-day1",
+                startedAt = day1,
+                endedAt = day1 + 3_600_000L,
+                activityType = "daily_steps",
+                steps = 5_000,
+                distanceMeters = 3_500.0,
+                caloriesKcal = 200.0,
+                durationMinutes = 0,
+                averageHeartRate = null,
+                source = "hband_wearable",
+                ownerUserId = "user-1",
+                deviceId = device.address,
+            ),
+            RingActivityEntity(
+                id = "act-day2",
+                startedAt = day2,
+                endedAt = day2 + 3_600_000L,
+                activityType = "daily_steps",
+                steps = 8_200,
+                distanceMeters = 5_800.0,
+                caloriesKcal = 340.0,
+                durationMinutes = 0,
+                averageHeartRate = null,
+                source = "hband_wearable",
+                ownerUserId = "user-1",
+                deviceId = device.address,
+            ),
+        )
+
+        val firstPlan = RingCloudRepository.buildIncrementalTelemetryBatches(
+            device = device,
+            collectedAt = day2 + 120_000L,
+            trigger = "manual_sync",
+            vendor = WearableVendor.HBAND,
+            ownerUserId = "user-1",
+            rawMeasurements = measurements,
+            rawSleepSessions = sleeps,
+            rawActivities = activities,
+        )
+
+        val firstBatch = firstPlan.batches.single()
+        assertEquals(listOf("local-hr-day1", "local-hr-day2"), firstBatch.measurements?.map { it["id"] })
+        assertEquals(listOf("sleep-day1", "sleep-day2"), firstBatch.sleepSessions?.map { it["id"] })
+        assertEquals(listOf(360, 400), firstBatch.sleepSessions?.map { it["totalSleepMinutes"] })
+        assertEquals(listOf("act-day1", "act-day2"), firstBatch.activitySessions?.map { it["id"] })
+
+        val nextHr = RingMeasurementEntity(
+            id = "local-hr-active",
+            metricType = "HEART_RATE",
+            measuredAt = day2 + 300_000L,
+            primaryValue = 75.0,
+            unit = "bpm",
+            source = "hband_wearable",
+            ownerUserId = "user-1",
+            deviceId = device.address,
+        )
+        val secondPlan = RingCloudRepository.buildIncrementalTelemetryBatches(
+            device = device,
+            collectedAt = day2 + 300_000L,
+            trigger = "scheduled_active_measurement",
+            vendor = WearableVendor.HBAND,
+            ownerUserId = "user-1",
+            rawMeasurements = measurements + nextHr,
+            rawSleepSessions = sleeps,
+            rawActivities = activities,
+            knownFingerprints = firstPlan.enqueuedFingerprints,
+        )
+
+        val secondBatch = secondPlan.batches.single()
+        assertEquals(listOf("local-hr-active"), secondBatch.measurements?.map { it["id"] })
+        assertTrue(secondBatch.sleepSessions.isNullOrEmpty())
+        assertTrue(secondBatch.activitySessions.isNullOrEmpty())
+    }
+
+    @Test
+    fun `sleep restore preserves local totalSleepMinutes without inserting shadow duplicate`() {
+        val startedAt = 1_720_000_000_000L
+        val endedAt = startedAt + 8 * 3_600_000L
+        val localExact = RingSleepSessionEntity(
+            id = "wearable-local-1",
+            startedAt = startedAt,
+            endedAt = endedAt,
+            deepMinutes = 110,
+            lightMinutes = 250,
+            awakeMinutes = 0,
+            remMinutes = 0,
+            interruptionMinutes = 0,
+            source = "hband_wearable",
+            totalSleepMinutes = 415,
+            ownerUserId = "user-1",
+            deviceId = "11:22:33:44:55:77",
+        )
+        val cloudMatchingNight = RingSleepSessionEntity(
+            id = "cloud-sleep-1",
+            startedAt = startedAt,
+            endedAt = endedAt,
+            deepMinutes = 110,
+            lightMinutes = 250,
+            awakeMinutes = 0,
+            remMinutes = 0,
+            interruptionMinutes = 0,
+            source = "hband_wearable",
+            totalSleepMinutes = null,
+            ownerUserId = "user-1",
+        )
+        val cloudPreviousNight = RingSleepSessionEntity(
+            id = "cloud-sleep-prev",
+            startedAt = startedAt - 86_400_000L,
+            endedAt = endedAt - 86_400_000L,
+            deepMinutes = 90,
+            lightMinutes = 240,
+            awakeMinutes = 0,
+            remMinutes = 30,
+            interruptionMinutes = 0,
+            source = "hband_wearable",
+            totalSleepMinutes = null,
+            ownerUserId = "user-1",
+        )
+        val existingCloudWithTotal = cloudPreviousNight.copy(totalSleepMinutes = 380)
+
+        val reconciled = RingCloudRepository.reconcileRestoredSleepSessions(
+            restored = listOf(cloudMatchingNight, cloudPreviousNight),
+            existing = listOf(localExact, existingCloudWithTotal),
+        )
+
+        assertEquals(1, reconciled.size)
+        assertEquals("cloud-sleep-prev", reconciled.single().id)
+        assertEquals(380, reconciled.single().totalSleepMinutes)
+        assertNull(reconciled.firstOrNull { it.id == "cloud-sleep-1" })
+    }
+
+    @Test
+    fun `splits multi-day backlog exceeding max batch size into unique batches`() {
+        val device = RingDevice("11:22:33:44:55:77", "HBand", -40)
+        val base = 1_720_000_000_000L
+        val measurements = (0 until 5).map { idx ->
+            RingMeasurementEntity(
+                id = "m-$idx",
+                metricType = "HEART_RATE",
+                measuredAt = base + idx * 60_000L,
+                primaryValue = 70.0 + idx,
+                unit = "bpm",
+                source = "hband_wearable",
+                ownerUserId = "user-1",
+                deviceId = device.address,
+            )
+        }
+
+        val plan = RingCloudRepository.buildIncrementalTelemetryBatches(
+            device = device,
+            collectedAt = base + 5 * 60_000L,
+            trigger = "manual_sync",
+            vendor = WearableVendor.HBAND,
+            ownerUserId = "user-1",
+            rawMeasurements = measurements,
+            rawSleepSessions = emptyList(),
+            rawActivities = emptyList(),
+            maxRecordsPerBatch = 2,
+        )
+
+        assertEquals(3, plan.batches.size)
+        assertEquals(3, plan.batches.map { it.batchId }.distinct().size)
+        assertEquals(listOf(2, 2, 1), plan.batches.map { it.measurements.orEmpty().size })
     }
 }

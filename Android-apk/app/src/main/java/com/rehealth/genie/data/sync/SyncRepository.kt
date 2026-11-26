@@ -166,7 +166,7 @@ class SyncRepository(
         if (request.answers.isEmpty()) return deadLetter(item)
         return when (client.submitHealthInterview(request)) {
             is ApiResult.Success -> {
-                dao.update(item.copy(status = "done", lastError = null))
+                dao.update(item.copy(status = "done", lastError = null, claimTime = null))
                 MeasurementUploadOutcome.Uploaded
             }
             is ApiResult.Unauthorized -> {
@@ -229,7 +229,7 @@ class SyncRepository(
         return when (val result = client.uploadRdiSnapshot(request)) {
             is ApiResult.Success -> {
                 if (result.data.persisted && result.data.accepted) {
-                    dao.update(item.copy(status = "done", lastError = null))
+                    dao.update(item.copy(status = "done", lastError = null, claimTime = null))
                     MeasurementUploadOutcome.Uploaded
                 } else {
                     saveDeadLetter(item, "rdi_snapshot_not_persisted")
@@ -259,7 +259,7 @@ class SyncRepository(
         if (request.updatedAt <= 0L) return deadLetter(item)
         return when (client.updateRhiManualHealthInput(request)) {
             is ApiResult.Success -> {
-                dao.update(item.copy(status = "done", lastError = null))
+                dao.update(item.copy(status = "done", lastError = null, claimTime = null))
                 MeasurementUploadOutcome.Uploaded
             }
             is ApiResult.Unauthorized -> {
@@ -313,6 +313,7 @@ class SyncRepository(
                 attempts = attemptCount,
                 lastError = error,
                 nextRetryAt = nowProvider(),
+                claimTime = null,
             )
         } else {
             val delayMs = 30_000L * (1 shl attempts.coerceAtMost(6))
@@ -321,6 +322,7 @@ class SyncRepository(
                 attempts = attemptCount,
                 lastError = error,
                 nextRetryAt = nowProvider() + delayMs,
+                claimTime = null,
             )
         }
     }
@@ -331,7 +333,7 @@ class SyncRepository(
     ): MeasurementUploadOutcome {
         val durable = response.accepted && response.persisted && response.status.orEmpty().startsWith("ACCEPTED_")
         return if (durable) {
-            dao.update(item.copy(status = "done", lastError = null))
+            dao.update(item.copy(status = "done", lastError = null, claimTime = null))
             MeasurementUploadOutcome.Uploaded
         } else {
             saveDeadLetter(item, "measurement_upload_not_persisted")
@@ -345,7 +347,7 @@ class SyncRepository(
         item: UploadQueueEntity,
         safeError: String,
     ): MeasurementUploadOutcome {
-        dao.update(item.copy(status = "dead_letter", lastError = safeError))
+        dao.update(item.copy(status = "dead_letter", lastError = safeError, claimTime = null))
         return MeasurementUploadOutcome.DeadLettered
     }
 

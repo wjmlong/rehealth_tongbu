@@ -430,17 +430,30 @@ class RdiRepository(
         val now = clock()
 
         val stepsByDay = activities.groupBy { it.startedAt.toDate(zoneId) }
-            .mapValues { it.value.maxOf { a -> a.steps }.toDouble() }.values.toList()
+            .mapValues { (_, records) ->
+                val aggregates = records.filter { it.activityType.isDailyAggregate() }
+                val sessions = records.filterNot { it.activityType.isDailyAggregate() }
+                maxOf(
+                    aggregates.maxOfOrNull { it.steps.coerceAtLeast(0) } ?: 0,
+                    sessions.sumOf { it.steps.coerceAtLeast(0) },
+                ).toDouble()
+            }.values.toList()
         val minutesByDay = activities.groupBy { it.startedAt.toDate(zoneId) }
             .mapValues { it.value.filter { a -> a.activityType.isExerciseSession() }.sumOf { a -> a.durationMinutes.coerceAtLeast(0) }.toDouble() }
             .values.toList()
         val sleepByDay = aggregateSleepDaysLocal(sleepSessions, zoneId).values
-        val hrvByDay = measurements.filter { it.metricType.equals(RingMetricType.HRV.name, true) }
+        val hrvByDay = measurements.filter {
+            it.metricType.equals(RingMetricType.HRV.name, true) &&
+                it.primaryValue.isFinite() &&
+                it.primaryValue > 0.0
+        }
             .groupBy { it.measuredAt.toDate(zoneId) }
             .mapValues { it.value.map { m -> m.primaryValue } }.values.toList()
-        val hrByDay = activities.filter { it.averageHeartRate != null }
+        val hrByDay = activities.filter {
+            it.averageHeartRate?.let { hr -> hr.isFinite() && hr in 25.0..220.0 } == true
+        }
             .groupBy { it.startedAt.toDate(zoneId) }
-            .mapValues { it.value.mapNotNull { a -> a.averageHeartRate!! } }.values.toList()
+            .mapValues { it.value.mapNotNull { a -> a.averageHeartRate } }.values.toList()
 
         suspend fun tryEstablish(factorCode: String, values: List<Double>) {
             if (values.size < 14) return
@@ -473,8 +486,8 @@ class RdiRepository(
         // Sleep regularity is a standard deviation, not a clock minute. Keep it
         // window-relative in the engine until a dedicated SD baseline is stored.
         tryEstablish("sleep_efficiency", sleepByDay.map { it.efficiency })
-        tryEstablish("hrv_personal_trend", hrvByDay.map { it.median() ?: 0.0 })
-        tryEstablish("resting_hr", hrByDay.map { it.median() ?: 0.0 })
+        tryEstablish("hrv_personal_trend", hrvByDay.mapNotNull { it.median()?.takeIf { v -> v.isFinite() && v > 0.0 } })
+        tryEstablish("resting_hr", hrByDay.mapNotNull { it.median()?.takeIf { v -> v.isFinite() && v > 0.0 } })
 
         // 血压基线（设计 6.7）：7 日袖带均值本身已是聚合值，作为单点个人锚定
         // 基线在首次满足门槛时建立并冻结 90 天，后续 7 日均值与该锚点比较。

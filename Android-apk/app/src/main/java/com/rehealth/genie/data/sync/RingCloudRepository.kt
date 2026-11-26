@@ -27,8 +27,11 @@ import com.rehealth.genie.ring.provider.ActiveWearableBinding
 import com.rehealth.genie.ring.provider.WearableVendor
 import com.rehealth.genie.ring.provider.WearableCloudIdentity
 import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
-import kotlinx.coroutines.flow.first
+import java.util.concurrent.ConcurrentHashMap
 
 class RingCloudRepository(
     private val dao: RingDataDao,
@@ -41,6 +44,7 @@ class RingCloudRepository(
     private val wearableBindingProvider: () -> ActiveWearableBinding? = { null },
 ) {
     private var restoredSessionToken: String? = null
+    private val enqueuedFingerprintsByScope = ConcurrentHashMap<String, MutableMap<String, String>>()
 
     suspend fun bindDevice(device: RingDevice): Result<DeviceBindResponseDto> = runCatching {
         val addressHash = WearableCloudIdentity.addressHash(device.address)
@@ -70,42 +74,74 @@ class RingCloudRepository(
         val ownerUserId = sessionStore.userId?.takeIf(String::isNotBlank)
             ?: error("Authenticated user identity is unavailable.")
         val vendor = wearableBindingProvider()?.vendor ?: WearableVendor.MRD
-        val measurements = dao.observeLatestMeasurementsForOwner(ownerUserId).first()
-            .filter { entity -> entity.isLocallyCollectedFor(vendor) }
-        val sleep = preferredSleepSession(
-            dao.getSleepSessionsSinceForOwner(0L, ownerUserId)
-                .filter { entity -> entity.isLocallyCollectedFor(vendor) },
+        val effectiveDeviceId = WearableCloudIdentity.deviceId(device.address, vendor)
+        val windowStart = (collectedAt - INCREMENTAL_LOOKBACK_MILLIS).coerceAtLeast(0L)
+        val rawMeasurements = dao.getMeasurementsSinceForOwner(windowStart, ownerUserId)
+        val rawSleep = dao.getSleepSessionsSinceForOwner(windowStart, ownerUserId)
+        val rawActivities = dao.getActivitiesSinceForOwner(windowStart, ownerUserId)
+
+        val scopeKey = "$ownerUserId|$effectiveDeviceId|${vendor.name}"
+        val scopeFingerprints = enqueuedFingerprintsByScope.getOrPut(scopeKey) { ConcurrentHashMap() }
+        val knownFingerprints = LinkedHashMap<String, String>(scopeFingerprints)
+        collectPendingBatchFingerprints(effectiveDeviceId, knownFingerprints)
+
+        val plan = buildIncrementalTelemetryBatches(
+            device = device,
+            collectedAt = collectedAt,
+            trigger = trigger,
+            vendor = vendor,
+            ownerUserId = ownerUserId,
+            rawMeasurements = rawMeasurements,
+            rawSleepSessions = rawSleep,
+            rawActivities = rawActivities,
+            knownFingerprints = knownFingerprints,
         )
-        val activity = dao.observeActivitiesForOwner(ownerUserId).first()
-            .filter { entity -> entity.isLocallyCollectedFor(vendor) }
-            .maxWithOrNull(
-                compareBy<RingActivityEntity> { it.startedAt }
-                    .thenBy { it.steps }
-                    .thenBy { it.endedAt ?: it.startedAt },
-            )
-        val request = telemetryBatchPayload(
-            device,
-            collectedAt,
-            trigger,
-            measurements,
-            sleep,
-            activity,
-            vendor,
-            sessionStore.userId,
-        )
+
         val now = nowProvider()
-        syncRepository.enqueue(
-            UploadQueueEntity(
-                id = request.batchId ?: error("无法生成遥测批次编号。"),
-                kind = "telemetry_batch",
-                payloadJson = gson.toJson(request),
-                status = "pending",
-                createdAt = now,
-                nextRetryAt = now,
-            ),
-        )
+        var firstBatchId: String? = null
+        plan.batches.forEach { request ->
+            val batchId = request.batchId ?: error("无法生成遥测批次编号。")
+            if (firstBatchId == null) firstBatchId = batchId
+            syncRepository.enqueue(
+                UploadQueueEntity(
+                    id = batchId,
+                    kind = "telemetry_batch",
+                    payloadJson = gson.toJson(request),
+                    status = "pending",
+                    createdAt = now,
+                    nextRetryAt = now,
+                ),
+            )
+        }
+        scopeFingerprints.putAll(plan.enqueuedFingerprints)
+
         if (triggerUpload) triggerSync()
-        request.batchId
+        firstBatchId ?: error("无法生成遥测批次编号。")
+    }
+
+    private suspend fun collectPendingBatchFingerprints(
+        effectiveDeviceId: String,
+        out: MutableMap<String, String>,
+    ) {
+        val pendingItems = syncRepository.pendingByKind("telemetry_batch")
+        for (item in pendingItems) {
+            val dto = runCatching {
+                gson.fromJson(item.payloadJson, TelemetryBatchRequestDto::class.java)
+            }.getOrNull() ?: continue
+            if (dto.deviceId != effectiveDeviceId) continue
+            dto.measurements.orEmpty().forEach { row ->
+                val id = row["id"] as? String ?: return@forEach
+                out[id] = measurementMapFingerprint(id, row)
+            }
+            dto.sleepSessions.orEmpty().forEach { row ->
+                val id = row["id"] as? String ?: return@forEach
+                out[id] = sleepMapFingerprint(id, row)
+            }
+            dto.activitySessions.orEmpty().forEach { row ->
+                val id = row["id"] as? String ?: return@forEach
+                out[id] = activityMapFingerprint(id, row)
+            }
+        }
     }
 
     suspend fun fetchPatientMvp(): Result<PatientMvpPayload> = runCatching {
@@ -141,7 +177,11 @@ class RingCloudRepository(
         check(responseUserId == null || responseUserId == expectedUserId) {
             "Cloud telemetry ownership did not match the authenticated user."
         }
-        val batch = telemetryRestoreBatch(response, expectedUserId)
+        val rawBatch = telemetryRestoreBatch(response, expectedUserId)
+        val existingSleep = dao.getSleepSessionsSinceForOwner(0L, expectedUserId)
+        val batch = rawBatch.copy(
+            sleepSessions = reconcileRestoredSleepSessions(rawBatch.sleepSessions, existingSleep),
+        )
         dao.insertBatch(batch)
         restoredSessionToken = token
         batch.size
@@ -205,12 +245,15 @@ class RingCloudRepository(
                     remMinutes = record.remMinutes.nonNegative(),
                     interruptionMinutes = record.interruptionMinutes.nonNegative(),
                     source = source,
+                    totalSleepMinutes = record.totalSleepMinutes?.takeIf { it > 0 },
                     ownerUserId = ownerUserId,
                     deviceId = record.deviceId?.trim()?.takeIf(String::isNotEmpty),
                 )
             }.groupBy { it.id }.values.map { duplicateRecords ->
                 duplicateRecords.maxWith(
                     compareBy<RingSleepSessionEntity> { it.endedAt }
+                        .thenBy { if ((it.totalSleepMinutes ?: 0) > 0) 1 else 0 }
+                        .thenBy { it.totalSleepMinutes ?: 0 }
                         .thenBy { it.deepMinutes + it.lightMinutes + it.remMinutes }
                         .thenBy { it.startedAt },
                 )
@@ -253,6 +296,137 @@ class RingCloudRepository(
             )
         }
 
+        internal data class IncrementalTelemetryPlan(
+            val batches: List<TelemetryBatchRequestDto>,
+            val enqueuedFingerprints: Map<String, String>,
+        )
+
+        internal fun buildIncrementalTelemetryBatches(
+            device: RingDevice,
+            collectedAt: Long,
+            trigger: String,
+            vendor: WearableVendor,
+            ownerUserId: String?,
+            rawMeasurements: List<RingMeasurementEntity>,
+            rawSleepSessions: List<RingSleepSessionEntity>,
+            rawActivities: List<RingActivityEntity>,
+            knownFingerprints: Map<String, String> = emptyMap(),
+            maxRecordsPerBatch: Int = MAX_RECORDS_PER_BATCH,
+        ): IncrementalTelemetryPlan {
+            val effectiveDeviceId = WearableCloudIdentity.deviceId(device.address, vendor)
+            val allMeasurements = rawMeasurements
+                .filter { entity ->
+                    entity.isLocallyCollectedFor(vendor) &&
+                        entity.matchesBoundDevice(device.address, effectiveDeviceId)
+                }
+                .sortedBy { it.measuredAt }
+            val allSleep = rawSleepSessions
+                .filter { entity ->
+                    entity.isLocallyCollectedFor(vendor) &&
+                        entity.matchesBoundDevice(device.address, effectiveDeviceId)
+                }
+                .groupBy { localDateAt(it.endedAt) }
+                .values
+                .mapNotNull(::preferredSleepSession)
+                .sortedBy { it.startedAt }
+            val allActivities = rawActivities
+                .filter { entity ->
+                    entity.isLocallyCollectedFor(vendor) &&
+                        entity.matchesBoundDevice(device.address, effectiveDeviceId)
+                }
+                .groupBy { localDateAt(it.startedAt) }
+                .values
+                .mapNotNull { dailyRecords ->
+                    dailyRecords.maxWithOrNull(
+                        compareBy<RingActivityEntity> { it.steps }
+                            .thenBy { it.endedAt ?: it.startedAt }
+                            .thenBy { it.durationMinutes },
+                    )
+                }
+                .sortedBy { it.startedAt }
+
+            require(allMeasurements.isNotEmpty() || allSleep.isNotEmpty() || allActivities.isNotEmpty()) {
+                "没有可上传的本地健康记录。"
+            }
+
+            val deltaMeasurements = allMeasurements.filter { knownFingerprints[it.id] != it.fingerprint() }
+            val deltaSleep = allSleep.filter { knownFingerprints[it.id] != it.fingerprint() }
+            val deltaActivities = allActivities.filter { knownFingerprints[it.id] != it.fingerprint() }
+
+            val hasDelta = deltaMeasurements.isNotEmpty() ||
+                deltaSleep.isNotEmpty() ||
+                deltaActivities.isNotEmpty()
+            val targetMeasurements = if (hasDelta) {
+                deltaMeasurements
+            } else {
+                allMeasurements.groupBy { it.metricType }.values.mapNotNull { it.lastOrNull() }
+            }
+            val targetSleep = if (hasDelta) {
+                deltaSleep
+            } else {
+                listOfNotNull(preferredSleepSession(allSleep))
+            }
+            val targetActivities = if (hasDelta) {
+                deltaActivities
+            } else {
+                listOfNotNull(allActivities.lastOrNull())
+            }
+
+            val chunks = chunkTelemetryRecords(
+                measurements = targetMeasurements,
+                sleepSessions = targetSleep,
+                activities = targetActivities,
+                maxRecordsPerBatch = maxRecordsPerBatch,
+            )
+            val batches = chunks.mapIndexed { chunkIndex, chunk ->
+                telemetryBatchPayload(
+                    device = device,
+                    collectedAt = collectedAt,
+                    trigger = trigger,
+                    measurements = chunk.measurements,
+                    sleepSessions = chunk.sleepSessions,
+                    activities = chunk.activities,
+                    vendor = vendor,
+                    ownerUserId = ownerUserId,
+                    batchIndex = chunkIndex,
+                )
+            }
+            val newFingerprints = buildMap {
+                targetMeasurements.forEach { put(it.id, it.fingerprint()) }
+                targetSleep.forEach { put(it.id, it.fingerprint()) }
+                targetActivities.forEach { put(it.id, it.fingerprint()) }
+            }
+            return IncrementalTelemetryPlan(batches = batches, enqueuedFingerprints = newFingerprints)
+        }
+
+        internal fun reconcileRestoredSleepSessions(
+            restored: List<RingSleepSessionEntity>,
+            existing: List<RingSleepSessionEntity>,
+        ): List<RingSleepSessionEntity> {
+            val localExact = existing.filter { !it.id.startsWith("cloud-") }
+            val existingById = existing.associateBy { it.id }
+            return restored.mapNotNull { cloud ->
+                val hasLocalExact = localExact.any { local ->
+                    (local.startedAt == cloud.startedAt && local.endedAt == cloud.endedAt) ||
+                        (local.endedAt == cloud.endedAt &&
+                            local.totalSleepMinutes != null &&
+                            local.deepMinutes == cloud.deepMinutes &&
+                            local.lightMinutes == cloud.lightMinutes)
+                }
+                if (hasLocalExact) {
+                    null
+                } else {
+                    val preservedTotal = cloud.totalSleepMinutes
+                        ?: existingById[cloud.id]?.totalSleepMinutes
+                    if (preservedTotal != cloud.totalSleepMinutes) {
+                        cloud.copy(totalSleepMinutes = preservedTotal)
+                    } else {
+                        cloud
+                    }
+                }
+            }
+        }
+
         internal fun telemetryBatchPayload(
         device: RingDevice,
         collectedAt: Long,
@@ -262,37 +436,61 @@ class RingCloudRepository(
         activity: RingActivityEntity?,
         vendor: WearableVendor = WearableVendor.MRD,
         ownerUserId: String? = null,
-    ): TelemetryBatchRequestDto {
-        require(measurements.isNotEmpty() || sleep != null || activity != null) {
+    ): TelemetryBatchRequestDto = telemetryBatchPayload(
+        device = device,
+        collectedAt = collectedAt,
+        trigger = trigger,
+        measurements = measurements,
+        sleepSessions = listOfNotNull(sleep),
+        activities = listOfNotNull(activity),
+        vendor = vendor,
+        ownerUserId = ownerUserId,
+        batchIndex = 0,
+    )
+
+        internal fun telemetryBatchPayload(
+            device: RingDevice,
+            collectedAt: Long,
+            trigger: String,
+            measurements: List<RingMeasurementEntity>,
+            sleepSessions: List<RingSleepSessionEntity>,
+            activities: List<RingActivityEntity>,
+            vendor: WearableVendor = WearableVendor.MRD,
+            ownerUserId: String? = null,
+            batchIndex: Int = 0,
+        ): TelemetryBatchRequestDto {
+        require(measurements.isNotEmpty() || sleepSessions.isNotEmpty() || activities.isNotEmpty()) {
             "没有可上传的本地健康记录。"
         }
         val effectiveDeviceId = WearableCloudIdentity.deviceId(device.address, vendor)
         val timestamps = buildList {
             addAll(measurements.map { it.measuredAt })
-            sleep?.let { add(it.startedAt); add(it.endedAt) }
-            activity?.let { add(it.startedAt); it.endedAt?.let(::add) }
+            sleepSessions.forEach { add(it.startedAt); add(it.endedAt) }
+            activities.forEach { add(it.startedAt); it.endedAt?.let(::add) }
         }
         val containsNonProductionInput =
             vendor == WearableVendor.MOCK ||
             measurements.any { it.source.equals("ring_sim", true) } ||
             measurements.any { it.source.contains("mock", true) || it.source.contains("synthetic", true) } ||
-            sleep?.source?.equals("ring_sim", true) == true ||
-            sleep?.source?.let { it.contains("mock", true) || it.contains("synthetic", true) } == true ||
-            activity?.source?.equals("ring_sim", true) == true ||
-            activity?.source?.let { it.contains("mock", true) || it.contains("synthetic", true) } == true
+            sleepSessions.any { it.source.equals("ring_sim", true) || it.source.contains("mock", true) || it.source.contains("synthetic", true) } ||
+            activities.any { it.source.equals("ring_sim", true) || it.source.contains("mock", true) || it.source.contains("synthetic", true) }
         val provenance = runtimeTelemetryProvenance(vendor, containsNonProductionInput)
         // Deterministic batch identity: owner hash + device + source + schema +
-        // collection time + trigger. Rebuilding after a crash yields the same id,
-        // and the owner/source components prevent cross-account collisions.
+        // collection time + trigger (+ chunk index when split). Rebuilding after
+        // a crash yields the same id, and owner/source prevent cross-account collisions.
         val ownerKey = ownerUserId?.takeIf(String::isNotBlank)?.let { userId ->
             java.security.MessageDigest.getInstance("SHA-256")
                 .digest(userId.toByteArray(StandardCharsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
                 .take(24)
         } ?: "unbound"
-        val batchId = UUID.nameUUIDFromBytes(
+        val batchSeed = if (batchIndex == 0) {
             "$ownerKey|$effectiveDeviceId|$provenance|telemetry-v2|$collectedAt|$trigger"
-                .toByteArray(StandardCharsets.UTF_8),
+        } else {
+            "$ownerKey|$effectiveDeviceId|$provenance|telemetry-v2|$collectedAt|$trigger|$batchIndex"
+        }
+        val batchId = UUID.nameUUIDFromBytes(
+            batchSeed.toByteArray(StandardCharsets.UTF_8),
         ).toString()
         return TelemetryBatchRequestDto(
             schemaVersion = "telemetry-v2",
@@ -313,37 +511,34 @@ class RingCloudRepository(
                     "source" to it.source,
                 )
             },
-            sleepSessions = sleep?.let {
-                listOf(
-                    mapOf(
-                        "id" to it.id,
-                        "startedAt" to it.startedAt,
-                        "endedAt" to it.endedAt,
-                        "deepMinutes" to it.deepMinutes,
-                        "lightMinutes" to it.lightMinutes,
-                        "awakeMinutes" to it.awakeMinutes,
-                        "remMinutes" to it.remMinutes,
-                        "interruptionMinutes" to it.interruptionMinutes,
-                        "source" to it.source,
-                    ),
+            sleepSessions = sleepSessions.map {
+                mapOfNotNull(
+                    "id" to it.id,
+                    "startedAt" to it.startedAt,
+                    "endedAt" to it.endedAt,
+                    "deepMinutes" to it.deepMinutes,
+                    "lightMinutes" to it.lightMinutes,
+                    "awakeMinutes" to it.awakeMinutes,
+                    "remMinutes" to it.remMinutes,
+                    "interruptionMinutes" to it.interruptionMinutes,
+                    "totalSleepMinutes" to it.totalSleepMinutes?.takeIf { total -> total > 0 },
+                    "source" to it.source,
                 )
-            }.orEmpty(),
-            activitySessions = activity?.let {
-                listOf(
-                    mapOfNotNull(
-                        "id" to it.id,
-                        "startedAt" to it.startedAt,
-                        "endedAt" to it.endedAt,
-                        "activityType" to it.activityType,
-                        "steps" to it.steps,
-                        "distanceMeters" to it.distanceMeters,
-                        "caloriesKcal" to it.caloriesKcal,
-                        "durationMinutes" to it.durationMinutes,
-                        "averageHeartRate" to it.averageHeartRate,
-                        "source" to it.source,
-                    ),
+            },
+            activitySessions = activities.map {
+                mapOfNotNull(
+                    "id" to it.id,
+                    "startedAt" to it.startedAt,
+                    "endedAt" to it.endedAt,
+                    "activityType" to it.activityType,
+                    "steps" to it.steps,
+                    "distanceMeters" to it.distanceMeters,
+                    "caloriesKcal" to it.caloriesKcal,
+                    "durationMinutes" to it.durationMinutes,
+                    "averageHeartRate" to it.averageHeartRate,
+                    "source" to it.source,
                 )
-            }.orEmpty(),
+            },
             dietRecords = emptyList(),
             signalChunks = emptyList(),
             quality = mapOf(
@@ -355,7 +550,106 @@ class RingCloudRepository(
 
         private const val DEFAULT_MRD_MODEL = "MR11"
         private const val RECENT_TELEMETRY_LIMIT = 200
+        private const val INCREMENTAL_LOOKBACK_MILLIS = 30L * 86_400_000L
+        internal const val MAX_RECORDS_PER_BATCH = 1_000
     }
+}
+
+private data class TelemetryBatchChunk(
+    val measurements: List<RingMeasurementEntity>,
+    val sleepSessions: List<RingSleepSessionEntity>,
+    val activities: List<RingActivityEntity>,
+)
+
+private fun chunkTelemetryRecords(
+    measurements: List<RingMeasurementEntity>,
+    sleepSessions: List<RingSleepSessionEntity>,
+    activities: List<RingActivityEntity>,
+    maxRecordsPerBatch: Int,
+): List<TelemetryBatchChunk> {
+    val chunks = mutableListOf<TelemetryBatchChunk>()
+    var mIdx = 0
+    var sIdx = 0
+    var aIdx = 0
+    while (mIdx < measurements.size || sIdx < sleepSessions.size || aIdx < activities.size) {
+        var remaining = maxRecordsPerBatch.coerceAtLeast(1)
+        val mEnd = (mIdx + remaining).coerceAtMost(measurements.size)
+        remaining -= (mEnd - mIdx)
+        val sEnd = (sIdx + remaining).coerceAtMost(sleepSessions.size)
+        remaining -= (sEnd - sIdx)
+        val aEnd = (aIdx + remaining).coerceAtMost(activities.size)
+        chunks += TelemetryBatchChunk(
+            measurements = measurements.subList(mIdx, mEnd),
+            sleepSessions = sleepSessions.subList(sIdx, sEnd),
+            activities = activities.subList(aIdx, aEnd),
+        )
+        mIdx = mEnd
+        sIdx = sEnd
+        aIdx = aEnd
+    }
+    return chunks
+}
+
+private fun localDateAt(timestamp: Long): LocalDate =
+    Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).toLocalDate()
+
+private fun RingMeasurementEntity.matchesBoundDevice(
+    rawAddress: String,
+    effectiveDeviceId: String,
+): Boolean = deviceId == null ||
+    deviceId.equals(rawAddress, ignoreCase = true) ||
+    deviceId == effectiveDeviceId
+
+private fun RingSleepSessionEntity.matchesBoundDevice(
+    rawAddress: String,
+    effectiveDeviceId: String,
+): Boolean = deviceId == null ||
+    deviceId.equals(rawAddress, ignoreCase = true) ||
+    deviceId == effectiveDeviceId
+
+private fun RingActivityEntity.matchesBoundDevice(
+    rawAddress: String,
+    effectiveDeviceId: String,
+): Boolean = deviceId == null ||
+    deviceId.equals(rawAddress, ignoreCase = true) ||
+    deviceId == effectiveDeviceId
+
+private fun RingMeasurementEntity.fingerprint(): String =
+    "M|$id|$measuredAt|$primaryValue|$secondaryValue|$quality"
+
+private fun RingSleepSessionEntity.fingerprint(): String =
+    "S|$id|$startedAt|$endedAt|$deepMinutes|$lightMinutes|$awakeMinutes|$remMinutes|${totalSleepMinutes ?: 0}"
+
+private fun RingActivityEntity.fingerprint(): String =
+    "A|$id|$startedAt|$endedAt|$steps|$distanceMeters|$caloriesKcal|$durationMinutes"
+
+private fun measurementMapFingerprint(id: String, row: Map<String, Any>): String {
+    val measuredAt = (row["measuredAt"] as? Number)?.toLong()
+    val primary = (row["primaryValue"] as? Number)?.toDouble()
+    val secondary = (row["secondaryValue"] as? Number)?.toDouble()
+    val quality = (row["quality"] as? Number)?.toInt()
+    return "M|$id|$measuredAt|$primary|$secondary|$quality"
+}
+
+private fun sleepMapFingerprint(id: String, row: Map<String, Any>): String {
+    val startedAt = (row["startedAt"] as? Number)?.toLong()
+    val endedAt = (row["endedAt"] as? Number)?.toLong()
+    val deep = (row["deepMinutes"] as? Number)?.toInt() ?: 0
+    val light = (row["lightMinutes"] as? Number)?.toInt() ?: 0
+    val awake = (row["awakeMinutes"] as? Number)?.toInt() ?: 0
+    val rem = (row["remMinutes"] as? Number)?.toInt() ?: 0
+    val total = (row["totalSleepMinutes"] as? Number)?.toInt() ?: 0
+    return "S|$id|$startedAt|$endedAt|$deep|$light|$awake|$rem|$total"
+}
+
+private fun activityMapFingerprint(id: String, row: Map<String, Any>): String {
+    val startedAt = (row["startedAt"] as? Number)?.toLong()
+    val endedAt = (row["endedAt"] as? Number)?.toLong()
+    val steps = (row["steps"] as? Number)?.toInt() ?: 0
+    val distance = (row["distanceMeters"] as? Number)?.toDouble() ?: 0.0
+    val calories = (row["caloriesKcal"] as? Number)?.toDouble() ?: 0.0
+    val duration = (row["durationMinutes"] as? Number)?.toInt() ?: 0
+    return "A|$id|$startedAt|$endedAt|$steps|$distance|$calories|$duration"
 }
 
 private fun stableCloudRecordId(kind: String, serverId: String?, identity: String): String =

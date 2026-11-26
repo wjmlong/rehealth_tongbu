@@ -4,10 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.rehealth.genie.ReHealthApplication
 import com.rehealth.genie.network.ApiResult
-import com.rehealth.genie.work.MeasurementSyncWorker
-import com.rehealth.genie.work.TelemetryUploadWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,11 +26,15 @@ data class RegisterUiState(
  *  1. [sendSmsCode] -> calls `/sys/registerSms` to deliver a 6-digit code.
  *     Starts a 60s resend countdown on success.
  *  2. [register] -> calls `/sys/user/register` with phone + smscode + password, then
- *     auto-logs-in via `/sys/mLogin` (username = phone, password) so the new user
- *     lands in onboarding without manually logging in again.
+ *     auto-logs-in via `/sys/mLogin` (username = phone, password) and reuses the
+ *     unified login session lifecycle so the new user lands in onboarding with
+ *     `sessionStore.phone` populated.
  */
-class RegisterViewModel(private val context: Context) : ViewModel() {
-    private val app = context.applicationContext as ReHealthApplication
+class RegisterViewModel internal constructor(
+    private val gateway: AuthGateway,
+) : ViewModel() {
+    constructor(context: Context) : this(ReHealthAuthGateway(context))
+
     private val _uiState = MutableStateFlow(RegisterUiState())
     val uiState: StateFlow<RegisterUiState> = _uiState.asStateFlow()
 
@@ -42,8 +43,7 @@ class RegisterViewModel(private val context: Context) : ViewModel() {
 
     private var countdownJob: Job? = null
 
-    fun isPhoneValid(phone: String): Boolean =
-        phone.length == 11 && phone.all { it.isDigit() }
+    fun isPhoneValid(phone: String): Boolean = isValidChinaMobile(phone)
 
     fun sendSmsCode(phone: String) {
         if (!isPhoneValid(phone) || _codeCountdown.value > 0 || _uiState.value.isLoading) return
@@ -53,7 +53,7 @@ class RegisterViewModel(private val context: Context) : ViewModel() {
                 errorMessage = null,
                 infoMessage = null,
             )
-            when (val result = app.authenticatedApiClient.sendSms(phone)) {
+            when (val result = gateway.sendRegisterSms(phone)) {
                 is ApiResult.Success -> {
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
@@ -73,8 +73,8 @@ class RegisterViewModel(private val context: Context) : ViewModel() {
 
     private fun startCountdown() {
         countdownJob?.cancel()
+        _codeCountdown.value = 60
         countdownJob = viewModelScope.launch {
-            _codeCountdown.value = 60
             while (_codeCountdown.value > 0) {
                 delay(1000)
                 _codeCountdown.value -= 1
@@ -83,9 +83,12 @@ class RegisterViewModel(private val context: Context) : ViewModel() {
     }
 
     fun register(phone: String, smscode: String, password: String) {
+        if (!isPhoneValid(phone) || smscode.length != 6 || password.length < 6 || _uiState.value.isLoading) {
+            return
+        }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null, infoMessage = null)
-            when (val reg = app.authenticatedApiClient.register(phone, smscode, phone, password)) {
+            when (val reg = gateway.register(phone, smscode, phone, password)) {
                 is ApiResult.Success -> {
                     autoLoginAfterRegister(phone, password)
                 }
@@ -99,49 +102,49 @@ class RegisterViewModel(private val context: Context) : ViewModel() {
         }
     }
 
-    private fun autoLoginAfterRegister(phone: String, password: String) {
-        viewModelScope.launch {
-            when (val login = app.authenticatedApiClient.mobileLogin(phone, password)) {
-                is ApiResult.Success -> {
-                    val resp = login.data
-                    val token = resp.token
-                    if (token.isNullOrBlank()) {
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            errorMessage = "注册成功，但登录未返回 token，请手动登录",
-                        )
-                        return@launch
-                    }
-                    app.sessionStore.token = token
-                    app.sessionStore.userId = resp.userInfo?.id
-                    app.sessionStore.username = resp.userInfo?.username ?: phone
-                    app.sessionStore.realname = resp.userInfo?.realname
-                    app.authenticatedApiClient.onLoginSuccess(token)
-                    app.onboardingStore.markRequired(
-                        app.sessionStore.userId,
-                        app.sessionStore.username,
-                    )
-                    app.healthChatRepository.createConversation()
-                    app.syncRepository.resumeQueue()
-                    MeasurementSyncWorker.schedule(context)
-                    TelemetryUploadWorker.schedule(context, resp.userInfo?.id)
-                    MeasurementSyncWorker.triggerImmediate(context)
-                    _uiState.value = RegisterUiState(isRegistered = true)
-                }
-                is ApiResult.InvalidRequest -> {
+    private suspend fun autoLoginAfterRegister(phone: String, password: String) {
+        when (val login = gateway.mobileLogin(phone, password)) {
+            is ApiResult.Success -> {
+                val resp = login.data
+                val token = resp.token
+                if (token.isNullOrBlank()) {
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        errorMessage = "注册成功，但自动登录失败: ${login.message}，请手动登录",
+                        errorMessage = "注册成功，但登录未返回 token，请手动登录",
                     )
+                    return
                 }
-                else -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        errorMessage = "注册成功，但自动登录失败，请手动登录",
-                    )
-                }
+                gateway.completeLoginSession(
+                    token = token,
+                    userInfo = resp.userInfo,
+                    usernameFallback = phone,
+                    phoneFallback = phone,
+                    markOnboardingRequired = true,
+                )
+                countdownJob?.cancel()
+                _uiState.value = RegisterUiState(isRegistered = true)
+            }
+            is ApiResult.InvalidRequest -> {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    errorMessage = "注册成功，但自动登录失败: ${login.message}，请手动登录",
+                )
+            }
+            else -> {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    errorMessage = "注册成功，但自动登录失败，请手动登录",
+                )
             }
         }
+    }
+
+    /** 消费注册成功事件并重置页面状态与倒计时，避免 Activity 作用域 ViewModel 在退出重进后残留状态。 */
+    fun resetState() {
+        countdownJob?.cancel()
+        countdownJob = null
+        _codeCountdown.value = 0
+        _uiState.value = RegisterUiState()
     }
 
     override fun onCleared() {

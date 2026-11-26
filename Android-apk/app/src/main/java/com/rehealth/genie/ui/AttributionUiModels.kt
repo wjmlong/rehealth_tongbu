@@ -30,6 +30,9 @@ data class AttributionRiskEvaluation(
     val contributionRuleVersion: String? = null,
     val measuredComponents: Map<String, Double> = emptyMap(),
     val controlSupportComponents: Map<String, Double> = emptyMap(),
+    val isMock: Boolean? = null,
+    val reachable: Boolean = true,
+    val missingFields: List<String> = emptyList(),
 )
 
 data class AttributionActivityInput(

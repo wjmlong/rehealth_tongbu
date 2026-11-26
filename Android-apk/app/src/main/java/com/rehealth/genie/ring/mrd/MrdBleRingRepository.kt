@@ -185,6 +185,7 @@ class MrdBleRingRepository(
 
     override suspend fun autoConnect(): Boolean = withContext(Dispatchers.Main) {
         if (mutableConnectionState.value == RingConnectionState.CONNECTED && gatt != null) return@withContext true
+        if (!activeWearableStore.boundToCurrentUser()) return@withContext false
         val device = boundDevice() ?: return@withContext false
         connect(device)
         mutableConnectionState.value == RingConnectionState.CONNECTED && gatt != null

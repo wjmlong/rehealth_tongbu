@@ -14,6 +14,7 @@ import com.rehealth.genie.ring.RingBackgroundCollectionPolicy
 import com.rehealth.genie.ring.RingBackgroundCollectionSettings
 import com.rehealth.genie.service.RingForegroundService
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
 class RingBackgroundRecoveryWorker(
     appContext: Context,
@@ -25,20 +26,32 @@ class RingBackgroundRecoveryWorker(
             Log.i(TAG, "ring background recovery inactive")
             return Result.success()
         }
-        return runCatching {
-            RingForegroundService.recover(applicationContext)
-        }.fold(
-            onSuccess = { Result.success() },
-            onFailure = { error ->
-                Log.w(TAG, "ring background recovery failed", error)
-                Result.retry()
-            },
-        )
+        return try {
+            val outcome = RingForegroundService.recover(applicationContext)
+            recoveryWorkerResult(outcome)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            Log.w(TAG, "ring background recovery failed", error)
+            Result.retry()
+        }
     }
 
     companion object {
         private const val TAG = "RingRecoveryWorker"
         private const val UNIQUE_WORK_NAME = "ring_background_recovery"
+
+        internal fun recoveryWorkerResult(
+            outcome: RingForegroundService.Companion.StartAttemptOutcome,
+        ): Result = when (outcome) {
+            RingForegroundService.Companion.StartAttemptOutcome.RESTRICTED_BY_OS,
+            RingForegroundService.Companion.StartAttemptOutcome.FAILED,
+            -> Result.retry()
+            RingForegroundService.Companion.StartAttemptOutcome.STARTED,
+            RingForegroundService.Companion.StartAttemptOutcome.SKIPPED_NON_BLE,
+            RingForegroundService.Companion.StartAttemptOutcome.SKIPPED_MISSING_PERMISSION,
+            -> Result.success()
+        }
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<RingBackgroundRecoveryWorker>(

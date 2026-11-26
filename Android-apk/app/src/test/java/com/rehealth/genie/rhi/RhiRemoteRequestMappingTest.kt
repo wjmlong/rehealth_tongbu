@@ -83,6 +83,7 @@ class RhiRemoteRequestMappingTest {
         assertEquals("USER_REPORTED", request.featureQuality.getValue("age").source)
         assertEquals(profileObservedAt, request.featureQuality.getValue("age").observedAt)
         assertEquals("hba1c_percent", request.glycemiaMetric)
+        assertEquals("lite", request.productTier)
     }
 
     private fun validValue(field: String): Double = when (field) {
