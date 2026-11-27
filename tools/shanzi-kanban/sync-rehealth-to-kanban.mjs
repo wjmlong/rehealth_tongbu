@@ -1,0 +1,726 @@
+#!/usr/bin/env node
+/**
+ * 睿禾健康 ReHealth -> 山子看板 (Shanzi Kanban v4.5) 零依赖非破坏性同步脚本
+ *
+ * 默认以 --dry-run 运行，仅拉取远端 /api/state 并输出将要合并的项目与卡片摘要，不写入任何数据。
+ * 显式传入 --apply 时，通过 /ws (hello -> project:create -> board:sync) 进行非破坏性增量合入：
+ *   - 100% 保留现有项目（如 recruiting-workbench、haoshi-app）与所有非 RH-* 卡片；
+ *   - 若卡片已存在，保留其 agentSession 与既有非脚本批注，仅增量更新 RH-1..RH-8 主体元数据与去重接力批注；
+ *   - 若本机 http://127.0.0.1:56390 可达，自动镜像到 /api/save-board（同样保留全量既有卡片）。
+ *
+ * 零第三方依赖（仅使用 Node.js >= 20 内置模块）。
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const SPEC_PATH = path.join(__dirname, 'rehealth-ai.json');
+
+const DEFAULT_PRIMARY_HUB = 'http://10.16.16.190:28590';
+const DEFAULT_LOCAL_DAEMON = 'http://127.0.0.1:56390';
+
+function parseArgs(argv) {
+  const opts = {
+    apply: false,
+    dryRun: true,
+    hub: DEFAULT_PRIMARY_HUB,
+    hubExplicit: false,
+    localDaemon: DEFAULT_LOCAL_DAEMON,
+    bindLocal: false,
+    installConfigDir: null,
+    actor: 'wjmlong_win'
+  };
+  for (let i = 2; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--apply') {
+      opts.apply = true;
+      opts.dryRun = false;
+    } else if (arg === '--dry-run') {
+      opts.apply = false;
+      opts.dryRun = true;
+    } else if (arg === '--hub' && argv[i + 1]) {
+      opts.hub = String(argv[++i]).trim().replace(/\/+$/, '');
+      opts.hubExplicit = true;
+    } else if (arg === '--local-daemon' && argv[i + 1]) {
+      opts.localDaemon = String(argv[++i]).trim().replace(/\/+$/, '');
+    } else if (arg === '--bind-local') {
+      opts.bindLocal = true;
+    } else if (arg === '--install-config' && argv[i + 1]) {
+      opts.installConfigDir = path.resolve(argv[++i]);
+    } else if (arg === '--actor' && argv[i + 1]) {
+      opts.actor = String(argv[++i]).trim() || 'wjmlong_win';
+    } else if (arg === '--help' || arg === '-h') {
+      printHelp();
+      process.exit(0);
+    } else {
+      throw new Error(`未知参数: ${arg}`);
+    }
+  }
+  return opts;
+}
+
+function printHelp() {
+  console.log(`用法: node tools/shanzi-kanban/sync-rehealth-to-kanban.mjs [选项]
+
+选项:
+  --dry-run                只读取目标看板并打印合并预览，不写入任何修改（默认）
+  --apply                  通过 /ws 执行非破坏性同步（hello + project:create + board:sync）
+  --hub <url>              指定团队中枢地址（默认 ${DEFAULT_PRIMARY_HUB}，不可达时回退 ${DEFAULT_LOCAL_DAEMON}）
+  --bind-local             调用本地山子看板 POST /api/bind-repo 绑定当前仓库根目录
+  --install-config <path>  将 rehealth-ai.json 复制到指定的 shanzi_kanban/configs 目录（或根目录下的 configs/）
+  --actor <actorId>        WebSocket 操作者标识（默认 wjmlong_win）
+  -h, --help               显示帮助`);
+}
+
+function loadProjectSpec() {
+  const raw = JSON.parse(fs.readFileSync(SPEC_PATH, 'utf8'));
+  return {
+    raw,
+    boardProject: {
+      id: raw.projectId || 'rehealth-ai',
+      icon: raw.icon || '🩺',
+      issuePrefix: raw.issuePrefix || 'RH',
+      project: raw.project || '睿禾健康 ReHealth · 全栈研发看板',
+      repoPrefix: raw.repoPrefix ?? '',
+      workflowStages: Array.isArray(raw.workflowStages)
+        ? raw.workflowStages
+        : ['待核实', '方案待审', '实施中', '待验收', '已完成'],
+      modules: Array.isArray(raw.modules) ? raw.modules : []
+    }
+  };
+}
+
+function buildRehealthTasks(nowIso) {
+  return [
+    {
+      id: 'RH-1',
+      projectId: 'rehealth-ai',
+      moduleId: 'RHS0',
+      versionTag: '2026-11-27 · 全栈审计加固',
+      archived: false,
+      title: '2026-11-27 全栈静态审计与跨库契约/算法/鉴权加固（7+1 Commits）',
+      body:
+        '• 仓库基线：rehealth_tongbu 本地 main 含 7 个未推送提交（53926a9, f8f550c, 3550a55, 4e36452, 35d93a0, 4fa67c3, 61134eb）；独立仓 RehealthCore_website 本地 main 含 1 个未推送提交（0a488a6）。\n' +
+        '• 核心加固：BLE 前台恢复与 30 天增量分页；注册/绑定手机正则与 401 统一清会话；total_sleep_minutes 贯通 Room v20→TimescaleDB V5→MySQL V2→OpenAPI；V20260827_1 保险表主键/字符集加固；model-service 直连 CatBoost cat_cols 原生 SHAP 与 sync_local_artifacts.py；Android 全页面按账号隔离与 CVD-16 百分比规范；官网 predict_real/auth/RWE/PSM/BFF 校验修复。\n' +
+        '• 静态/单测验证：validate_contracts.py 77 accepted；model-service pytest 78 passed/1 skipped；RehealthCore_website pytest 133 passed；contracts/telemetry 10 passed；device-service 18 passed；jeecg-module-rehealth 280+17+28 passed；Android 345 unit tests passed。',
+      owner: 'wjmlong_win',
+      stage: '已完成',
+      priority: 'High',
+      pipeline: 'submit-review',
+      agent: 'Antigravity',
+      customPrompt: '',
+      branch: 'main',
+      prUrl: '',
+      comments: []
+    },
+    {
+      id: 'RH-2',
+      projectId: 'rehealth-ai',
+      moduleId: 'RH1',
+      versionTag: '2026-11-27 · 全栈审计加固',
+      archived: false,
+      title: 'OnePlus 10T (Android 15) 真机 Room 17→20 迁移修复与游客浏览去假数',
+      body:
+        '• 关联提交：4fa67c3（Room 17→19 迁移重建与 Android 15 浅色状态栏/错误中文映射/扫码返回键）与 61134eb（游客浏览全链路拦截与模型/我的页去假数）。\n' +
+        '• 真机核验：OnePlus 10T（1334da01 / CPH2415 / Android 15）已装最新调试包 app-debug.apk（66,927,596 字节，SHA-256 7BE78D52...）；345 unit tests + 22 真机 instrumentation tests 全通过，游客浏览全路径零红字报错/假数据与零致命异常。',
+      owner: 'wjmlong_win',
+      stage: '已完成',
+      priority: 'High',
+      pipeline: 'submit-review',
+      agent: 'Antigravity',
+      customPrompt: '',
+      branch: 'main',
+      prUrl: '',
+      comments: []
+    },
+    {
+      id: 'RH-3',
+      projectId: 'rehealth-ai',
+      moduleId: 'RH5',
+      versionTag: '跨机接力 · 真机闭环',
+      archived: false,
+      title: '跨机接力 · 拉起 Docker + JeecgBoot:8080 + model-service + 18080 隧道打通真机登录评分闭环',
+      body:
+        '• 接力背景：原交棒机（2026-11-27）无 Docker 与本地 .env/secrets/模型制品/rehealth.pem，已完成静态/单测/Android 游客态回归；需在接棒后端机拉起完整服务端栈并打通 OnePlus 10T 真机登录→上传→CVD-16 评分→干预→反馈闭环。\n' +
+        '• 标准拉起顺序：\n' +
+        '  1) 核对 4 份不入库本地资产（backend/deploy/rehealth/.env + secrets/*、model-service/models/*.pkl、rehealth.pem、Android-apk/local.properties）；\n' +
+        '  2) 启动 Docker 基础设施：docker compose --env-file backend/deploy/rehealth/.env -f backend/deploy/rehealth/docker-compose.yml -f backend/deploy/rehealth/docker-compose.local-infra.yml --profile development up -d software-db hardware-db kafka kafka-init redis nacos prometheus grafana；\n' +
+        '  3) 执行增量迁移：MySQL 补跑 V20260827_1__schema_hardening_collations_pks_and_third_role.sql 与 hardware/mysql/V2__add_sleep_total_minutes.sql；TimescaleDB 确认 V1..V5（含 V5__add_sleep_total_minutes.sql）；\n' +
+        '  4) 同步模型制品：python model-service/scripts/sync_local_artifacts.py；\n' +
+        '  5) 构建最新后端 JAR 后启动应用：powershell -NoProfile -ExecutionPolicy Bypass -File backend/deploy/rehealth/start-local-apps.ps1；\n' +
+        '  6) 启动公网反向隧道：powershell -NoProfile -ExecutionPolicy Bypass -File tools/dev-tunnel/start_tunnel.ps1（按需 -KeyPath 指定 rehealth.pem）。\n' +
+        '• 验收标准：127.0.0.1:8080/8091/8000/8010 健康探活 200，https://rehealth.youngjimmy.store/jeecg-boot/ 返回 200，OnePlus 10T 登录账号完成上传、风险评估与干预反馈入库。',
+      owner: 'wjmlong_win',
+      stage: '实施中',
+      priority: 'Urgent',
+      pipeline: 'handoff',
+      agent: 'Antigravity',
+      customPrompt:
+        '你正在另一台后端开发机上接力执行 ReHealth 卡片 RH-3：拉起 Docker 基础设施、补齐数据库迁移、启动 model-service(8000)/PIAS(8010)/JeecgBoot(8080)/Device Service(8091) 与 18080 反向隧道，并验证 Android 真机登录→上传→CVD-16 风险评分→干预生成→反馈闭环。\n\n' +
+        '请严格按以下顺序只读检查并执行（严禁把任何密码/API Key/PEM 内容输出到日志或文档）：\n' +
+        '1. 检查 Git 基线是否已包含提交 53926a9..61134eb，并核对 backend/deploy/rehealth/.env、backend/deploy/rehealth/secrets/*、model-service/models/ 与 rehealth.pem 是否就位；\n' +
+        '2. 运行 docker compose --env-file backend/deploy/rehealth/.env -f backend/deploy/rehealth/docker-compose.yml -f backend/deploy/rehealth/docker-compose.local-infra.yml --profile development up -d software-db hardware-db kafka kafka-init redis nacos prometheus grafana；\n' +
+        '3. 确认 MySQL 已执行 V20260827_1__schema_hardening_collations_pks_and_third_role.sql 与 V2__add_sleep_total_minutes.sql，TimescaleDB 已执行 V1..V5（含 V5__add_sleep_total_minutes.sql）；\n' +
+        '4. 运行 python model-service/scripts/sync_local_artifacts.py 校验并同步 4 个模型制品；\n' +
+        '5. 确保 jeecg-system-cloud-start-3.9.2.jar 与 device-service.jar 为当前代码构建产物，执行 backend/deploy/rehealth/start-local-apps.ps1，并检查 .local-runtime/*.out.log 与端口 8000/8010/8080/8091；\n' +
+        '6. 执行 tools/dev-tunnel/start_tunnel.ps1（如私钥不在默认路径则传 -KeyPath），验证 https://rehealth.youngjimmy.store/jeecg-boot/ 返回 200，随后用真机（1334da01 或当前连接设备）复测登录、上传、评估与反馈。',
+      branch: 'main',
+      prUrl: '',
+      comments: [
+        {
+          id: 'c-rh3-handoff-20261127',
+          actorId: 'wjmlong_win',
+          color: '#8b5a3c',
+          tag: '请求接力',
+          text:
+            '【2026-11-27 交棒说明】本机已完成 7+1 commits 与 OnePlus 10T（1334da01）Room 17→20 + 游客模式真机回归（APK SHA-256 7BE78D52...）。因本机无 Docker/后端 .env+secrets/模型 .pkl/rehealth.pem，请接棒机按本卡步骤拉起 docker-compose.local-infra.yml -> MySQL/TimescaleDB 迁移 -> sync_local_artifacts.py -> start-local-apps.ps1 -> start_tunnel.ps1 后，直接用真机走通登录与评分闭环。详情见 docs/跨机接力与山子看板协作指南.md。',
+          createdAt: nowIso
+        }
+      ]
+    },
+    {
+      id: 'RH-4',
+      projectId: 'rehealth-ai',
+      moduleId: 'RH1',
+      versionTag: 'P0 · 硬件真机 QA',
+      archived: false,
+      title: 'HBand MT116 戒指真机蓝牙连接、锁屏前台常驻采集与离线队列冲刷验收',
+      body:
+        '• 验收范围（依据 Android-apk/docs/wearable/HBAND_DEVICE_QA.md）：MT116 扫描/认证/画像同步/DeviceFunctionPackage2 ECG 门控、断线重连、锁屏前台服务（3–60 分钟默认 5 分钟）、Room v20→WorkManager 离线上传队列冲刷、ECG/血检/睡眠 allSleepTime 对齐。\n' +
+        '• 顺手体验优化：DataScreen.kt（第 620 行、第 1157 行）在设备未连接或能力尚未报告时当前显示「未支持」，需结合连接状态优化为「连接后可用」（仅在已连接且设备明确不支持时才提示未支持）。\n' +
+        '• 验收标准：补齐真机实测 logcat/截屏证据（严禁泄露 MAC 与原始健康值）并更新 STATUS.md / HBAND_DEVICE_QA.md。',
+      owner: 'wjmlong_win',
+      stage: '待验收',
+      priority: 'High',
+      pipeline: 'handoff',
+      agent: 'Antigravity',
+      customPrompt:
+        '你正在接力执行 ReHealth 卡片 RH-4：HBand MT116 真机 QA 与 DataScreen 未连接文案优化。\n' +
+        '1. 先阅读 Android-apk/docs/wearable/HBAND_DEVICE_QA.md 与 Android-apk/app/src/main/java/com/rehealth/genie/ui/DataScreen.kt（约 L605-623、L1145-1167）；\n' +
+        '2. 将 DataScreen 未连接状态下容易误导用户的「未支持」文案区分为「连接后可用」（已连接但设备未报告该能力时保持「未支持」），并补齐单测与 testDebugUnitTest；\n' +
+        '3. 配合连接真机与物理 MT116，按 HBAND_DEVICE_QA.md 执行蓝牙扫描、绑定、锁屏前台常驻采集与离线队列冲刷验证，记录脱敏证据后更新 HBAND_DEVICE_QA.md 与 STATUS.md。',
+      branch: 'main',
+      prUrl: '',
+      comments: []
+    },
+    {
+      id: 'RH-5',
+      projectId: 'rehealth-ai',
+      moduleId: 'RHS0',
+      versionTag: 'P1 · 合规与保险闭环',
+      archived: false,
+      title: '合规闭环 · 用户侧自主「撤回保险健康数据授权」接口与 App 入口',
+      body:
+        '• 问题现状：rehealth_insurance_consent 已存在 revoked_at 列，但移动端 InsuranceMobilePlanController 只有 bind/bindable-policies/current/active/feedback，无 revoke/unbind 端点；App 端也无撤回入口，用户只能被动等待机构员工取消关联。\n' +
+        '• 改造范围（跨 RHS0 + RH1 + RH2）：\n' +
+        '  1) 契约先行：更新 backend/contracts/INSURANCE_BUSINESS_API.md 与 rehealth-mobile-v1.openapi.json，新增认证移动端撤回授权端点；\n' +
+        '  2) 后端：JeecgBoot 实现原子更新 revoked_at、终止对应生效绑定并写审计日志（仅当前登录用户本人可撤回）；\n' +
+        '  3) Android：在「我的」页机构计划卡增加二次确认撤回入口，撤回后立即刷新展示并停止向该租户继续上报机构反馈。',
+      owner: 'wjmlong_win',
+      stage: '方案待审',
+      priority: 'High',
+      pipeline: 'shared-contract',
+      agent: 'Default (orchestrator decides)',
+      customPrompt: '',
+      branch: '',
+      prUrl: '',
+      comments: []
+    },
+    {
+      id: 'RH-6',
+      projectId: 'rehealth-ai',
+      moduleId: 'RH4',
+      versionTag: 'P1 · 官网安全与清理',
+      archived: false,
+      title: '睿禾官网生产安全收敛（/api/predict* 鉴权、恢复 RWE 页面、清理 pages/ 重复副本）',
+      body:
+        '• 独立仓库：E:\\DISK_D\\Project\\Rehealth_AI\\RehealthCore_website（当前最新提交 0a488a6）。\n' +
+        '• 待处理项（对应待办清单 §1.4 / §4.3 / §4.7）：\n' +
+        '  1) 将公开接口 /api/predict 与 /api/predict_batch 收敛为需会话认证或受控限流/隔离，防止未登录直接调用模型推理；\n' +
+        '  2) 恢复「效果评估 / RWE」页面（frontend/insurer_rwe.html，后端接口已完好）；\n' +
+        '  3) 核对并清理历史 pages/ 重复页面副本，避免与 frontend/ 权威页面双写分叉；\n' +
+        '  4) 复核生产开关（确保禁止 development 模式与 DEV_SCOPE_ENABLED=true 进入生产）。',
+      owner: 'CoderPKH_win',
+      stage: '方案待审',
+      priority: 'High',
+      pipeline: 'spec-first',
+      agent: 'Default (orchestrator decides)',
+      customPrompt: '',
+      branch: '',
+      prUrl: '',
+      comments: []
+    },
+    {
+      id: 'RH-7',
+      projectId: 'rehealth-ai',
+      moduleId: 'RH2',
+      versionTag: 'P1 · 保险二期收口',
+      archived: false,
+      title: '保险服务关系二期（邀请码核销 501 转正、员工离职批量迁移、临时代理到期任务）',
+      body:
+        '• 对应待办清单 §1.1 / §3.1：\n' +
+        '  1) 邀请码核销：将 InsuranceAssignmentController POST /invite-codes 与 InsuranceMobileAssignmentController POST /redeem 从 501 占位转为真实实现；\n' +
+        '  2) 员工离职批量迁移：支持按租户+原负责人批量转移或结束全部 active user_assignment 并写逐行变更日志；\n' +
+        '  3) 临时代理到期自动失效：Quartz/定时任务将已过 end_time 的 role_type=TEMPORARY 关系自动置为 ended；\n' +
+        '  4) 补齐计划目录编辑/停用接口（PUT/PATCH）与相关单测。',
+      owner: 'CoderPKH_win',
+      stage: '待核实',
+      priority: 'Medium',
+      pipeline: 'spec-first',
+      agent: 'Default (orchestrator decides)',
+      customPrompt: '',
+      branch: '',
+      prUrl: '',
+      comments: []
+    },
+    {
+      id: 'RH-8',
+      projectId: 'rehealth-ai',
+      moduleId: 'RH5',
+      versionTag: 'P0/P1 · 容器与凭据验收',
+      archived: false,
+      title: 'Device Service TimescaleDB 容器集成测试补跑与云米/阿里云短信真实凭据验收',
+      body:
+        '• 对应待办清单 §3.2 / §3.3：\n' +
+        '  1) 在装有 Docker 引擎的接棒机补跑 Device Service TimescaleDB/Testcontainers 集成测试（验证 V4 饮食 hypertable、V5 sleep_total_minutes、压缩/保留策略与混合批次事务回滚）；\n' +
+        '  2) 注入真实 REHEALTH_VIOMI_APP_ID / APP_KEY / USER_ID 完成云米绑定与回填联调（不开启未经真机验证的命令码）；\n' +
+        '  3) 在 JEECG_SMS_DEV_MODE=false + 真实 Dypnsapi RAM 凭据与签名下验收注册短信发送与 CheckSmsVerifyCode 闭环。',
+      owner: 'wjmlong_win',
+      stage: '待核实',
+      priority: 'Medium',
+      pipeline: 'spec-first',
+      agent: 'Default (orchestrator decides)',
+      customPrompt: '',
+      branch: '',
+      prUrl: '',
+      comments: []
+    }
+  ];
+}
+
+function httpRequestJson(urlStr, method = 'GET', bodyObj = null, timeoutMs = 4500) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const mod = u.protocol === 'https:' ? https : http;
+    const payload = bodyObj !== null ? Buffer.from(JSON.stringify(bodyObj), 'utf8') : null;
+    const req = mod.request(
+      {
+        protocol: u.protocol,
+        hostname: u.hostname,
+        port: u.port || (u.protocol === 'https:' ? 443 : 80),
+        path: u.pathname + u.search,
+        method,
+        timeout: timeoutMs,
+        headers: payload
+          ? {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Content-Length': payload.length
+            }
+          : {}
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            reject(new Error(`HTTP ${res.statusCode} ${urlStr}: ${text.slice(0, 200)}`));
+            return;
+          }
+          try {
+            resolve(JSON.parse(text));
+          } catch (err) {
+            reject(new Error(`Invalid JSON from ${urlStr}: ${err.message}`));
+          }
+        });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error(`Request timeout (${timeoutMs}ms): ${urlStr}`));
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function encodeWsFrame(opcode, payloadBuf, maskClient = true) {
+  const len = payloadBuf.length;
+  const maskBit = maskClient ? 0x80 : 0x00;
+  let header;
+  if (len < 126) {
+    header = Buffer.alloc(2);
+    header[0] = 0x80 | opcode;
+    header[1] = maskBit | len;
+  } else if (len < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x80 | opcode;
+    header[1] = maskBit | 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x80 | opcode;
+    header[1] = maskBit | 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  if (!maskClient) return Buffer.concat([header, payloadBuf]);
+  const maskKey = crypto.randomBytes(4);
+  const masked = Buffer.allocUnsafe(len);
+  for (let i = 0; i < len; i += 1) {
+    masked[i] = payloadBuf[i] ^ maskKey[i & 3];
+  }
+  return Buffer.concat([header, maskKey, masked]);
+}
+
+function tryReadWsFrame(buf) {
+  if (buf.length < 2) return null;
+  const opcode = buf[0] & 0x0f;
+  const masked = (buf[1] & 0x80) !== 0;
+  let payloadLen = buf[1] & 0x7f;
+  let offset = 2;
+  if (payloadLen === 126) {
+    if (buf.length < 4) return null;
+    payloadLen = buf.readUInt16BE(2);
+    offset = 4;
+  } else if (payloadLen === 127) {
+    if (buf.length < 10) return null;
+    const big = buf.readBigUInt64BE(2);
+    if (big > 16n * 1024n * 1024n) throw new Error('WebSocket frame too large');
+    payloadLen = Number(big);
+    offset = 10;
+  }
+  const maskLen = masked ? 4 : 0;
+  const totalLen = offset + maskLen + payloadLen;
+  if (buf.length < totalLen) return null;
+  let payload = buf.subarray(offset + maskLen, totalLen);
+  if (masked) {
+    const mask = buf.subarray(offset, offset + 4);
+    const unmasked = Buffer.allocUnsafe(payloadLen);
+    for (let i = 0; i < payloadLen; i += 1) unmasked[i] = payload[i] ^ mask[i & 3];
+    payload = unmasked;
+  }
+  return { opcode, payload, rest: buf.subarray(totalLen) };
+}
+
+function sendWsSequence(hubBaseUrl, messages, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(hubBaseUrl);
+    const isSecure = u.protocol === 'https:';
+    const mod = isSecure ? https : http;
+    const key = crypto.randomBytes(16).toString('base64');
+    let settled = false;
+    let sock = null;
+    let recvBuf = Buffer.alloc(0);
+    const receivedTypes = [];
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        try { sock?.destroy(); } catch {}
+        reject(new Error(`WebSocket sequence timeout after ${timeoutMs}ms`));
+      }
+    }, timeoutMs);
+
+    const finish = (err = null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        if (sock && !sock.destroyed) {
+          sock.write(encodeWsFrame(0x08, Buffer.alloc(0), true));
+          sock.end();
+        }
+      } catch {}
+      if (err) reject(err);
+      else resolve(receivedTypes);
+    };
+
+    const req = mod.request({
+      protocol: u.protocol,
+      hostname: u.hostname,
+      port: u.port || (isSecure ? 443 : 80),
+      path: '/ws?actor=' + encodeURIComponent(messages[0]?.actorId || 'wjmlong_win') + '&v=4.5.1',
+      method: 'GET',
+      timeout: timeoutMs,
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': key
+      }
+    });
+
+    req.on('upgrade', (_res, socket, head) => {
+      sock = socket;
+      socket.setNoDelay(true);
+      if (head && head.length) recvBuf = Buffer.from(head);
+
+      const pump = () => {
+        while (recvBuf.length > 0) {
+          let frame;
+          try {
+            frame = tryReadWsFrame(recvBuf);
+          } catch (err) {
+            finish(err);
+            return;
+          }
+          if (!frame) break;
+          recvBuf = frame.rest;
+          if (frame.opcode === 0x08) {
+            finish();
+            return;
+          }
+          if (frame.opcode === 0x09) {
+            try { socket.write(encodeWsFrame(0x0a, frame.payload, true)); } catch {}
+            continue;
+          }
+          if (frame.opcode === 0x01) {
+            try {
+              const msg = JSON.parse(frame.payload.toString('utf8'));
+              if (msg?.type) receivedTypes.push(msg.type);
+            } catch {}
+          }
+        }
+      };
+
+      pump();
+      socket.on('data', (chunk) => {
+        recvBuf = Buffer.concat([recvBuf, chunk]);
+        pump();
+      });
+      socket.on('error', (err) => finish(err));
+
+      for (const m of messages) {
+        socket.write(encodeWsFrame(0x01, Buffer.from(JSON.stringify(m), 'utf8'), true));
+      }
+      // 给 hub 处理并落盘的短暂缓冲窗口
+      setTimeout(() => finish(), 450);
+    });
+
+    req.on('response', (res) => finish(new Error(`WS handshake rejected with HTTP ${res.statusCode}`)));
+    req.on('error', (err) => finish(err));
+    req.end();
+  });
+}
+
+function mergeBoardNonDestructively(existingBoard, boardProject, incomingTasks, actorId) {
+  const existingProjects = Array.isArray(existingBoard?.projects) ? structuredClone(existingBoard.projects) : [];
+  const existingTasks = Array.isArray(existingBoard?.tasks) ? structuredClone(existingBoard.tasks) : [];
+  const existingMembers = Array.isArray(existingBoard?.members) ? [...existingBoard.members] : [];
+  const existingChecks = existingBoard?.checks && typeof existingBoard.checks === 'object'
+    ? structuredClone(existingBoard.checks)
+    : {};
+
+  if (actorId && !existingMembers.includes(actorId)) {
+    existingMembers.push(actorId);
+  }
+  for (const t of incomingTasks) {
+    if (t.owner && !existingMembers.includes(t.owner)) existingMembers.push(t.owner);
+  }
+
+  let projectAction = 'create';
+  const projIdx = existingProjects.findIndex((p) => p.id === boardProject.id);
+  if (projIdx >= 0) {
+    existingProjects[projIdx] = structuredClone(boardProject);
+    projectAction = 'update';
+  } else {
+    existingProjects.push(structuredClone(boardProject));
+  }
+
+  const existingById = new Map(existingTasks.map((t) => [t.id, t]));
+  const taskOps = [];
+  const mergedRhTasks = [];
+
+  for (const nextTask of incomingTasks) {
+    const prev = existingById.get(nextTask.id);
+    if (!prev) {
+      mergedRhTasks.push(structuredClone(nextTask));
+      taskOps.push({ id: nextTask.id, action: 'insert', stage: nextTask.stage, moduleId: nextTask.moduleId });
+      continue;
+    }
+
+    const prevComments = Array.isArray(prev.comments) ? structuredClone(prev.comments) : [];
+    const seenCommentIds = new Set(prevComments.map((c) => c.id));
+    for (const c of (nextTask.comments || [])) {
+      if (!seenCommentIds.has(c.id)) {
+        prevComments.push(structuredClone(c));
+        seenCommentIds.add(c.id);
+      }
+    }
+
+    const merged = {
+      ...prev,
+      ...structuredClone(nextTask),
+      comments: prevComments,
+      agentSession: prev.agentSession || nextTask.agentSession || undefined
+    };
+    if (!merged.agentSession) delete merged.agentSession;
+    mergedRhTasks.push(merged);
+    taskOps.push({ id: nextTask.id, action: 'update', stage: merged.stage, moduleId: merged.moduleId });
+  }
+
+  const incomingIdSet = new Set(incomingTasks.map((t) => t.id));
+  const preservedOtherTasks = existingTasks.filter((t) => !incomingIdSet.has(t.id));
+
+  // 将非 RH-* 既有任务放在原位之后或保留全部顺序，新/更新 RH-* 任务并入
+  const finalTasks = [...preservedOtherTasks, ...mergedRhTasks];
+
+  return {
+    projectAction,
+    taskOps,
+    existingProjectsCount: Array.isArray(existingBoard?.projects) ? existingBoard.projects.length : 0,
+    existingTasksCount: existingTasks.length,
+    preservedOtherTasksCount: preservedOtherTasks.length,
+    board: {
+      schemaVersion: existingBoard?.schemaVersion || 5,
+      updatedAt: Date.now(),
+      shadowIntervalMinutes: existingBoard?.shadowIntervalMinutes ?? 10,
+      shadowPushRemote: Boolean(existingBoard?.shadowPushRemote),
+      members: existingMembers,
+      projects: existingProjects,
+      tasks: finalTasks,
+      checks: existingChecks
+    }
+  };
+}
+
+async function resolveTargetHub(opts) {
+  const candidates = opts.hubExplicit
+    ? [opts.hub]
+    : [opts.hub, opts.localDaemon];
+
+  const errors = [];
+  for (const baseUrl of candidates) {
+    try {
+      const state = await httpRequestJson(`${baseUrl}/api/state`, 'GET');
+      if (state && state.board) {
+        return { baseUrl, state };
+      }
+      errors.push(`${baseUrl}: /api/state missing board`);
+    } catch (err) {
+      errors.push(`${baseUrl}: ${err.message}`);
+    }
+  }
+  throw new Error(`无法连接山子看板节点:\n  - ${errors.join('\n  - ')}`);
+}
+
+function installConfigFile(targetDir) {
+  if (!fs.existsSync(targetDir)) {
+    throw new Error(`--install-config 目标路径不存在: ${targetDir}`);
+  }
+  const configsCandidate = path.join(targetDir, 'configs');
+  const destDir = path.basename(targetDir).toLowerCase() === 'configs'
+    ? targetDir
+    : (fs.existsSync(configsCandidate) && fs.statSync(configsCandidate).isDirectory() ? configsCandidate : targetDir);
+  const destFile = path.join(destDir, 'rehealth-ai.json');
+  fs.copyFileSync(SPEC_PATH, destFile);
+  return destFile;
+}
+
+function printSummary(hubUrl, state, mergePlan, modeLabel) {
+  console.log(`\n=== ReHealth -> 山子看板同步 (${modeLabel}) ===`);
+  console.log(`目标看板节点: ${hubUrl} (uiVersion: ${state.uiVersion || 'unknown'})`);
+  console.log(`既有项目 (${mergePlan.existingProjectsCount}): ${(state.board?.projects || []).map((p) => p.id).join(', ')}`);
+  console.log(`既有卡片总数: ${mergePlan.existingTasksCount}（非 RH-* 卡片 100% 保留: ${mergePlan.preservedOtherTasksCount}）`);
+  console.log(`合并后项目数: ${mergePlan.board.projects.length}（rehealth-ai: ${mergePlan.projectAction}）`);
+  console.log(`合并后卡片总数: ${mergePlan.board.tasks.length}`);
+  console.log('\nRH-1 .. RH-8 处理明细:');
+  for (const op of mergePlan.taskOps) {
+    console.log(`  - ${op.id.padEnd(5)} [${op.action}] ${op.moduleId.padEnd(4)} -> ${op.stage}`);
+  }
+}
+
+async function main() {
+  const opts = parseArgs(process.argv);
+  const { boardProject } = loadProjectSpec();
+  const nowIso = new Date().toISOString();
+  const rhTasks = buildRehealthTasks(nowIso);
+
+  if (opts.installConfigDir) {
+    if (opts.dryRun) {
+      console.log(`[dry-run] 跳过 --install-config 复制（如需写入请加 --apply）`);
+    } else {
+      const copied = installConfigFile(opts.installConfigDir);
+      console.log(`已复制项目配置到: ${copied}`);
+    }
+  }
+
+  const { baseUrl: activeHubUrl, state } = await resolveTargetHub(opts);
+  const mergePlan = mergeBoardNonDestructively(state.board, boardProject, rhTasks, opts.actor);
+
+  printSummary(activeHubUrl, state, mergePlan, opts.dryRun ? 'DRY-RUN 预览（未写入）' : 'APPLY 实写同步');
+
+  if (opts.dryRun) {
+    console.log('\n[dry-run] 未对任何远端或本地看板写入变更。确认无误后可加 --apply 执行同步。');
+    return;
+  }
+
+  const wsMessages = [
+    { type: 'hello', actorId: opts.actor, activeProjectId: boardProject.id }
+  ];
+  if (mergePlan.projectAction === 'create') {
+    wsMessages.push({
+      type: 'project:create',
+      project: boardProject
+    });
+  }
+  wsMessages.push({
+    type: 'board:sync',
+    projects: mergePlan.board.projects,
+    tasks: mergePlan.board.tasks,
+    members: mergePlan.board.members,
+    checks: mergePlan.board.checks,
+    toast: `🩺 已非破坏性同步 ReHealth 项目看板（${rhTasks.length} 张卡片）`
+  });
+
+  const ackTypes = await sendWsSequence(activeHubUrl, wsMessages);
+  const afterState = await httpRequestJson(`${activeHubUrl}/api/state`, 'GET');
+  const afterProjects = (afterState.board?.projects || []).map((p) => p.id);
+  const afterTasks = afterState.board?.tasks || [];
+  const afterRhCount = afterTasks.filter((t) => t.projectId === boardProject.id).length;
+
+  console.log(`\nWebSocket 同步完成（收到帧: ${ackTypes.join(', ') || 'none'}）`);
+  console.log(`校验 ${activeHubUrl}/api/state -> 项目: [${afterProjects.join(', ')}], 总卡片: ${afterTasks.length}, rehealth-ai 卡片: ${afterRhCount}`);
+
+  if (afterTasks.length < mergePlan.preservedOtherTasksCount + rhTasks.length) {
+    throw new Error(`同步后卡片数异常减少（期望 >= ${mergePlan.preservedOtherTasksCount + rhTasks.length}，实际 ${afterTasks.length}）`);
+  }
+
+  // 若本地 daemon 可达且不同于当前 activeHubUrl，非破坏性镜像到 /api/save-board
+  if (opts.localDaemon && opts.localDaemon !== activeHubUrl) {
+    try {
+      const localState = await httpRequestJson(`${opts.localDaemon}/api/state`, 'GET', null, 1500);
+      if (localState?.board) {
+        await httpRequestJson(`${opts.localDaemon}/api/save-board`, 'POST', {
+          projects: afterState.board.projects,
+          tasks: afterState.board.tasks,
+          members: afterState.board.members,
+          checks: afterState.board.checks
+        }, 2500);
+        console.log(`已非破坏性镜像到本机看板: ${opts.localDaemon}/api/save-board`);
+      }
+    } catch {
+      console.log(`本机看板 ${opts.localDaemon} 当前未启动或不可达，已跳过本地镜像。`);
+    }
+  }
+
+  if (opts.bindLocal) {
+    const bindPayload = {
+      targetRepoPath: REPO_ROOT,
+      configName: 'rehealth-ai.json',
+      teamHubUrl: activeHubUrl
+    };
+    const bindRes = await httpRequestJson(`${opts.localDaemon}/api/bind-repo`, 'POST', bindPayload, 3000);
+    console.log(`已绑定本机山子看板仓库到 ${REPO_ROOT}（当前项目报告: ${bindRes?.live?.project || 'ok'}）`);
+  }
+}
+
+main().catch((err) => {
+  console.error(`\n[ERROR] ${err.message}`);
+  process.exit(1);
+});

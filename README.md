@@ -513,6 +513,7 @@ python backend/qa/rehealth_stack_gate.py topology `
 | `docs/本地凭据与密钥配置清单.md` | 本地密码/API Key 填写位置、现状与注意事项（跨两仓库） | 凭据位置、secret 文件清单或生产差异变化时 |
 | `docs/Android_App微信登录设计方案.md` | App 微信登录技术方案与开放平台申请清单 | 微信授权、绑定手机流程或开放平台配置变化时 |
 | `docs/项目文档总览.md` | 按架构/接口/数据库/部署/测试分类的文档导航 | 新增/移除规范文档或模块边界变化时 |
+| `docs/跨机接力与山子看板协作指南.md` | 跨机交棒基线、4 份不入库本地资产核对、山子看板（`tools/shanzi-kanban/`）增量同步与 AI 接力口令 | 交棒基线、部署前置清单或看板同步脚本变化时 |
 | `ENGINEERING.md` | MVP 原则、范围和工程路线 | 目标、边界、里程碑变化时 |
 | `Android-apk/docs/REHEALTH_INTEGRATION_CONTRACT.md` | Android/Backend 正式接口契约 | 路径、认证、DTO、完成语义变化时 |
 | `Android-apk/docs/D2_TELEMETRY_SYNC_PLAN.md` | 遥测同步状态和剩余 QA | 队列、重试、持久化确认、硬件 QA 变化时 |
