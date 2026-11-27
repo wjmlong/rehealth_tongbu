@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
@@ -62,6 +64,8 @@ fun ScanCameraScreen(
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var granted by remember { mutableStateOf(isCameraGranted(context)) }
     val found = remember { AtomicBoolean(false) }
+
+    BackHandler(onBack = onClose)
     val executor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember {
         BarcodeScanning.getClient(
@@ -145,7 +149,11 @@ fun ScanCameraScreen(
         }
 
         Column(
-            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(16.dp),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(16.dp),
             horizontalAlignment = Alignment.End,
         ) {
             IconButton(

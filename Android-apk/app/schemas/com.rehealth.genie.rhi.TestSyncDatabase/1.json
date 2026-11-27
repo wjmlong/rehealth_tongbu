@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "a0fb6e82115053247b58afd9b399fa2a",
+    "identityHash": "1609a3c4893fc8b45ef5229b8bf47324",
     "entities": [
       {
         "tableName": "sync_upload_queue",
@@ -71,12 +71,25 @@
           "columnNames": [
             "id"
           ]
-        }
+        },
+        "indices": [
+          {
+            "name": "index_sync_upload_queue_owner_status_retry",
+            "unique": false,
+            "columnNames": [
+              "owner_user_id",
+              "status",
+              "next_retry_at"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_sync_upload_queue_owner_status_retry` ON `${TABLE_NAME}` (`owner_user_id`, `status`, `next_retry_at`)"
+          }
+        ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a0fb6e82115053247b58afd9b399fa2a')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1609a3c4893fc8b45ef5229b8bf47324')"
     ]
   }
 }

@@ -125,30 +125,58 @@ abstract class AppDatabase : RoomDatabase() {
         val Migration18To19 = object : Migration(18, 19) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE intervention_feedback_queue ADD COLUMN occurrence_id TEXT")
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS index_intervention_feedback_queue_occurrence_id " +
-                        "ON intervention_feedback_queue(occurrence_id)",
-                )
             }
         }
 
-        /** Adds authenticated institution-plan scope and execution facts to the durable feedback queue. */
+        /**
+         * Adds authenticated institution-plan scope and execution facts to the durable feedback queue.
+         *
+         * Rebuilds the table instead of `ALTER TABLE ... ADD COLUMN verification_type NOT NULL DEFAULT ...`
+         * so SQLite's `PRAGMA table_info` default value and index set match the exported Room v18/v19/v20
+         * schemas (`InterventionFeedbackEntity` declares no column default or table indices).
+         */
         val Migration17To18 = object : Migration(17, 18) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE intervention_feedback_queue ADD COLUMN owner_user_id TEXT")
-                db.execSQL("ALTER TABLE intervention_feedback_queue ADD COLUMN binding_id TEXT")
-                db.execSQL("ALTER TABLE intervention_feedback_queue ADD COLUMN tenant_id INTEGER")
-                db.execSQL("ALTER TABLE intervention_feedback_queue ADD COLUMN plan_item_id TEXT")
-                db.execSQL("ALTER TABLE intervention_feedback_queue ADD COLUMN expected_count REAL")
-                db.execSQL("ALTER TABLE intervention_feedback_queue ADD COLUMN completed_count REAL")
+                db.execSQL("ALTER TABLE intervention_feedback_queue RENAME TO intervention_feedback_queue_legacy")
                 db.execSQL(
-                    "ALTER TABLE intervention_feedback_queue ADD COLUMN verification_type TEXT " +
-                        "NOT NULL DEFAULT 'self_report'",
+                    """
+                    CREATE TABLE intervention_feedback_queue (
+                        id TEXT NOT NULL,
+                        owner_user_id TEXT,
+                        intervention_id TEXT NOT NULL,
+                        binding_id TEXT,
+                        tenant_id INTEGER,
+                        plan_item_id TEXT,
+                        status TEXT NOT NULL,
+                        note TEXT,
+                        expected_count REAL,
+                        completed_count REAL,
+                        verification_type TEXT NOT NULL,
+                        checked_at INTEGER NOT NULL,
+                        created_at INTEGER NOT NULL,
+                        upload_status TEXT NOT NULL,
+                        upload_attempts INTEGER NOT NULL,
+                        last_error TEXT,
+                        next_retry_at INTEGER NOT NULL,
+                        PRIMARY KEY(id)
+                    )
+                    """.trimIndent(),
                 )
                 db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS index_intervention_feedback_queue_owner_status_retry " +
-                        "ON intervention_feedback_queue(owner_user_id, upload_status, next_retry_at)",
+                    """
+                    INSERT INTO intervention_feedback_queue (
+                        id, owner_user_id, intervention_id, binding_id, tenant_id, plan_item_id,
+                        status, note, expected_count, completed_count, verification_type,
+                        checked_at, created_at, upload_status, upload_attempts, last_error, next_retry_at
+                    )
+                    SELECT
+                        id, NULL, intervention_id, NULL, NULL, NULL,
+                        status, note, NULL, NULL, 'self_report',
+                        checked_at, created_at, upload_status, upload_attempts, last_error, next_retry_at
+                    FROM intervention_feedback_queue_legacy
+                    """.trimIndent(),
                 )
+                db.execSQL("DROP TABLE intervention_feedback_queue_legacy")
             }
         }
 

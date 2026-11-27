@@ -128,6 +128,28 @@ class DataScorePresentationTest {
         assertTrue(presentation.supportingText.contains("4/7"))
     }
 
+    @Test
+    fun `remote error reason translates internal error codes cleanly`() {
+        assertEquals(
+            "登录已失效",
+            remoteFeatureErrorReason(
+                com.rehealth.genie.network.RemotePhmError.HttpStatusError(401, "Unauthorized"),
+            ),
+        )
+        assertEquals(
+            "服务异常 502",
+            remoteFeatureErrorReason(
+                com.rehealth.genie.network.RemotePhmError.HttpStatusError(502, "Bad Gateway"),
+            ),
+        )
+        assertEquals(
+            "服务暂不可达",
+            remoteFeatureErrorReason(
+                com.rehealth.genie.network.RemotePhmError.BackendUnavailable("offline"),
+            ),
+        )
+    }
+
     private fun summary(
         periodDays: Int,
         score: Double?,

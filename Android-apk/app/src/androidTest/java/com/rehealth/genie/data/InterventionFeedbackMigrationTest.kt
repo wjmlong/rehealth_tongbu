@@ -93,10 +93,10 @@ class InterventionFeedbackMigrationTest {
                 """
                 INSERT INTO intervention_feedback_queue (
                     id, owner_user_id, intervention_id, occurrence_id, status,
-                    checked_at, created_at, upload_status, upload_attempts, next_retry_at
+                    verification_type, checked_at, created_at, upload_status, upload_attempts, next_retry_at
                 ) VALUES (
                     'occurrence-feedback-1', 'user-1', 'plan-1', 'occurrence-1', 'completed',
-                    1, 1, 'pending', 0, 1
+                    'self_report', 1, 1, 'pending', 0, 1
                 )
                 """.trimIndent(),
             )
@@ -109,5 +109,41 @@ class InterventionFeedbackMigrationTest {
         }
 
         context.deleteDatabase(databaseName)
+    }
+
+    @Test
+    @Throws(IOException::class)
+    fun migration17To20_preservesLegacyFeedbackThroughFullChain() {
+        val chainedDbName = "$databaseName-chain-17-20"
+        helper.createDatabase(chainedDbName, 17).apply {
+            execSQL(
+                """
+                INSERT INTO intervention_feedback_queue (
+                    id, intervention_id, status, checked_at, created_at,
+                    upload_status, upload_attempts, next_retry_at
+                ) VALUES ('legacy-chain-1', 'plan-1', 'completed', 1, 1, 'done', 0, 0)
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        helper.runMigrationsAndValidate(
+            chainedDbName,
+            20,
+            true,
+            AppDatabase.Migration17To18,
+            AppDatabase.Migration18To19,
+            AppDatabase.Migration19To20,
+        ).use { database ->
+            database.query(
+                "SELECT verification_type, occurrence_id FROM intervention_feedback_queue WHERE id='legacy-chain-1'",
+            ).use { cursor ->
+                cursor.moveToFirst()
+                assertEquals("self_report", cursor.getString(0))
+                assertTrue(cursor.isNull(1))
+            }
+        }
+
+        context.deleteDatabase(chainedDbName)
     }
 }

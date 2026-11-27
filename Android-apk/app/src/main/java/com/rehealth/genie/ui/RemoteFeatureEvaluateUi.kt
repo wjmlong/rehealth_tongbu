@@ -251,11 +251,25 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
             fallbackReason = outcome.failureReason,
             missingFields = vector.missingFields,
             factorValues = vector.toAttributionFactorValues(),
-            summary = "暂时无法完成风险评估，请检查网络和登录状态后重试。" +
-                "（${outcome.error?.eventName ?: "unavailable"}）",
+            summary = "暂时无法完成风险评估，请检查网络和登录状态后重试" +
+                "（${remoteFeatureErrorReason(outcome.error)}）",
         )
     }
 }
+
+internal fun remoteFeatureErrorReason(error: com.rehealth.genie.network.RemotePhmError?): String =
+    when (error) {
+        is com.rehealth.genie.network.RemotePhmError.BackendUnavailable -> "服务暂不可达"
+        is com.rehealth.genie.network.RemotePhmError.Timeout -> "请求超时"
+        is com.rehealth.genie.network.RemotePhmError.HttpStatusError -> when (error.code) {
+            401, 403 -> "登录已失效"
+            else -> "服务异常 ${error.code}"
+        }
+        is com.rehealth.genie.network.RemotePhmError.ModelServiceUnavailable -> "模型服务暂不可用"
+        is com.rehealth.genie.network.RemotePhmError.InvalidDto -> "响应格式异常"
+        is com.rehealth.genie.network.RemotePhmError.MissingFeatureFields -> "特征字段不足"
+        is com.rehealth.genie.network.RemotePhmError.Unknown, null -> "服务暂不可用"
+    }
 
 private fun CvdFeatureVector.toAttributionFactorValues(): Map<String, String> = buildMap {
     age?.let { put("age", "$it 岁") }
