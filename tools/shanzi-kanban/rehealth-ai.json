@@ -45,7 +45,7 @@
       "name": "JeecgBoot 业务/认证/保险编排与 Device Service",
       "kind": "business-module",
       "summary": "JeecgBoot 账号认证/保险业务编排/LangChain4j 健康问答，以及 Device Service 硬件遥测入库、Outbox 与 Kafka 发布。",
-      "recommendedOwnerSlot": "CoderPKH_win",
+      "recommendedOwnerSlot": "wjmlong_mac",
       "paths": [
         "backend/jeecg-boot/**",
         "backend/device-service/**",
@@ -69,7 +69,7 @@
       "name": "睿禾官网 BFF 与保险机构工作台（独立仓 RehealthCore_website）",
       "kind": "business-module",
       "summary": "独立仓库 RehealthCore_website 的 FastAPI BFF、会话转发与保险/医疗机构前端工作台。",
-      "recommendedOwnerSlot": "CoderPKH_win",
+      "recommendedOwnerSlot": "wjmlong_mac",
       "paths": [
         "RehealthCore_website/**"
       ]
@@ -79,7 +79,7 @@
       "name": "Docker 部署、18080 联调隧道、看板脚本与真机 QA",
       "kind": "business-module",
       "summary": "Docker Compose 本地基础设施、受管启动脚本、ECS 18080 反向隧道、山子看板同步脚本与 QA/发布文档。",
-      "recommendedOwnerSlot": "wjmlong_win",
+      "recommendedOwnerSlot": "wjmlong_mac",
       "paths": [
         "backend/deploy/**",
         "backend/qa/**",

@@ -24,7 +24,15 @@ const SPEC_PATH = path.join(__dirname, 'rehealth-ai.json');
 const DEFAULT_PRIMARY_HUB = 'http://10.16.16.190:28590';
 const DEFAULT_LOCAL_DAEMON = 'http://127.0.0.1:56390';
 
+function detectDefaultActor() {
+  const fromEnv = process.env.SHANZI_ACTOR ? process.env.SHANZI_ACTOR.trim() : '';
+  if (fromEnv) return fromEnv;
+  if (process.platform === 'darwin') return 'wjmlong_mac';
+  return 'wjmlong_win';
+}
+
 function parseArgs(argv) {
+  const defaultActor = detectDefaultActor();
   const opts = {
     apply: false,
     dryRun: true,
@@ -33,7 +41,7 @@ function parseArgs(argv) {
     localDaemon: DEFAULT_LOCAL_DAEMON,
     bindLocal: false,
     installConfigDir: null,
-    actor: 'wjmlong_win'
+    actor: defaultActor
   };
   for (let i = 2; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -53,7 +61,7 @@ function parseArgs(argv) {
     } else if (arg === '--install-config' && argv[i + 1]) {
       opts.installConfigDir = path.resolve(argv[++i]);
     } else if (arg === '--actor' && argv[i + 1]) {
-      opts.actor = String(argv[++i]).trim() || 'wjmlong_win';
+      opts.actor = String(argv[++i]).trim() || defaultActor;
     } else if (arg === '--help' || arg === '-h') {
       printHelp();
       process.exit(0);
@@ -73,7 +81,7 @@ function printHelp() {
   --hub <url>              指定团队中枢地址（默认 ${DEFAULT_PRIMARY_HUB}，不可达时回退 ${DEFAULT_LOCAL_DAEMON}）
   --bind-local             调用本地山子看板 POST /api/bind-repo 绑定当前仓库根目录
   --install-config <path>  将 rehealth-ai.json 复制到指定的 shanzi_kanban/configs 目录（或根目录下的 configs/）
-  --actor <actorId>        WebSocket 操作者标识（默认 wjmlong_win）
+  --actor <actorId>        WebSocket 操作者标识（默认按平台检测：Windows 为 wjmlong_win，macOS 为 wjmlong_mac）
   -h, --help               显示帮助`);
 }
 
@@ -142,33 +150,33 @@ function buildRehealthTasks(nowIso) {
       id: 'RH-3',
       projectId: 'rehealth-ai',
       moduleId: 'RH5',
-      versionTag: '跨机接力 · 真机闭环',
+      versionTag: 'Win→Mac 接力 · 真机闭环',
       archived: false,
-      title: '跨机接力 · 拉起 Docker + JeecgBoot:8080 + model-service + 18080 隧道打通真机登录评分闭环',
+      title: 'Win→Mac 接力 · 在 Mac 部署全套后端栈 + 初始化测试库 + 打通 18080 真机闭环',
       body:
-        '• 接力背景：原交棒机（2026-11-27）无 Docker 与本地 .env/secrets/模型制品/rehealth.pem，已完成静态/单测/Android 游客态回归；需在接棒后端机拉起完整服务端栈并打通 OnePlus 10T 真机登录→上传→CVD-16 评分→干预→反馈闭环。\n' +
-        '• 标准拉起顺序：\n' +
-        '  1) 核对 4 份不入库本地资产（backend/deploy/rehealth/.env + secrets/*、model-service/models/*.pkl、rehealth.pem、Android-apk/local.properties）；\n' +
-        '  2) 启动 Docker 基础设施：docker compose --env-file backend/deploy/rehealth/.env -f backend/deploy/rehealth/docker-compose.yml -f backend/deploy/rehealth/docker-compose.local-infra.yml --profile development up -d software-db hardware-db kafka kafka-init redis nacos prometheus grafana；\n' +
-        '  3) 执行增量迁移：MySQL 补跑 V20260827_1__schema_hardening_collations_pks_and_third_role.sql 与 hardware/mysql/V2__add_sleep_total_minutes.sql；TimescaleDB 确认 V1..V5（含 V5__add_sleep_total_minutes.sql）；\n' +
-        '  4) 同步模型制品：python model-service/scripts/sync_local_artifacts.py；\n' +
-        '  5) 构建最新后端 JAR 后启动应用：powershell -NoProfile -ExecutionPolicy Bypass -File backend/deploy/rehealth/start-local-apps.ps1；\n' +
-        '  6) 启动公网反向隧道：powershell -NoProfile -ExecutionPolicy Bypass -File tools/dev-tunnel/start_tunnel.ps1（按需 -KeyPath 指定 rehealth.pem）。\n' +
-        '• 验收标准：127.0.0.1:8080/8091/8000/8010 健康探活 200，https://rehealth.youngjimmy.store/jeecg-boot/ 返回 200，OnePlus 10T 登录账号完成上传、风险评估与干预反馈入库。',
-      owner: 'wjmlong_win',
+        '• 接力背景：Windows 交棒机（wjmlong_win，2026-11-27）已完成 7+1 commits 静态/单测加固与 OnePlus 10T Room 17→20 + 游客模式真机回归；Mac 接棒机（wjmlong_mac）使用原生 POSIX Bash (.sh) 拉起 Docker 容器、全新空库初始化/QA 种子、4 个后端服务与 18080 隧道，打通真机登录→上传→CVD-16 评分→干预→反馈闭环。\n' +
+        '• Mac 标准拉起顺序（全部使用 .sh，严禁使用 .ps1）：\n' +
+        '  1) 初始化 .env 与 17 个 secrets 文件并检查工具链：bash backend/deploy/rehealth/bootstrap-mac-env.sh（如需 AI 健康问答，将 DeepSeek Key 单行写入 secrets/provider_credential）；\n' +
+        '  2) 启动 Docker 4 个核心基础设施容器（含 kafka-init）：docker compose --env-file backend/deploy/rehealth/.env -f backend/deploy/rehealth/docker-compose.yml -f backend/deploy/rehealth/docker-compose.local-infra.yml --profile development up -d software-db hardware-db redis kafka kafka-init（按需追加 nacos prometheus grafana；Apple Silicon 保持 Docker Desktop Rosetta/x86_64 模拟开启，Intel Mac 原生运行）；\n' +
+        '  3) 初始化全新空库 + QA 种子 + 全部 post-0819 迁移：bash backend/deploy/rehealth/init-mac-databases.sh（导入 01_schema → 03_init_data → 04_test_data + 05_testdata_qa，幂等补齐 V20260821_1..V20260827_1 与 hardware/mysql/V2；开箱即用 QA 账号：App 端 local_app_9101_02、保险端 local_insurance_manager_01，密码均为 123456）；\n' +
+        '  4) 同步 CatBoost 模型制品：python3 model-service/scripts/sync_local_artifacts.py（可传 --source 指定 RehealthCore_website/backend/models）；\n' +
+        '  5) Maven 打包最新 JAR 后启动本地 4 服务：bash backend/deploy/rehealth/start-local-apps.sh（拉起 model-service:8000 / pias:8010 / jeecg:8080 / device-service:8091；官网 BFF 可在 RehealthCore_website 运行 bash scripts/start-local-api.sh --no-reload --background）；\n' +
+        '  6) 启动公网 18080 反向隧道：bash tools/dev-tunnel/start_tunnel.sh ~/.ssh/rehealth.pem。\n' +
+        '• 验收标准：127.0.0.1:8000/8010/8080/8091 健康探活 200，https://rehealth.youngjimmy.store/jeecg-boot/ 返回 200，OnePlus 10T 登录 local_app_9101_02（123456）完成上传、CVD-16 评估与干预反馈入库。',
+      owner: 'wjmlong_mac',
       stage: '实施中',
       priority: 'Urgent',
       pipeline: 'handoff',
       agent: 'Antigravity',
       customPrompt:
-        '你正在另一台后端开发机上接力执行 ReHealth 卡片 RH-3：拉起 Docker 基础设施、补齐数据库迁移、启动 model-service(8000)/PIAS(8010)/JeecgBoot(8080)/Device Service(8091) 与 18080 反向隧道，并验证 Android 真机登录→上传→CVD-16 风险评分→干预生成→反馈闭环。\n\n' +
-        '请严格按以下顺序只读检查并执行（严禁把任何密码/API Key/PEM 内容输出到日志或文档）：\n' +
-        '1. 检查 Git 基线是否已包含提交 53926a9..61134eb，并核对 backend/deploy/rehealth/.env、backend/deploy/rehealth/secrets/*、model-service/models/ 与 rehealth.pem 是否就位；\n' +
-        '2. 运行 docker compose --env-file backend/deploy/rehealth/.env -f backend/deploy/rehealth/docker-compose.yml -f backend/deploy/rehealth/docker-compose.local-infra.yml --profile development up -d software-db hardware-db kafka kafka-init redis nacos prometheus grafana；\n' +
-        '3. 确认 MySQL 已执行 V20260827_1__schema_hardening_collations_pks_and_third_role.sql 与 V2__add_sleep_total_minutes.sql，TimescaleDB 已执行 V1..V5（含 V5__add_sleep_total_minutes.sql）；\n' +
-        '4. 运行 python model-service/scripts/sync_local_artifacts.py 校验并同步 4 个模型制品；\n' +
-        '5. 确保 jeecg-system-cloud-start-3.9.2.jar 与 device-service.jar 为当前代码构建产物，执行 backend/deploy/rehealth/start-local-apps.ps1，并检查 .local-runtime/*.out.log 与端口 8000/8010/8080/8091；\n' +
-        '6. 执行 tools/dev-tunnel/start_tunnel.ps1（如私钥不在默认路径则传 -KeyPath），验证 https://rehealth.youngjimmy.store/jeecg-boot/ 返回 200，随后用真机（1334da01 或当前连接设备）复测登录、上传、评估与反馈。',
+        '你正在 Mac 开发机（wjmlong_mac）上接力执行 ReHealth 卡片 RH-3：使用原生 POSIX Bash (.sh) 初始化本地环境、拉起 Docker 基础设施、初始化全新空库与 QA 种子、启动 model-service(8000)/PIAS(8010)/JeecgBoot(8080)/Device Service(8091) 与 18080 反向隧道，并验证 Android 真机登录→上传→CVD-16 风险评分→干预生成→反馈闭环。\n\n' +
+        '请严格按以下顺序只读检查并执行（严禁把任何密码/API Key/PEM 内容输出到日志或文档，严禁运行 .ps1）：\n' +
+        '1. 检查 Git 基线是否已包含提交 53926a9..61134eb 及 Mac 接力脚本提交，运行 bash backend/deploy/rehealth/bootstrap-mac-env.sh 生成 .env 与 17 个 secrets/* 占位并核对 docker/java>=17/mvn/python3/lsof；\n' +
+        '2. 运行 docker compose --env-file backend/deploy/rehealth/.env -f backend/deploy/rehealth/docker-compose.yml -f backend/deploy/rehealth/docker-compose.local-infra.yml --profile development up -d software-db hardware-db redis kafka kafka-init（Apple Silicon 确保 Rosetta/模拟开启）；\n' +
+        '3. 运行 bash backend/deploy/rehealth/init-mac-databases.sh 初始化全新 MySQL 卷（01_schema → 03_init_data → QA 种子 local_app_9101_02 / local_insurance_manager_01 密码 123456 → V20260821_1..V20260827_1 + hardware V2），确认 TimescaleDB 随 device-service 自动跑完 Flyway V1..V5；\n' +
+        '4. 运行 python3 model-service/scripts/sync_local_artifacts.py 校验并同步 4 个模型制品；\n' +
+        '5. 用 mvn -DskipTests package 构建最新 jeecg-system-cloud-start-3.9.2.jar 与 device-service.jar 后执行 bash backend/deploy/rehealth/start-local-apps.sh，检查 .local-runtime/*.out.log 与端口 8000/8010/8080/8091；\n' +
+        '6. 执行 bash tools/dev-tunnel/start_tunnel.sh ~/.ssh/rehealth.pem，验证 https://rehealth.youngjimmy.store/jeecg-boot/ 返回 200，随后用真机登录 local_app_9101_02 / 123456 复测上传、评估与反馈。',
       branch: 'main',
       prUrl: '',
       comments: [
@@ -178,7 +186,7 @@ function buildRehealthTasks(nowIso) {
           color: '#8b5a3c',
           tag: '请求接力',
           text:
-            '【2026-11-27 交棒说明】本机已完成 7+1 commits 与 OnePlus 10T（1334da01）Room 17→20 + 游客模式真机回归（APK SHA-256 7BE78D52...）。因本机无 Docker/后端 .env+secrets/模型 .pkl/rehealth.pem，请接棒机按本卡步骤拉起 docker-compose.local-infra.yml -> MySQL/TimescaleDB 迁移 -> sync_local_artifacts.py -> start-local-apps.ps1 -> start_tunnel.ps1 后，直接用真机走通登录与评分闭环。详情见 docs/跨机接力与山子看板协作指南.md。',
+            '【2026-11-27 Win→Mac 交棒说明】Windows 本机已完成 7+1 commits 与 OnePlus 10T（1334da01）Room 17→20 + 游客模式真机回归（APK SHA-256 7BE78D52...），并已补齐全部 Mac 原生 .sh 启动与建库脚本。请在 Mac 上按 bootstrap-mac-env.sh -> Docker 4 容器 -> init-mac-databases.sh -> sync_local_artifacts.py -> Maven package -> start-local-apps.sh -> start_tunnel.sh 拉起全栈，用 QA 账号 local_app_9101_02 / 123456 走通真机闭环。详情见 docs/跨机接力与山子看板协作指南.md。',
           createdAt: nowIso
         }
       ]
@@ -221,7 +229,7 @@ function buildRehealthTasks(nowIso) {
         '  1) 契约先行：更新 backend/contracts/INSURANCE_BUSINESS_API.md 与 rehealth-mobile-v1.openapi.json，新增认证移动端撤回授权端点；\n' +
         '  2) 后端：JeecgBoot 实现原子更新 revoked_at、终止对应生效绑定并写审计日志（仅当前登录用户本人可撤回）；\n' +
         '  3) Android：在「我的」页机构计划卡增加二次确认撤回入口，撤回后立即刷新展示并停止向该租户继续上报机构反馈。',
-      owner: 'wjmlong_win',
+      owner: 'wjmlong_mac',
       stage: '方案待审',
       priority: 'High',
       pipeline: 'shared-contract',
@@ -239,13 +247,13 @@ function buildRehealthTasks(nowIso) {
       archived: false,
       title: '睿禾官网生产安全收敛（/api/predict* 鉴权、恢复 RWE 页面、清理 pages/ 重复副本）',
       body:
-        '• 独立仓库：E:\\DISK_D\\Project\\Rehealth_AI\\RehealthCore_website（当前最新提交 0a488a6）。\n' +
+        '• 独立仓库：RehealthCore_website（当前含 0a488a6 与 scripts/start-local-api.sh）。\n' +
         '• 待处理项（对应待办清单 §1.4 / §4.3 / §4.7）：\n' +
         '  1) 将公开接口 /api/predict 与 /api/predict_batch 收敛为需会话认证或受控限流/隔离，防止未登录直接调用模型推理；\n' +
         '  2) 恢复「效果评估 / RWE」页面（frontend/insurer_rwe.html，后端接口已完好）；\n' +
         '  3) 核对并清理历史 pages/ 重复页面副本，避免与 frontend/ 权威页面双写分叉；\n' +
         '  4) 复核生产开关（确保禁止 development 模式与 DEV_SCOPE_ENABLED=true 进入生产）。',
-      owner: 'CoderPKH_win',
+      owner: 'wjmlong_mac',
       stage: '方案待审',
       priority: 'High',
       pipeline: 'spec-first',
@@ -268,7 +276,7 @@ function buildRehealthTasks(nowIso) {
         '  2) 员工离职批量迁移：支持按租户+原负责人批量转移或结束全部 active user_assignment 并写逐行变更日志；\n' +
         '  3) 临时代理到期自动失效：Quartz/定时任务将已过 end_time 的 role_type=TEMPORARY 关系自动置为 ended；\n' +
         '  4) 补齐计划目录编辑/停用接口（PUT/PATCH）与相关单测。',
-      owner: 'CoderPKH_win',
+      owner: 'wjmlong_mac',
       stage: '待核实',
       priority: 'Medium',
       pipeline: 'spec-first',
@@ -287,10 +295,10 @@ function buildRehealthTasks(nowIso) {
       title: 'Device Service TimescaleDB 容器集成测试补跑与云米/阿里云短信真实凭据验收',
       body:
         '• 对应待办清单 §3.2 / §3.3：\n' +
-        '  1) 在装有 Docker 引擎的接棒机补跑 Device Service TimescaleDB/Testcontainers 集成测试（验证 V4 饮食 hypertable、V5 sleep_total_minutes、压缩/保留策略与混合批次事务回滚）；\n' +
+        '  1) 在装有 Docker 引擎的 Mac 接棒机补跑 Device Service TimescaleDB/Testcontainers 集成测试（验证 V4 饮食 hypertable、V5 sleep_total_minutes、压缩/保留策略与混合批次事务回滚）；\n' +
         '  2) 注入真实 REHEALTH_VIOMI_APP_ID / APP_KEY / USER_ID 完成云米绑定与回填联调（不开启未经真机验证的命令码）；\n' +
         '  3) 在 JEECG_SMS_DEV_MODE=false + 真实 Dypnsapi RAM 凭据与签名下验收注册短信发送与 CheckSmsVerifyCode 闭环。',
-      owner: 'wjmlong_win',
+      owner: 'Horse-Plus7_mac',
       stage: '待核实',
       priority: 'Medium',
       pipeline: 'spec-first',

@@ -496,6 +496,34 @@ powershell -ExecutionPolicy Bypass -File backend/deploy/rehealth/start-local-app
 powershell -ExecutionPolicy Bypass -File backend/deploy/rehealth/stop-local-apps.ps1
 ```
 
+### macOS native Bash workflow (`.sh`)
+
+On macOS (`Apple Silicon` or `Intel`), use the POSIX Bash helpers with LF line endings
+instead of the Windows `.ps1` scripts:
+
+```bash
+# 1. Initialize .env (if missing), generate local random secrets/* + external placeholders, check tools
+bash backend/deploy/rehealth/bootstrap-mac-env.sh
+
+# 2. Start local Docker infrastructure (add nacos prometheus grafana if needed)
+docker compose --env-file backend/deploy/rehealth/.env \
+  -f backend/deploy/rehealth/docker-compose.yml \
+  -f backend/deploy/rehealth/docker-compose.local-infra.yml \
+  --profile development up -d software-db hardware-db redis kafka kafka-init
+
+# 3. Initialize empty MySQL volume (01_schema -> 03_init_data -> QA seeds -> V20260821_1..V20260827_1 + hardware V2)
+#    Pass --skip-qa-seed to omit 04_test_data.sql and 05_testdata_qa.sql
+bash backend/deploy/rehealth/init-mac-databases.sh
+
+# 4. Start / stop local model-service (8000), pias (8010), jeecg (8080), device-service (8091)
+bash backend/deploy/rehealth/start-local-apps.sh
+bash backend/deploy/rehealth/stop-local-apps.sh
+```
+
+`bootstrap-mac-env.sh` creates empty `0600` placeholders for external secrets such as
+`secrets/provider_credential`; `start-local-apps.sh` passes `REHEALTH_LLM_API_KEY_FILE`
+only when `secrets/provider_credential` is non-empty and prints a warning otherwise.
+
 The launcher now verifies each expected loopback port before starting its managed process. If an
 older untracked JeecgBoot or Python process still owns `8080`, `8000`, `8010`, or the selected Device
 Service port, startup fails with the owning PID instead of writing a misleading fresh PID file while

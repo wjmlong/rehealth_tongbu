@@ -54,6 +54,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/dev-tunnel/install_sta
 curl.exe -s -L -o NUL -w "%{http_code}" https://rehealth.youngjimmy.store/jeecg-boot/
 ```
 
+macOS / POSIX Bash（对应 [start_tunnel.sh](start_tunnel.sh)）：
+
+```bash
+# 默认私钥 ~/.ssh/rehealth.pem，自动 chmod 600、杀旧隧道并用 ssh -f -N -R 重建
+bash tools/dev-tunnel/start_tunnel.sh
+# 或显式指定私钥 / 目标主机 / 端口：
+bash tools/dev-tunnel/start_tunnel.sh ~/.ssh/rehealth.pem root@47.80.30.228 18080 8080
+
+# 端到端自检（期望 200）
+curl -s -L -o /dev/null -w "%{http_code}\n" https://rehealth.youngjimmy.store/jeecg-boot/
+```
+
 Android 真机配置（`Android-apk/local.properties`，不入库）：
 
 ```properties
