@@ -120,7 +120,7 @@ fun ReHealthApp() {
         MeasurementSyncWorker.cancel(application)
         TelemetryUploadWorker.cancel(application)
         application.authenticatedApiClient.onLogout()
-        application.syncRepository.pauseQueue()
+        application.syncRepository.resetQueueState()
         ringViewModel.stopBackgroundCollection(application, disableServerPlan = false)
         ringViewModel.disconnect()
         ringViewModel.clearPatientSession()
@@ -155,6 +155,10 @@ fun ReHealthApp() {
                             application.sessionStore.username,
                         ),
                     )
+                },
+                onGuestBrowse = {
+                    application.syncRepository.resetQueueState()
+                    stage = AppStage.Main
                 },
                 onGoToRegister = { stage = AppStage.Register },
                 onBindPhoneRequired = { stage = AppStage.BindPhone },
@@ -340,6 +344,7 @@ private fun MainShell(
                     pendingCount = syncingFeedbackCount + activeUploadCount,
                     failedCount = failedFeedbackCount + failedUploadCount,
                     onLoginClick = onGoToLogin,
+                    isLoggedIn = application.sessionStore.isLoggedIn,
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (selected) {

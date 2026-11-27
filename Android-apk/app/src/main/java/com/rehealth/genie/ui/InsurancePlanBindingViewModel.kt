@@ -34,13 +34,25 @@ class InsurancePlanBindingViewModel(context: Context) : ViewModel() {
     private var loadedUserId: String? = null
 
     fun loadForCurrentUser() {
-        val userId = app.sessionStore.userId ?: return
+        val userId = app.sessionStore.userId
+        if (!app.sessionStore.isLoggedIn || userId.isNullOrBlank()) {
+            loadedUserId = null
+            refresh()
+            return
+        }
         if (userId == loadedUserId) return
         loadedUserId = userId
         refresh()
     }
 
     fun refresh() {
+        if (!app.sessionStore.isLoggedIn || app.sessionStore.userId.isNullOrBlank()) {
+            _uiState.value = InsurancePlanBindingUiState(
+                message = "登录后可查看并绑定机构健康计划",
+                isError = false,
+            )
+            return
+        }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(loading = true, message = null, isError = false)
             val plansResult = app.authenticatedApiClient.getActiveInsurancePlans()

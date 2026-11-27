@@ -31,6 +31,14 @@ class BehaviorRecordViewModel(application: Application) : AndroidViewModel(appli
 
     fun analyzePhoto(photoFile: File) {
         if (_state.value.isUploading) return
+        if (!app.sessionStore.isLoggedIn) {
+            _state.value = _state.value.copy(
+                isUploading = false,
+                message = null,
+                error = "当前为游客浏览模式，请登录后使用拍照识别",
+            )
+            return
+        }
         viewModelScope.launch {
             _state.value = _state.value.copy(isUploading = true, message = null, error = null)
             when (val result = repository.analyzeCameraPhoto(photoFile)) {
@@ -73,6 +81,10 @@ class BehaviorRecordViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun refreshToday() {
+        if (!app.sessionStore.isLoggedIn) {
+            _state.value = BehaviorRecordUiState()
+            return
+        }
         viewModelScope.launch {
             _state.value = _state.value.copy(isLoading = true, error = null)
             when (val result = repository.today()) {

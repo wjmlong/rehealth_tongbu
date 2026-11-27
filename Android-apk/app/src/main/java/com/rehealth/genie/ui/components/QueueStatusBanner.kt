@@ -42,30 +42,35 @@ internal fun queueBannerPresentation(
     queueState: QueueState,
     pendingCount: Int,
     failedCount: Int,
-): QueueBannerPresentation = when (queueState) {
-    QueueState.Paused -> {
-        val total = (pendingCount + failedCount).coerceAtLeast(0)
-        QueueBannerPresentation(
-            kind = QueueBannerKind.PAUSED,
-            title = "会话已过期",
-            subtitle = if (total > 0) {
-                "点击重新登录以恢复同步（待处理 $total 条记录）"
-            } else {
-                "点击重新登录以恢复数据同步"
-            },
-        )
-    }
-    QueueState.Active -> when {
-        failedCount > 0 -> QueueBannerPresentation(
-            kind = QueueBannerKind.FAILED,
-            title = "$failedCount 条本地记录同步失败，请检查登录和网络后重试" +
-                if (pendingCount > 0) "；另有 $pendingCount 条等待同步" else "",
-        )
-        pendingCount > 0 -> QueueBannerPresentation(
-            kind = QueueBannerKind.SYNCING,
-            title = "正在同步 $pendingCount 条待上传记录...",
-        )
-        else -> QueueBannerPresentation(kind = QueueBannerKind.HIDDEN, title = "")
+    isLoggedIn: Boolean = true,
+): QueueBannerPresentation = if (!isLoggedIn) {
+    QueueBannerPresentation(kind = QueueBannerKind.HIDDEN, title = "")
+} else {
+    when (queueState) {
+        QueueState.Paused -> {
+            val total = (pendingCount + failedCount).coerceAtLeast(0)
+            QueueBannerPresentation(
+                kind = QueueBannerKind.PAUSED,
+                title = "会话已过期",
+                subtitle = if (total > 0) {
+                    "点击重新登录以恢复同步（待处理 $total 条记录）"
+                } else {
+                    "点击重新登录以恢复数据同步"
+                },
+            )
+        }
+        QueueState.Active -> when {
+            failedCount > 0 -> QueueBannerPresentation(
+                kind = QueueBannerKind.FAILED,
+                title = "$failedCount 条本地记录同步失败，请检查登录和网络后重试" +
+                    if (pendingCount > 0) "；另有 $pendingCount 条等待同步" else "",
+            )
+            pendingCount > 0 -> QueueBannerPresentation(
+                kind = QueueBannerKind.SYNCING,
+                title = "正在同步 $pendingCount 条待上传记录...",
+            )
+            else -> QueueBannerPresentation(kind = QueueBannerKind.HIDDEN, title = "")
+        }
     }
 }
 
@@ -76,8 +81,9 @@ fun QueueStatusBanner(
     failedCount: Int,
     onLoginClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isLoggedIn: Boolean = true,
 ) {
-    val presentation = queueBannerPresentation(queueState, pendingCount, failedCount)
+    val presentation = queueBannerPresentation(queueState, pendingCount, failedCount, isLoggedIn)
     when (presentation.kind) {
         QueueBannerKind.PAUSED -> {
             Row(

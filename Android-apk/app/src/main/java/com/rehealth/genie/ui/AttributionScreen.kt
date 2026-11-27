@@ -491,6 +491,14 @@ internal fun attributionCloudRiskPresentation(
             confirmed = false,
         )
     }
+    if (evaluation.isGuest) {
+        return AttributionCloudRiskPresentation(
+            riskText = "--",
+            levelText = "需登录",
+            statusHint = "当前为游客浏览模式，登录并完善健康档案后可获取云端 CVD-16 风险评估",
+            confirmed = false,
+        )
+    }
     val validScore = evaluation.riskScore?.takeIf {
         evaluation.confirmed && it.isFinite() && it in 0.0..1.0
     }

@@ -29,9 +29,14 @@
   2. **浅色背景状态栏图标对比度**：系统深色模式下 `MainActivity` 默认 `enableEdgeToEdge()` 导致浅薄荷底色上的状态栏文字/图标呈白色不可见；已显式指定 `SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)`。
   3. **风险评估错误文案去技术码化**：`RemoteFeatureEvaluateUi` 原将 `RemotePhmError.eventName` 原始英文标识符（如 `（http_status）`）直接展示在界面；已新增 `remoteFeatureErrorReason()` 映射为中文用户提示（如 `登录已失效`、`服务异常 502`、`服务暂不可达`），并在 `DataScorePresentationTest` 补充单测。
   4. **扫码相机页返回键与状态栏避让**：`ScanCameraScreen` 补充 `BackHandler(onBack = onClose)` 并为顶部关闭按钮增加 `statusBarsPadding()`，避免系统返回直接退出 App 及按钮与状态栏重叠。
+  5. **游客浏览模式全链路修复与去假数据**：
+     - **导航与上传队列**：`LoginScreen` 新增 `onGuestBrowse` 回调并在 `ReHealthApp` 中通过 `SyncRepository.resetQueueState()` 重置队列后进入主页，`endSession()` 同步改用 `resetQueueState()`；`MeasurementSyncWorker` 仅在 `sessionExpired.value == true`（真实 401）时暂停队列；`QueueStatusBanner` 新增 `isLoggedIn` 参数，游客态下始终隐藏（绝不误报 `"会话已过期"`）。
+     - **未登录云端请求拦截与游客提示**：`HealthChatViewModel`、`BehaviorRecordViewModel`、`RingViewModel`（依赖 `RingCloudRepository.isLoggedIn`）、`RemoteFeatureEvaluateUi` / `DataScreen` / `AttributionScreen`、`InterventionFeedbackViewModel`、`ServiceContactViewModel`、`InsurancePlanBindingViewModel` 均在未登录态跳过云端接口调用并返回明确游客提示（`需登录` / `"当前为游客浏览模式，..."`），消除首页红字报错与 `ProfileScreen` `ON_RESUME` 红字错误。
+     - **模型页与我的页去假数**：`ModelInputStage` 新增 `AWAITING_DATA`（`"待采集"`），`ModelScreen` 移除 `modelPreviewInputs()` 与 `"86%"`/`"18 次"`/`"今天 08:32"`/`"今晚 23:00"` 等硬编码，改为依据真实 `RingUiState`、`canonicalRiskStatus` 与 `lastSyncAt` 动态渲染；`ProfileScreen` 移除假 `"Pro 会员"` 徽章，游客态展示 `"游客浏览"`、`"去登录"` 入口、服务专员登录引导与 `"登录 / 注册账号"` 菜单项。
 - **真机回归与交互核验**：
-  - `.\gradlew.bat testDebugUnitTest connectedDebugAndroidTest assembleDebug --no-daemon` 全部通过：单元测试 **341 passed**（75 个 XML，0 failures/errors/skipped）、真机 instrumentation **22 passed**（`CPH2415 - 15`，0 failures/errors/skipped）；最新 `app-debug.apk`（`66,922,446` 字节，SHA-256 `98CA3562CE01195ED340D7CF5DFD411F6BC11186A4CE9C416CF79457B2CB900D`）已重装真机。
-  - 全页面与关键链路核验通过：登录页（《用户协议》/《隐私政策》弹窗、未勾选拦截、`游客体验（浏览，完整功能需登录）` 单行无裁切）、注册页（`10000000000` 拦截与 `13800138000` 放行）、浏览模式 5 Tab（首页问答未登录拦截、数据页 RHI-100 与周期切换、归因页 4 指标与餐食录入登录保护、模型页本地特征与保守提示、个人页健康档案弹窗/设备绑定 HBand BLE 扫描与 `BluetoothService`、`RingForegroundService` 以 `FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE` 无异常启动与空绑定安全退出、`ScanCameraScreen` CameraX/ML Kit 初始化与 `BackHandler` 返回、退出登录回登录页无回弹），全程 `logcat` 零 `FATAL EXCEPTION` / `AndroidRuntime` / `Room` / `SecurityException` 报错。
+  - 本轮游客浏览修复回归：`.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` 全部通过，单元测试 **345 passed**（75 个 XML，0 failures/errors/skipped），最新 `app-debug.apk`（`66,927,596` 字节，SHA-256 `7BE78D52D5F4B5B4C50C8D48D80CFBCCA5D4603A60D2E465D524BA2E73495E53`）已重装 OnePlus 10T（`1334da01`）。
+  - 真机游客模式全路径核验（首页、数据、归因、模型、我的、设备绑定、`去登录` 返回登录页）通过：UI XML 与截屏确认零 `"会话已过期"` / `"登录已失效"` / `"Pro 会员"` / `"86%"` / `"18 次"`，`logcat` 零 `FATAL EXCEPTION` / `E AndroidRuntime`。
+  - 前序真机批次：`.\gradlew.bat testDebugUnitTest connectedDebugAndroidTest assembleDebug --no-daemon` 通过（单元测试 341 passed、真机 instrumentation **22 passed**，`CPH2415 - 15`），全页面登录态与 BLE/相机主链路核验通过。
 
 ## 2026-08-27/28 保险侧二期、App 微信登录与文档治理
 

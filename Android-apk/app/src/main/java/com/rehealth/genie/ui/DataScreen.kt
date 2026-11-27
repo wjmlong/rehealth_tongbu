@@ -873,6 +873,14 @@ internal data class DataRiskPresentation(
 )
 
 internal fun dataRiskPresentation(status: RemoteFeatureEvaluateStatus?): DataRiskPresentation {
+    if (status?.isGuest == true) {
+        return DataRiskPresentation(
+            scoreText = "--",
+            riskLevelText = "需登录",
+            sourceText = "游客浏览",
+            summary = status.summary,
+        )
+    }
     val confirmedScore = status?.confirmedRiskScore
     val confirmed = confirmedScore != null
     return DataRiskPresentation(

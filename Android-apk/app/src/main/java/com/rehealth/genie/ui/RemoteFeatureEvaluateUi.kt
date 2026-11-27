@@ -100,6 +100,7 @@ internal fun remoteFeatureConservativeHint(status: RemoteFeatureEvaluateStatus?)
  */
 internal data class RemoteFeatureEvaluateStatus(
     val reachable: Boolean,
+    val isGuest: Boolean = false,
     val modelVersion: String?,
     val isMock: Boolean?,
     val riskLevel: String?,
@@ -124,6 +125,7 @@ internal data class RemoteFeatureEvaluateStatus(
 
     val modeLabel: String
         get() = when {
+            isGuest -> "需登录"
             isMock == true -> "模拟未确认"
             reachable && confirmedRiskScore != null -> "云端模型"
             reachable -> "结果待确认"
@@ -148,6 +150,7 @@ internal fun RemoteFeatureEvaluateStatus.toAttributionRiskEvaluation(): Attribut
         controlSupportComponents = factorControlSupportComponents,
         isMock = isMock,
         reachable = reachable,
+        isGuest = isGuest,
         missingFields = missingFields,
     )
 
@@ -194,6 +197,22 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
     val vector = HealthFeatureExtractor(nowProvider = { now }).extract(
         snapshot,
     )
+
+    if (!application.sessionStore.isLoggedIn) {
+        target.value = RemoteFeatureEvaluateStatus(
+            reachable = false,
+            isGuest = true,
+            modelVersion = null,
+            isMock = null,
+            riskLevel = null,
+            riskScore = null,
+            missingFields = vector.missingFields,
+            factorValues = vector.toAttributionFactorValues(),
+            fallbackReason = "guest_mode",
+            summary = "当前为游客浏览模式，登录并完善健康档案后可获取云端 CVD-16 风险评估",
+        )
+        return
+    }
 
     val outcome = application.remotePhmService.evaluateFeatures(vector)
     val result = outcome.result

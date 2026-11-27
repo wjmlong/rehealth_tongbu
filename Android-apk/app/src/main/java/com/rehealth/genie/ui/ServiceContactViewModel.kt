@@ -27,7 +27,12 @@ class ServiceContactViewModel(context: Context) : ViewModel() {
     private var loadedUserId: String? = null
 
     fun loadForCurrentUser(force: Boolean = false) {
-        val userId = app.sessionStore.userId ?: return
+        val userId = app.sessionStore.userId
+        if (!app.sessionStore.isLoggedIn || userId.isNullOrBlank()) {
+            loadedUserId = null
+            _uiState.value = ServiceContactUiState()
+            return
+        }
         if (!force && userId == loadedUserId) return
         loadedUserId = userId
         viewModelScope.launch {

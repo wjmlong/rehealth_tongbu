@@ -46,6 +46,9 @@ class RingCloudRepository(
     private var restoredSessionToken: String? = null
     private val enqueuedFingerprintsByScope = ConcurrentHashMap<String, MutableMap<String, String>>()
 
+    internal val isLoggedIn: Boolean
+        get() = sessionStore.isLoggedIn
+
     suspend fun bindDevice(device: RingDevice): Result<DeviceBindResponseDto> = runCatching {
         val addressHash = WearableCloudIdentity.addressHash(device.address)
         val binding = wearableBindingProvider()

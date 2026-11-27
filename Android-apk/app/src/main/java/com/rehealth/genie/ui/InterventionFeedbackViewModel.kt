@@ -49,6 +49,14 @@ class InterventionFeedbackViewModel(private val context: Context) : ViewModel() 
     }
 
     fun refreshInstitutionCarePlans() {
+        if (!app.sessionStore.isLoggedIn) {
+            _uiState.value = _uiState.value.copy(
+                isLoadingCarePlans = false,
+                institutionCarePlans = emptyList(),
+                message = null,
+            )
+            return
+        }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingCarePlans = true)
             _uiState.value = when (val result = app.authenticatedApiClient.getCurrentInstitutionCarePlans()) {
@@ -70,6 +78,14 @@ class InterventionFeedbackViewModel(private val context: Context) : ViewModel() 
     }
 
     fun refreshActiveBindings() {
+        if (!app.sessionStore.isLoggedIn) {
+            _uiState.value = _uiState.value.copy(
+                isLoadingBindings = false,
+                activeBindings = emptyList(),
+                message = null,
+            )
+            return
+        }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingBindings = true)
             _uiState.value = when (val result = app.authenticatedApiClient.getActiveInsurancePlans()) {

@@ -70,6 +70,7 @@ import com.rehealth.genie.ui.theme.Muted
 @Composable
 fun LoginScreen(
     onLoginSuccess: () -> Unit,
+    onGuestBrowse: () -> Unit = onLoginSuccess,
     onGoToRegister: () -> Unit = {},
     onBindPhoneRequired: () -> Unit = {},
 ) {
@@ -298,7 +299,7 @@ fun LoginScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            if (agreed) onLoginSuccess() else showAgreementHint = true
+                            if (agreed) onGuestBrowse() else showAgreementHint = true
                         },
                         modifier = Modifier
                             .weight(1f)

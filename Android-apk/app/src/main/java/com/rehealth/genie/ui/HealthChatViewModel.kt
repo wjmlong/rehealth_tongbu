@@ -54,8 +54,8 @@ class HealthChatViewModel(
 
     fun refresh() {
         userId.value = application.sessionStore.userId
-        if (userId.value.isNullOrBlank()) {
-            mutableUiState.value = HealthChatUiState(errorMessage = "请重新登录后查看健康问答")
+        if (!application.sessionStore.isLoggedIn || userId.value.isNullOrBlank()) {
+            mutableUiState.value = HealthChatUiState(errorMessage = null)
             return
         }
         viewModelScope.launch {
@@ -69,6 +69,10 @@ class HealthChatViewModel(
 
     fun send(text: String) {
         if (text.isBlank() || mutableUiState.value.isLoading) return
+        if (!application.sessionStore.isLoggedIn) {
+            mutableUiState.value = HealthChatUiState(errorMessage = "当前为游客浏览模式，请登录后使用小禾灵健康问答")
+            return
+        }
         viewModelScope.launch {
             mutableUiState.value = HealthChatUiState(isLoading = true)
             val result = application.healthChatRepository.send(text)

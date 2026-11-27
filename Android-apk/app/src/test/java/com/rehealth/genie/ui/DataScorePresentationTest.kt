@@ -150,6 +150,37 @@ class DataScorePresentationTest {
         )
     }
 
+    @Test
+    fun `guest mode status presents login prompt across data and attribution cards`() {
+        val guestStatus = RemoteFeatureEvaluateStatus(
+            reachable = false,
+            isGuest = true,
+            modelVersion = null,
+            isMock = null,
+            riskLevel = null,
+            riskScore = null,
+            fallbackReason = "guest_mode",
+            summary = "当前为游客浏览模式，登录并完善健康档案后可获取云端 CVD-16 风险评估",
+        )
+
+        assertEquals("需登录", guestStatus.modeLabel)
+        assertEquals("--", guestStatus.riskPercentageLabel)
+
+        val dataCard = dataRiskPresentation(guestStatus)
+        assertEquals("--", dataCard.scoreText)
+        assertEquals("需登录", dataCard.riskLevelText)
+        assertEquals("游客浏览", dataCard.sourceText)
+        assertTrue(dataCard.summary.contains("游客浏览模式"))
+
+        val attributionEval = guestStatus.toAttributionRiskEvaluation()
+        assertTrue(attributionEval.isGuest)
+        val attributionCard = attributionCloudRiskPresentation(attributionEval)
+        assertEquals("--", attributionCard.riskText)
+        assertEquals("需登录", attributionCard.levelText)
+        assertEquals(false, attributionCard.confirmed)
+        assertTrue(attributionCard.statusHint.contains("游客浏览模式"))
+    }
+
     private fun summary(
         periodDays: Int,
         score: Double?,

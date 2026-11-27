@@ -45,7 +45,12 @@ internal fun ModelScreen(
     val inputs = remember(state.measurements, state.sleep, state.activity) {
         modelInputsFromRingState(state)
     }
+    val readyCoreCount = inputs.count { it.stage == ModelInputStage.FEATURE_EXTRACTED }
+    val featureCount = state.supportedFeatures.size
     val confirmedRisk = canonicalRiskStatus.value?.confirmedRiskScore != null
+    val step2Complete = readyCoreCount > 0 || canonicalRiskStatus.value?.factorValues?.isNotEmpty() == true
+    val step4Complete = state.patientMvp?.interventionPlan?.isNotEmpty() == true
+    val riskStatus = canonicalRiskStatus.value
     Page("端侧健康模型", "端侧特征整理与云端 CVD-16 风险评估 · 仅供健康参考") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ReHealthCardBlock {
@@ -57,10 +62,24 @@ internal fun ModelScreen(
                         Icon(Icons.Outlined.SmartToy, null, tint = Mint, modifier = Modifier.size(24.dp))
                     }
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text("本机特征就绪", color = Mint, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text("5 项核心穿戴指标 · 2 项设备能力", color = Muted, fontSize = 11.sp)
+                        Text(
+                            if (readyCoreCount > 0) "本机特征已采集" else "等待穿戴数据采集",
+                            color = if (readyCoreCount > 0) Mint else Ink,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                        )
+                        Text(
+                            "核心穿戴指标已就绪 $readyCoreCount/5 项 · 设备扩展能力 $featureCount 项",
+                            color = Muted,
+                            fontSize = 11.sp,
+                        )
                     }
-                    Text("7 项", color = Mint, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "$readyCoreCount/5",
+                        color = if (readyCoreCount > 0) Mint else Muted,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
             SectionTitle("云端 CVD-16 风险评估状态")
@@ -69,15 +88,30 @@ internal fun ModelScreen(
             }
             SectionTitle("端侧学习流程")
             ReHealthCardBlock {
-                ModelPipelineRow("1", "穿戴数据采集", "5 项核心健康数据", true)
-                ModelPipelineRow("2", "本地特征工程", "趋势与个人基线", true)
+                ModelPipelineRow(
+                    "1",
+                    "穿戴数据采集",
+                    if (readyCoreCount > 0) "已采集 $readyCoreCount/5 项核心指标" else "等待绑定穿戴设备并同步",
+                    readyCoreCount > 0,
+                )
+                ModelPipelineRow(
+                    "2",
+                    "本地特征工程",
+                    if (step2Complete) "趋势与 16 维特征已整理" else "等待穿戴数据或档案特征",
+                    step2Complete,
+                )
                 ModelPipelineRow(
                     "3",
                     "云端 CVD-16 风险评估",
                     if (confirmedRisk) "已返回风险百分比（非医疗诊断）" else "待确认或等待补充输入",
                     confirmedRisk,
                 )
-                ModelPipelineRow("4", "个性化学习", "随每日同步持续更新", false)
+                ModelPipelineRow(
+                    "4",
+                    "个性化学习",
+                    if (step4Complete) "已生成个性化干预建议" else "随每日同步与登录档案持续更新",
+                    step4Complete,
+                )
             }
             SectionTitle("穿戴健康数据输入")
             ReHealthCardBlock {
@@ -86,13 +120,12 @@ internal fun ModelScreen(
                     if (index != inputs.lastIndex) HorizontalDivider(color = Line)
                 }
             }
-            SectionTitle("个性化学习状态")
+            SectionTitle("本机特征与评估状态")
             ReHealthCardBlock {
-                StatusRow("健康基线", "已建立")
-                StatusRow("近 7 日有效数据", "86%")
-                StatusRow("已参考用户反馈", "18 次")
-                StatusRow("最近学习时间", "今天 08:32")
-                StatusRow("下次夜间更新", "今晚 23:00")
+                StatusRow("穿戴核心指标", "$readyCoreCount/5 项已采集")
+                StatusRow("云端模型版本", riskStatus?.modelVersion?.takeIf(String::isNotBlank) ?: "未评估")
+                StatusRow("评估状态", riskStatus?.modeLabel ?: "检查中")
+                StatusRow("最近设备同步", state.lastSyncAt?.let(::formatSyncTime) ?: "待同步")
             }
             SectionTitle("隐私与数据状态")
             ReHealthCardBlock {
@@ -125,40 +158,6 @@ internal fun ModelScreen(
     }
 }
 
-private fun modelPreviewInputs(): List<ModelInputStatus> =
-    listOf(
-        ModelInputStatus(
-            RingMetricType.HEART_RATE,
-            "心率",
-            "静息心率、日内波动",
-            ModelInputStage.LEARNING,
-        ),
-        ModelInputStatus(
-            RingMetricType.BLOOD_OXYGEN,
-            "血氧",
-            "均值、低值时长",
-            ModelInputStage.FEATURE_EXTRACTED,
-        ),
-        ModelInputStatus(
-            RingMetricType.BLOOD_PRESSURE,
-            "血压",
-            "收缩压、舒张压趋势",
-            ModelInputStage.LEARNING,
-        ),
-        ModelInputStatus(
-            RingMetricType.SLEEP,
-            "睡眠",
-            "时长、阶段、连续性",
-            ModelInputStage.LEARNING,
-        ),
-        ModelInputStatus(
-            RingMetricType.STEPS,
-            "步数",
-            "总量、时段分布",
-            ModelInputStage.LEARNING,
-        ),
-    )
-
 @Composable
 private fun ModelPipelineRow(step: String, title: String, status: String, complete: Boolean) {
     Row(
@@ -186,11 +185,13 @@ private fun ModelInputRow(input: ModelInputStatus) {
         ModelInputStage.READY -> "数据就绪"
         ModelInputStage.FEATURE_EXTRACTED -> "特征已提取"
         ModelInputStage.LEARNING -> "参与学习"
+        ModelInputStage.AWAITING_DATA -> "待采集"
     }
     val color = when (input.stage) {
         ModelInputStage.READY -> Color(0xFF6587FF)
         ModelInputStage.FEATURE_EXTRACTED -> Color(0xFF2DA8A0)
         ModelInputStage.LEARNING -> Mint
+        ModelInputStage.AWAITING_DATA -> Muted
     }
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
@@ -240,7 +241,7 @@ internal fun modelInputsFromRingState(state: RingUiState): List<ModelInputStatus
             RingMetricType.SLEEP,
             "睡眠",
             "时长、阶段、连续性",
-            if (state.sleep != null) ModelInputStage.FEATURE_EXTRACTED else ModelInputStage.LEARNING,
+            if (state.sleep != null) ModelInputStage.FEATURE_EXTRACTED else ModelInputStage.AWAITING_DATA,
         ),
         ModelInputStatus(
             RingMetricType.STEPS,
@@ -249,13 +250,13 @@ internal fun modelInputsFromRingState(state: RingUiState): List<ModelInputStatus
             if (state.activity != null || state.measurements[RingMetricType.STEPS] != null) {
                 ModelInputStage.FEATURE_EXTRACTED
             } else {
-                ModelInputStage.LEARNING
+                ModelInputStage.AWAITING_DATA
             },
         ),
     )
 
 private fun stageForMeasurement(state: RingUiState, type: RingMetricType): ModelInputStage =
-    if (state.measurements[type] != null) ModelInputStage.FEATURE_EXTRACTED else ModelInputStage.LEARNING
+    if (state.measurements[type] != null) ModelInputStage.FEATURE_EXTRACTED else ModelInputStage.AWAITING_DATA
 
 @Composable
 internal fun StatusRow(label: String, value: String) {

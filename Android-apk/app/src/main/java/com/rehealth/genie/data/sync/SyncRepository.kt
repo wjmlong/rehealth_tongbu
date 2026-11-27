@@ -301,6 +301,13 @@ class SyncRepository(
     }
 
     /**
+     * Reset queue state back to Active (e.g., entering Guest Browse or ending a session).
+     */
+    fun resetQueueState() {
+        _queueState.value = QueueState.Active
+    }
+
+    /**
      * Exponential backoff: 30s, 60s, 120s ... capped at 32 minutes. Permanent
      * business rejections and exhausted retries move to `dead_letter` instead
      * of retrying forever, matching the intervention-feedback policy.

@@ -32,6 +32,7 @@ data class AttributionRiskEvaluation(
     val controlSupportComponents: Map<String, Double> = emptyMap(),
     val isMock: Boolean? = null,
     val reachable: Boolean = true,
+    val isGuest: Boolean = false,
     val missingFields: List<String> = emptyList(),
 )
 

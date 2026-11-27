@@ -694,8 +694,13 @@ class RingViewModel(
     }
 
     fun refreshPatientMvp() {
-        activePatientUserId.value = currentUserIdProvider()?.takeIf(String::isNotBlank)
+        val userId = currentUserIdProvider()?.takeIf(String::isNotBlank)
+        activePatientUserId.value = userId
         patientRefreshJob?.cancel()
+        if (userId == null || cloudRepository?.isLoggedIn == false) {
+            mutableUiState.update { it.copy(isPatientMvpLoading = false) }
+            return
+        }
         patientRefreshJob = viewModelScope.launch {
             refreshPatientMvp(silent = false)
         }
@@ -707,6 +712,15 @@ class RingViewModel(
         if (client == null) {
             mutableUiState.update {
                 it.copy(interventionGenerationError = "当前环境未配置个性化干预服务。")
+            }
+            return
+        }
+        if (currentUserIdProvider().isNullOrBlank() || !client.isLoggedIn) {
+            mutableUiState.update {
+                it.copy(
+                    isInterventionGenerating = false,
+                    interventionGenerationError = "当前为游客浏览模式，请登录后生成个性化干预计划",
+                )
             }
             return
         }

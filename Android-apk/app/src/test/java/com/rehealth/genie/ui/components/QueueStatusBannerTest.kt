@@ -50,4 +50,24 @@ class QueueStatusBannerTest {
             queueBannerPresentation(QueueState.Active, pendingCount = 1, failedCount = 0).subtitle,
         )
     }
+
+    @Test
+    fun `guest mode hides banner even when queue is paused or has counts`() {
+        val pausedGuest = queueBannerPresentation(
+            queueState = QueueState.Paused,
+            pendingCount = 2,
+            failedCount = 1,
+            isLoggedIn = false,
+        )
+        assertEquals(QueueBannerKind.HIDDEN, pausedGuest.kind)
+        assertFalse(pausedGuest.title.contains("会话已过期"))
+
+        val activeGuest = queueBannerPresentation(
+            queueState = QueueState.Active,
+            pendingCount = 3,
+            failedCount = 2,
+            isLoggedIn = false,
+        )
+        assertEquals(QueueBannerKind.HIDDEN, activeGuest.kind)
+    }
 }
