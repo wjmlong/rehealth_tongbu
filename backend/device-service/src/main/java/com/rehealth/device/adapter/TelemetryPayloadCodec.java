@@ -28,6 +28,15 @@ final class TelemetryPayloadCodec {
         }
     }
 
+    String contentDigest(com.rehealth.contracts.telemetry.v1.TelemetryBatchRequest request) {
+        try {
+            return digest(objectMapper.writer(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                    .writeValueAsString(request));
+        } catch (JsonProcessingException exception) {
+            throw unavailable();
+        }
+    }
+
     int rejectedCount(Map<String, Object> quality) {
         if (quality == null) {
             return 0;

@@ -675,3 +675,5 @@ and Android 13+ test device:
 - Raw-signal capability and consent gate, if enabled in a later release.
 
 No synthetic record may be presented as evidence for these hardware gates.
+
+Timescale 写入返回 HTTP 409 表示该绑定已有同键不同内容的数据。Android 将该队列项写入 dead_letter。503 保留 batchId 并退避，401 暂停至重新登录。

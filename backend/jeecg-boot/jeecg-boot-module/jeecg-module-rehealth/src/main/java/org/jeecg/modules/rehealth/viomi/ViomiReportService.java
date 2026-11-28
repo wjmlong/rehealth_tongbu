@@ -34,7 +34,8 @@ public class ViomiReportService {
         }
         String token = resolveToken(envelope, authorizationHeader);
         ViomiAuthResult auth = jwtVerifier.verify(token);
-        if (properties.isRequireAuth() && (!auth.valid || auth.imei == null || auth.imei.isBlank())) {
+        boolean signedDevice = auth.valid && auth.imei != null && !auth.imei.isBlank();
+        if (properties.isRequireAuth() && !signedDevice) {
             log.warn("Viomi report auth failed for dataType={}", envelope.DataType);
             return ViomiAck.fail("auth failed");
         }
@@ -51,6 +52,8 @@ public class ViomiReportService {
             return ViomiAck.ok();
         }
 
+        // Optional-auth fixture mode can acknowledge empty reports, but cannot establish connector provenance.
+        if (!signedDevice) return ViomiAck.fail("verified source required");
         try {
             persistence.write(null, batch);
             return ViomiAck.ok();

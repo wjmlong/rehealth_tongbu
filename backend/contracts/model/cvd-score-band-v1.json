@@ -1,0 +1,17 @@
+{
+  "version": "cvd-score-band-v1",
+  "quantity": "current CVD classifier class-1 probability",
+  "labels": [
+    "low",
+    "moderate",
+    "high",
+    "very_high"
+  ],
+  "lowerBoundsInclusive": [
+    0,
+    0.25,
+    0.5,
+    0.75
+  ],
+  "upperBoundInclusive": 1
+}

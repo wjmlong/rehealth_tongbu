@@ -14,3 +14,5 @@ Run:
 mvn -f backend/contracts/telemetry/pom.xml test -Dfixtures=src/test/resources/legacy-valid
 mvn -f backend/contracts/telemetry/pom.xml test -Dtest=TelemetryContractRejectionTest
 ```
+
+The V5 Timescale writer checks replay content. A 409 content conflict is terminal. An identical source fact in a new batch is counted in the received batch but stored once; the batch has its own durable receipt and Outbox events. See [Device Service](../../device-service/README.md).

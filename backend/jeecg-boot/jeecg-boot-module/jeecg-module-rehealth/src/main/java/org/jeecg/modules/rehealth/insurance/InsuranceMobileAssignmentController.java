@@ -69,7 +69,7 @@ public class InsuranceMobileAssignmentController {
             @RequestBody InsuranceScanLinkResponse.ConfirmRequest request
     ) {
         return respond(() -> scanLinkService.confirm(sessionId, currentUserId(),
-                request == null || request.replaceExisting()));
+                request != null && request.replaceExisting()));
     }
 
     @PostMapping("/assignments/scan/{sessionId}/cancel")

@@ -17,6 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HardwareTelemetryIngestionServiceTest {
     @Test
+    void publicUploadRejectsReservedConnectorSourceBeforeWriting() {
+        var service = service(defaultProperties(), failIfCalledWriter());
+        var request = validBatch();
+        request.source = "viomi_cloud";
+        assertFalse(service.acceptBatch(request).accepted);
+    }
+
+    @Test
     void committedWriteReturnsTruthfulPersistenceResponse() {
         ReHealthIngestProperties properties = defaultProperties();
         HardwareTelemetryIngestionService service = service(properties, committedWriter(false));

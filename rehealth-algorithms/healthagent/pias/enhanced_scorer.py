@@ -5,6 +5,8 @@ Drop-in replacement for CVDRiskScorer with improved accuracy.
 Expected AUC: 0.80-0.82 (vs 0.767 for original V2)
 """
 
+from healthagent.pias.score_band import risk_level
+
 import joblib
 import numpy as np
 import pandas as pd
@@ -204,14 +206,7 @@ class EnhancedCVDRiskScorer:
 
     @staticmethod
     def _grade(score: float) -> str:
-        """Convert risk score to risk level."""
-        if score < 0.3:
-            return "low"
-        if score < 0.5:
-            return "moderate"
-        if score < 0.7:
-            return "high"
-        return "very_high"
+        return risk_level(score)
 
 
 class EnhancedModelRegistry:

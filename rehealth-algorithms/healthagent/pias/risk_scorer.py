@@ -5,6 +5,8 @@ Part of PIAS engine - Predict module.
 Integrated from BodyUP V1.
 """
 
+from healthagent.pias.score_band import risk_level
+
 import joblib
 import numpy as np
 import pandas as pd
@@ -85,13 +87,7 @@ class CVDRiskScorer:
 
     @staticmethod
     def _grade(score: float) -> str:
-        if score < 0.3:
-            return "low"
-        if score < 0.5:
-            return "moderate"
-        if score < 0.7:
-            return "high"
-        return "very_high"
+        return risk_level(score)
 
 
 class ModelRegistry:

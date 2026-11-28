@@ -358,3 +358,5 @@ ui/
 - `Android-apk/docs/REHEALTH_INTEGRATION_CONTRACT.md`（新增微信登录与绑定手机契约）
 - `backend/deploy/rehealth/README.md`（`rehealth.wechat.app.*` 配置项）
 - 本文档归档评审
+
+微信移动应用及小程序成功登录均登记 Jeecg 的 APP 端会话。在禁止同端并发时，新 APP 登录替换旧 APP 令牌，其他端类型独立；开启并发时沿用平台策略。

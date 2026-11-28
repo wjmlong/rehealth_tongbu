@@ -213,7 +213,7 @@ class AuthenticatedApiClient(
 
     override suspend fun uploadMeasurements(
         request: TelemetryBatchRequestDto,
-    ): ApiResult<TelemetryBatchResponseDto> = executeWithAuth {
+    ): ApiResult<TelemetryBatchResponseDto> = executeWithAuth(terminalConflict = true) {
         mobileApi.uploadMeasurements(request)
     }
 
@@ -409,6 +409,7 @@ class AuthenticatedApiClient(
     }
 
     private suspend fun <T> executeWithAuth(
+        terminalConflict: Boolean = false,
         block: suspend () -> RemotePhmOutcome<T>,
     ): ApiResult<T> = withContext(Dispatchers.IO) {
         if (!sessionStore.isLoggedIn) {
@@ -428,12 +429,8 @@ class AuthenticatedApiClient(
                             // re-sends it before the root navigation clears the session.
                             sessionStore.clear()
                             ApiResult.Unauthorized("Token expired or invalid, please re-login")
-                        } else if (error.code == 403) {
-                            ApiResult.Forbidden(error.message)
-                        } else if (error.code == 503) {
-                            ApiResult.ServiceUnavailable(error.message)
                         } else {
-                            ApiResult.NetworkError(error.message)
+                            classifyHttpFailure(error, terminalConflict)
                         }
                     }
                     is RemotePhmError.ModelServiceUnavailable ->
@@ -453,6 +450,14 @@ class AuthenticatedApiClient(
         }
     }
 }
+
+internal fun classifyHttpFailure(error: RemotePhmError.HttpStatusError, terminalConflict: Boolean): ApiResult<Nothing> =
+    when {
+        error.code == 403 -> ApiResult.Forbidden(error.message)
+        error.code == 409 && terminalConflict -> ApiResult.InvalidRequest("Telemetry content conflict")
+        error.code == 503 -> ApiResult.ServiceUnavailable(error.message)
+        else -> ApiResult.NetworkError(error.message)
+    }
 
 /**
  * Auth state tracked by [AuthenticatedApiClient].

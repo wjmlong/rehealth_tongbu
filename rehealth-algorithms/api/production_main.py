@@ -5,7 +5,8 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CollectorRegistry, Counter, CONTENT_TYPE_LATEST, generate_latest
 
 from api.production_auth import PiasApiError, authenticate, require_request_headers
 from api.production_config import PiasSettings, load_settings
@@ -36,6 +37,25 @@ def create_app(settings: PiasSettings | None = None) -> FastAPI:
         redoc_url=None,
         description="Internal individual attribution service.",
     )
+
+    registry = CollectorRegistry()
+    requests = Counter("pias_http_requests", "Completed PIAS HTTP requests", ["status_class"], registry=registry)
+
+    @service.middleware("http")
+    async def count_requests(request: Request, call_next):
+        if request.url.path == "/metrics":
+            return await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            requests.labels("5xx").inc()
+            raise
+        requests.labels(f"{response.status_code // 100}xx").inc()
+        return response
+
+    @service.get("/metrics", include_in_schema=False)
+    def metrics() -> Response:
+        return Response(generate_latest(registry), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
     @service.exception_handler(PiasApiError)
     async def pias_error_handler(_request: Request, error: PiasApiError) -> JSONResponse:

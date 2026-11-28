@@ -486,3 +486,7 @@ Future clinical-risk feature expansion must use a new
 `feature_schema_version` instead of changing `cvd-16-v1` semantics in place.
 RHI `rhi-core32-v2-preview` is a separate dynamic-health schema, not a
 replacement CatBoost feature order.
+
+Current class-1 CVD scores use [cvd-score-band-v1](../../backend/contracts/model/cvd-score-band-v1.json). The independent model and PIAS runtimes share its boundary contract. PIAS individual attribution classifies the latest observed score, independently of its estimated intervention effect and future trajectory.
+
+RHI requests with complete featureConfidence (32 entries) use deterministic preview 2.2.0. The server validates confidence against observed features and derives the usable tier, returns missing and low-confidence fields, and applies previous_confidence for the display guard. Older requests without this vector retain 2.0 semantics and version. Neither route upgrades historic stored predictions.

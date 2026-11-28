@@ -161,3 +161,5 @@
 - [ ] `STATUS.md` 的所有 release blocker 已关闭或由发布负责人书面接受。
 - [ ] 自动化结果、物理设备证据、签名 APK 和部署配置属于同一待发布 commit。
 - [ ] 发布说明明确已知限制、回滚方式和医疗安全边界。
+
+核对正式环境的视觉代理超时、Timescale V5、共享 Redis、当前评分版本和 PIAS 抓取；隔离夹具的覆盖范围见[本地验收记录](docs/archive/acceptance/2026-11-28-p1-p2.md)。

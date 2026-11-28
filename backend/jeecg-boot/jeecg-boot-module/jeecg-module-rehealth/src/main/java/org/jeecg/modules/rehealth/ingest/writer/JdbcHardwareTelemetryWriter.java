@@ -39,8 +39,17 @@ public class JdbcHardwareTelemetryWriter implements HardwareTelemetryWriter {
 
     @Override
     public HardwareWriteResult write(TelemetryBatchRequestDto request) {
+        return persist(request, false);
+    }
+
+    @Override
+    public HardwareWriteResult writeViomi(TelemetryBatchRequestDto request) {
+        return persist(request, true);
+    }
+
+    private HardwareWriteResult persist(TelemetryBatchRequestDto request, boolean verifiedViomi) {
         try {
-            HardwareWriteResult result = transactionTemplate.execute(status -> writeInTransaction(request));
+            HardwareWriteResult result = transactionTemplate.execute(status -> writeInTransaction(request, verifiedViomi));
             if (result == null) {
                 throw new HardwarePersistenceUnavailableException("hardware_db transaction returned no result");
             }
@@ -58,7 +67,7 @@ public class JdbcHardwareTelemetryWriter implements HardwareTelemetryWriter {
         }
     }
 
-    private HardwareWriteResult writeInTransaction(TelemetryBatchRequestDto request) {
+    private HardwareWriteResult writeInTransaction(TelemetryBatchRequestDto request, boolean verifiedViomi) {
         HardwareWriteResult duplicate = findDuplicate(request);
         if (duplicate != null) {
             return duplicate;
@@ -86,8 +95,8 @@ public class JdbcHardwareTelemetryWriter implements HardwareTelemetryWriter {
                 recordCount, measurementCount, sleepCount, activityCount, signalCount, qualityJson(request.quality)
         );
 
-        writeMeasurements(uploadBatchId, request, now);
-        writeSleepSessions(uploadBatchId, request, now);
+        writeMeasurements(uploadBatchId, request, now, verifiedViomi);
+        writeSleepSessions(uploadBatchId, request, now, verifiedViomi);
         writeActivities(uploadBatchId, request, now);
 
         HardwareWriteResult result = new HardwareWriteResult();
@@ -122,10 +131,10 @@ public class JdbcHardwareTelemetryWriter implements HardwareTelemetryWriter {
         return existing.isEmpty() ? null : existing.get(0);
     }
 
-    private void writeMeasurements(String uploadBatchId, TelemetryBatchRequestDto request, Timestamp now) {
+    private void writeMeasurements(String uploadBatchId, TelemetryBatchRequestDto request, Timestamp now, boolean verifiedViomi) {
         for (Map<String, Object> record : valuesOrEmpty(request.measurements)) {
             String clientId = TelemetryRecordReader.optionalString(record, "id");
-            boolean viomi = "viomi_cloud".equals(request.source) && clientId != null && clientId.startsWith("viomi-");
+            boolean viomi = verifiedViomi && "viomi_cloud".equals(request.source) && clientId != null && clientId.startsWith("viomi-");
             Timestamp sampleTime = timestamp(TelemetryRecordReader.requiredLong(record, "measuredAt", "measured_at"));
             if (viomi) {
                 // Older pull rows have random primary keys but keep the same client record ID.
@@ -155,10 +164,10 @@ public class JdbcHardwareTelemetryWriter implements HardwareTelemetryWriter {
         }
     }
 
-    private void writeSleepSessions(String uploadBatchId, TelemetryBatchRequestDto request, Timestamp now) {
+    private void writeSleepSessions(String uploadBatchId, TelemetryBatchRequestDto request, Timestamp now, boolean verifiedViomi) {
         for (Map<String, Object> record : valuesOrEmpty(request.sleepSessions)) {
             String clientId = TelemetryRecordReader.optionalString(record, "id");
-            boolean viomi = "viomi_cloud".equals(request.source) && clientId != null && clientId.startsWith("viomi-");
+            boolean viomi = verifiedViomi && "viomi_cloud".equals(request.source) && clientId != null && clientId.startsWith("viomi-");
             Timestamp sampleTime = timestamp(TelemetryRecordReader.requiredLong(record, "startedAt", "started_at"));
             if (viomi) {
                 // Older pull rows have random primary keys but keep the same client record ID.

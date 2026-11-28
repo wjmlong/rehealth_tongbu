@@ -6,18 +6,18 @@
 
 | 路径 | 内容 | 是否自动执行 |
 | --- | --- | --- |
-| `software/mysql/V*.sql` | `software_db` 的正式、按版本递增的 Flyway 迁移，是表结构的唯一事实来源 | 是 |
+| `software/mysql/V*.sql` | `software_db` 的按版本递增的业务 SQL | 默认手工顺序执行，核对 rehealth_schema_migration |
 | `hardware/mysql/V*.sql` | 硬件遥测库的建表迁移；当前文件名保留历史兼容，实际部署以 Device Service 的 TimescaleDB 迁移为准 | 按部署配置 |
 | `testdata/software/mysql/*.sql` | 仅限本地验收的可重复测试数据 | 否 |
 
-测试数据必须放在 `db/testdata` 下，不能放入 `db/software/mysql` 的 Flyway
-扫描目录，避免应用启动时向数据库自动写入测试记录。测试数据只能通过带环境检查、
+测试数据必须放在 `db/testdata` 下，不能放入 `db/software/mysql` 的业务迁移
+目录，避免实施业务升级时向数据库写入测试记录。测试数据只能通过带环境检查、
 冲突保护和结果校验的执行器运行。
 
 ## software_db 表结构索引
 
 以下分组用于快速定位表结构。已有版本迁移不得改名、移动或合并，否则会破坏
-Flyway 校验和及既有环境的升级链。
+既有环境的版本记录和升级链。
 
 ### ReHealth 基础业务
 
@@ -69,3 +69,5 @@ powershell -ExecutionPolicy Bypass -File `
 
 展示字段使用正常业务名称，不带“测试”“合成”或 `QA` 字样；测试归属只保留在
 确定性 ID 和 `LOCAL_VERSIONED_CARE_PLAN_QA` 内部标识中。
+
+正式 cloud-start 的平台 Flyway 默认扫描 `classpath:flyway/sql/mysql`，作用于 master。空库的合并快照与存量业务库的逐条升级入口见 [SQL 资产说明](../../../../../../../../sql/README.md)。

@@ -96,6 +96,7 @@ data class RhiV2PersonalBaselineDto(
 @JsonClass(generateAdapter = true)
 data class RhiV2HistoryContextDto(
     @Json(name = "available_days") val availableDays: Int = 1,
+    @Json(name = "previous_confidence") val previousConfidence: Double? = null,
     @Json(name = "previous_display_score") val previousDisplayScore: Double? = null,
     @Json(name = "display_score_7d_ago") val displayScore7dAgo: Double? = null,
     @Json(name = "display_score_28d_ago") val displayScore28dAgo: Double? = null,
@@ -129,6 +130,7 @@ data class RhiV2EvaluateRequestDto(
     val featureVector: RhiV2FeatureVectorDto,
     val featureQuality: Map<String, FeatureQualityDto>,
     val productTier: String,
+    val featureConfidence: Map<String, Double>? = null,
     val glycemiaMetric: String? = null,
     val personalBaselines: Map<String, RhiV2PersonalBaselineDto> = emptyMap(),
     val history: RhiV2HistoryContextDto = RhiV2HistoryContextDto(),

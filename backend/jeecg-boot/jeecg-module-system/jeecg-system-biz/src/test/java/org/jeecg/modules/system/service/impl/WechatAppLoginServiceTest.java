@@ -36,6 +36,8 @@ class WechatAppLoginServiceTest {
     private ValueOperations<String, String> valueOperations;
     private WechatAppLoginServiceImpl service;
 
+    private final org.jeecg.modules.system.service.ClientSessionRegistry sessions = mock(org.jeecg.modules.system.service.ClientSessionRegistry.class);
+
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
@@ -57,6 +59,7 @@ class WechatAppLoginServiceTest {
         ReflectionTestUtils.setField(service, "sysThirdAccountService", thirdAccountService);
         ReflectionTestUtils.setField(service, "sysUserService", sysUserService);
         ReflectionTestUtils.setField(service, "stringRedisTemplate", redisTemplate);
+        ReflectionTestUtils.setField(service, "clientSessions", sessions);
         ReflectionTestUtils.setField(service, "wechatAppId", "wx-test-appid");
         ReflectionTestUtils.setField(service, "wechatSecret", "test-secret");
     }
@@ -119,6 +122,7 @@ class WechatAppLoginServiceTest {
 
         assertTrue(result.getBoolean("success"));
         assertEquals("user-1", result.getJSONObject("userInfo").getString("id"));
+        verify(sessions).register(eq("wechat-user"), eq(result.getString("token")), eq(org.jeecg.common.constant.CommonConstant.CLIENT_TYPE_APP));
         verify(thirdAccountService).updateById(any(SysThirdAccount.class));
         verify(thirdAccountService, never()).saveThirdUser(any(), any());
         // token 写入 Redis（与 mLogin 相同的 PREFIX_USER_TOKEN 约定）

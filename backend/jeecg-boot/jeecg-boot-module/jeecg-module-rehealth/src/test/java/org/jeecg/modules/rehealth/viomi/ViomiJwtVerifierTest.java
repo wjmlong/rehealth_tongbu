@@ -26,10 +26,11 @@ class ViomiJwtVerifierTest {
 
             @Override
             public String getAppId() {
-                return "cfg-app-id";
+                return "viomi-app-1";
             }
         };
-        return new ViomiJwtVerifier(new ObjectMapper(), properties);
+        return new ViomiJwtVerifier(new ObjectMapper(), properties, java.time.Clock.fixed(
+                java.time.Instant.ofEpochSecond(1000), java.time.ZoneOffset.UTC));
     }
 
     private String signedToken(Map<String, Object> claims) throws Exception {
@@ -64,6 +65,14 @@ class ViomiJwtVerifierTest {
             }
         });
         assertFalse(wrongKey.verify(token).valid);
+    }
+
+    @Test
+    void checksSignedExpiryAtBoundaryAndConfiguredAppId() throws Exception {
+        assertTrue(verifier().verify(signedToken(Map.of("exp", 1001))).valid);
+        assertFalse(verifier().verify(signedToken(Map.of("exp", 1000))).valid);
+        assertFalse(verifier().verify(signedToken(Map.of("exp", 999))).valid);
+        assertFalse(verifier().verify(signedToken(Map.of("appId", "other-fixture"))).valid);
     }
 
     @Test

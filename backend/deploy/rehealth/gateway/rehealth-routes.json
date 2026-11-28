@@ -1,5 +1,53 @@
 [
   {
+    "id": "rehealth-behavior-photo",
+    "order": -91,
+    "predicates": [
+      {
+        "name": "Path",
+        "args": {
+          "_genkey_0": "/jeecg-boot/rehealth/mobile/behavior-records/analyze-photo"
+        }
+      }
+    ],
+    "filters": [
+      {
+        "name": "StripPrefix",
+        "args": {
+          "parts": "1"
+        }
+      },
+      {
+        "name": "RemoveRequestHeader",
+        "args": {
+          "name": "X-ReHealth-User-Id"
+        }
+      },
+      {
+        "name": "RemoveRequestHeader",
+        "args": {
+          "name": "X-ReHealth-Tenant-Id"
+        }
+      },
+      {
+        "name": "RemoveRequestHeader",
+        "args": {
+          "name": "X-ReHealth-Device-Id"
+        }
+      },
+      {
+        "name": "RemoveRequestHeader",
+        "args": {
+          "name": "X-ReHealth-Service-Credential"
+        }
+      }
+    ],
+    "uri": "lb://jeecg-system",
+    "metadata": {
+      "response-timeout": 85000
+    }
+  },
+  {
     "id": "rehealth-business",
     "order": -90,
     "predicates": [

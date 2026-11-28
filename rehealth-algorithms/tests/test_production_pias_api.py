@@ -38,7 +38,7 @@ def test_exposes_only_production_routes() -> None:
 
     routes = {route.path for route in api.routes if not route.path.startswith(("/openapi", "/docs", "/redoc"))}
 
-    assert routes == {"/health", "/health/readiness", "/api/pias/v2/attribute/individual"}
+    assert routes == {"/metrics", "/health", "/health/readiness", "/api/pias/v2/attribute/individual"}
 
 
 def test_rejects_missing_internal_authentication() -> None:
@@ -121,3 +121,19 @@ def test_validation_failure_uses_stable_error_envelope() -> None:
     assert response.status_code == 422
     assert response.json()["request_id"] == "req-invalid"
     assert response.json()["error"]["code"] == "PIAS_INVALID_REQUEST"
+
+def test_metrics_use_configured_scrape_path_and_bounded_labels():
+    import yaml
+    from pathlib import Path
+    from prometheus_client.parser import text_string_to_metric_families
+
+    config = Path(__file__).resolve().parents[2] / "backend/deploy/rehealth/observability/prometheus.yml"
+    job = next(job for job in yaml.safe_load(config.read_text())["scrape_configs"] if job["job_name"] == "pias")
+    api = client()
+    api.get("/health")
+    api.get("/unmatched-fixture")
+    response = api.get(job["metrics_path"])
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain; version=")
+    samples = [s for f in text_string_to_metric_families(response.text) for s in f.samples if s.name.endswith("_total")]
+    assert [(s.labels, s.value) for s in samples] == [({"status_class": "2xx"}, 1), ({"status_class": "4xx"}, 1)]

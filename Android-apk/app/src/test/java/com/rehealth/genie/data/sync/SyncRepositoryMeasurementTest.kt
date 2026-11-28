@@ -24,6 +24,17 @@ import kotlin.test.assertTrue
 
 class SyncRepositoryMeasurementTest {
     @Test
+    fun `conflicting telemetry is terminal on the first queue attempt`() = runTest {
+        val dao = FakeUploadQueueDao()
+        val error = com.rehealth.genie.network.RemotePhmError.HttpStatusError(409, "content conflict")
+        val client = FakeMeasurementUploadClient(com.rehealth.genie.network.classifyHttpFailure(error, true))
+        val outcome = SyncRepository(dao, client, nowProvider = { NOW }).uploadMeasurement(validQueueItem())
+        assertIs<MeasurementUploadOutcome.DeadLettered>(outcome)
+        assertEquals("dead_letter", dao.saved.single().status)
+        assertEquals(1, client.requests.size)
+    }
+
+    @Test
     fun `marks measurement done when backend confirms durable persistence`() = runTest {
         val dao = FakeUploadQueueDao()
         val client = FakeMeasurementUploadClient(

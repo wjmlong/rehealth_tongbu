@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 from enum import Enum
 from math import isfinite, tanh
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -209,6 +209,7 @@ class PersonalBaseline(BaseModel):
 
 class RhiHistoryContext(BaseModel):
     available_days: int = Field(default=1, ge=0)
+    previous_confidence: float | None = Field(default=None, ge=0, le=1)
     previous_display_score: float | None = Field(default=None, ge=0, le=100)
     display_score_7d_ago: float | None = Field(default=None, ge=0, le=100)
     display_score_28d_ago: float | None = Field(default=None, ge=0, le=100)
@@ -244,6 +245,7 @@ class DeviceContext(BaseModel):
 class RhiEvaluateRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
+    feature_confidence: dict[str, Annotated[float, Field(ge=0, le=1)]] | None = Field(default=None, alias="featureConfidence")
     feature_vector: RhiFeatureVector = Field(alias="featureVector")
     feature_quality: dict[str, FeatureQuality] = Field(alias="featureQuality")
     product_tier: ProductTier = Field(default=ProductTier.LITE, alias="productTier")
@@ -268,6 +270,20 @@ class RhiEvaluateRequest(BaseModel):
         unknown_baselines = set(self.personal_baselines) - set(RHI_FEATURE_FIELDS)
         if unknown_baselines:
             raise ValueError(f"unknown personal baseline fields: {', '.join(sorted(unknown_baselines))}")
+        if self.feature_confidence is not None:
+            if set(self.feature_confidence) != set(RHI_FEATURE_FIELDS):
+                raise ValueError("featureConfidence requires the complete core32 vector")
+            for name, confidence in self.feature_confidence.items():
+                quality = self.feature_quality[name]
+                if confidence and (getattr(self.feature_vector, name) is None or quality.status == FeatureQualityStatus.MISSING):
+                    raise ValueError("missing features require zero confidence")
+            present = {name for name, conf in self.feature_confidence.items() if conf > 0}
+            if present & {"glycemia_value", "ldl_c", "hdl_c", "triglycerides", "total_cholesterol", "egfr"}:
+                self.product_tier = ProductTier.CLINICAL
+            elif present & {"sbp_7d_mean", "dbp_7d_mean", "bmi", "waist_circumference_cm", "weight_change_28d_pct"}:
+                self.product_tier = ProductTier.STANDARD
+            else:
+                self.product_tier = ProductTier.LITE
         return self
 
 
@@ -410,6 +426,11 @@ class RhiPreviewEngine:
     smoothing_alpha = 0.25
 
     def evaluate(self, request: RhiEvaluateRequest) -> RhiEvaluateResponse:
+        v22 = request.feature_confidence is not None
+        def rounded(value: float, digits: int) -> float:
+            scale = 10 ** digits
+            return round(value * scale) / scale if v22 else round(value, digits)
+
         feature_scores: dict[str, float] = {}
         feature_effects: dict[str, float] = {}
         domain_values: dict[str, list[float]] = {name: [] for name in DOMAIN_WEIGHTS}
@@ -428,7 +449,7 @@ class RhiPreviewEngine:
                 spec.lambda_absolute * absolute
                 + (1.0 - spec.lambda_absolute) * personal
             )
-            confidence = self._quality_confidence(quality, request.device_context)
+            confidence = (request.feature_confidence[name] if v22 else self._quality_confidence(quality, request.device_context))
             adjusted = 50.0 + confidence * (raw_indicator - 50.0)
             adjusted = self._bounded(adjusted)
             feature_scores[name] = adjusted
@@ -436,7 +457,7 @@ class RhiPreviewEngine:
             feature_effects[name] = adjusted - 50.0
 
         domains = {
-            name: (round(sum(values) / len(values), 1) if values else None)
+            name: (rounded(sum(values) / len(values), 1) if values else None)
             for name, values in domain_values.items()
         }
         applicable_domain_weights = {
@@ -455,7 +476,13 @@ class RhiPreviewEngine:
             if previous is None
             else self.smoothing_alpha * raw_rhi + (1 - self.smoothing_alpha) * previous
         )
-        if previous is not None and confidence.missing_fields:
+        if v22:
+            fields = self._expected_v22_fields(request.product_tier)
+            raw_confidence = sum(request.feature_confidence[name] for name in fields) / len(fields)
+            guard = request.history.previous_confidence is not None and raw_confidence < request.history.previous_confidence
+        else:
+            guard = bool(confidence.missing_fields)
+        if previous is not None and guard:
             display_rhi = min(display_rhi, previous)
 
         drivers = sorted(
@@ -479,13 +506,13 @@ class RhiPreviewEngine:
         )
         return RhiEvaluateResponse(
             schema_version=RHI_SCHEMA_VERSION,
-            algorithm_version=RHI_ALGORITHM_VERSION,
+            algorithm_version="rhi-deterministic-preview-2.2.0" if v22 else RHI_ALGORITHM_VERSION,
             algorithm_status=RHI_ALGORITHM_STATUS,
             product_tier=request.product_tier,
             clinical_risk=clinical_risk,
             dynamic_health_index=DynamicHealthIndex(
-                score=round(self._bounded(display_rhi), 1),
-                raw_score=round(self._bounded(raw_rhi), 1),
+                score=rounded(self._bounded(display_rhi), 1),
+                raw_score=rounded(self._bounded(raw_rhi), 1),
                 delta_7d=self._delta(display_rhi, request.history.display_score_7d_ago),
                 delta_28d=self._delta(display_rhi, request.history.display_score_28d_ago),
                 status=self._cold_start_status(request.history.available_days),
@@ -537,6 +564,17 @@ class RhiPreviewEngine:
         self,
         request: RhiEvaluateRequest,
     ) -> DataConfidence:
+        if request.feature_confidence is not None:
+            fields = self._expected_v22_fields(request.product_tier)
+            values = request.feature_confidence
+            score = round(sum(values[name] for name in fields) / len(fields) * 1000) / 1000
+            return DataConfidence(
+                score=score, grade=self._confidence_grade(score),
+                missing_fields=[name for name in fields if values[name] == 0],
+                low_confidence_fields=[name for name in fields if 0 < values[name] < 0.6],
+                stale_fields=[name for name in fields if request.feature_quality[name].status == FeatureQualityStatus.STALE],
+                device_change_detected=request.device_context.device_change_detected,
+            )
         expected_fields = self._expected_confidence_fields(request.product_tier)
         confidences = [
             self._quality_confidence(request.feature_quality[name], request.device_context)
@@ -566,6 +604,15 @@ class RhiPreviewEngine:
             low_confidence_fields=low,
             device_change_detected=request.device_context.device_change_detected,
         )
+
+    @staticmethod
+    def _expected_v22_fields(tier: ProductTier) -> list[str]:
+        fields = [key for key, spec in INDICATORS.items() if TIER_RANK[tier] >= TIER_RANK[spec.minimum_tier]]
+        if tier != ProductTier.LITE:
+            fields += ["age", "biological_sex", "diabetes_status", "premature_cvd_family_history"]
+        if tier == ProductTier.CLINICAL:
+            fields += ["total_cholesterol", "egfr", "antihypertensive_medication", "lipid_lowering_medication"]
+        return fields
 
     @staticmethod
     def _expected_confidence_fields(tier: ProductTier) -> list[str]:

@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.common.constant.CommonConstant;
 import org.jeecg.common.system.util.JwtUtil;
+import org.jeecg.modules.system.service.ClientSessionRegistry;
 import org.jeecg.common.util.oConvertUtils;
 import org.jeecg.modules.system.entity.SysThirdAccount;
 import org.jeecg.modules.system.entity.SysUser;
@@ -44,6 +45,9 @@ public class WechatMiniLoginServiceImpl implements IWechatMiniLoginService {
     private static final String THIRD_TYPE_WECHAT_MINI = "wechat_mini";
     private static final String JSCODE2SESSION_URL =
             "https://api.weixin.qq.com/sns/jscode2session";
+
+    @Autowired
+    private ClientSessionRegistry clientSessions;
 
     @Autowired
     private ISysThirdAccountService sysThirdAccountService;
@@ -99,6 +103,7 @@ public class WechatMiniLoginServiceImpl implements IWechatMiniLoginService {
                 TimeUnit.SECONDS
         );
 
+        clientSessions.register(sysUser.getUsername(), token, CommonConstant.CLIENT_TYPE_APP);
         result.put("success", true);
         result.put("token", token);
         result.put("userInfo", sysUser);

@@ -66,7 +66,7 @@ public class BehaviorPhotoAnalysisService {
         this.modelName = modelName == null ? "" : modelName.trim();
         this.proxyHost = proxyHost == null ? "" : proxyHost.trim();
         this.proxyPort = proxyPort;
-        this.timeout = Duration.ofSeconds(Math.max(5, Math.min(timeoutSeconds, 120)));
+        this.timeout = Duration.ofSeconds(Math.max(5, Math.min(timeoutSeconds, 75)));
         this.maxTokens = Math.max(256, Math.min(maxTokens, 3000));
         this.maxImageBytes = Math.max(64 * 1024, Math.min(maxImageBytes, 8 * 1024 * 1024));
         this.objectMapper = objectMapper;

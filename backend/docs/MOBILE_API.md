@@ -218,3 +218,5 @@ rehealth:
 ## Android 客户端契约
 
 当前 Android 代码只使用类型化且已认证的客户端。已移除退役的 `/ring/snapshots`、`/patient/mvp`、`/patient/*` 和旧打卡客户端。设备绑定发送稳定的哈希硬件身份；遥测从 Room 入队且不包含原始信号字节。健康助手请求由后端代理，Android 构建配置中不包含模型 Provider 密钥。
+
+扫码预览、确认与取消使用登录用户身份及其会话；完整路径与 DTO 见 [移动 OpenAPI](../contracts/openapi/rehealth-mobile-v1.openapi.json)。慢速拍照经 Jeecg 访问视觉提供方，服务端推理预算为 75 秒。
