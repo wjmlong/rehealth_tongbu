@@ -51,7 +51,7 @@ public class InsuranceInterventionWorkbenchService {
                   ON enrollment.tenant_id = subject.tenant_id
                  AND enrollment.subject_ref = subject.subject_ref
                  AND enrollment.rehealth_user_id = subject.rehealth_user_id
-                 AND enrollment.enrollment_status = 'active'
+                 AND enrollment.enrollment_status = 'active' AND enrollment.consent_status = 'granted'
                 INNER JOIN rehealth_insurance_user_assignment assignment
                   ON assignment.enrollment_id = enrollment.id
                  AND assignment.tenant_id = enrollment.tenant_id
@@ -65,6 +65,7 @@ public class InsuranceInterventionWorkbenchService {
                            OR (? = 'TEAM' AND EXISTS (
                                SELECT 1 FROM sys_user_depart my_dept
                                JOIN sys_user_depart assignee_dept ON assignee_dept.dep_id = my_dept.dep_id
+                               JOIN sys_depart team ON team.id=my_dept.dep_id AND team.tenant_id=assignment.tenant_id
                                WHERE my_dept.user_id = ? AND assignee_dept.user_id = CONVERT(assignment.employee_id USING utf8mb3) COLLATE utf8mb3_general_ci
                            )))
                     """);
@@ -147,27 +148,57 @@ public class InsuranceInterventionWorkbenchService {
         this.zoneId = zoneId;
     }
 
+    private static final String FACTS_SQL = readSql("subjects");
+    private static final String PAGE_SQL = readSql("page");
+
+    private static String readSql(String name) {
+        try {
+            return new org.springframework.core.io.ClassPathResource("sql/workbench/" + name + ".sql")
+                    .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Missing workbench SQL", e);
+        }
+    }
+
+    private String projection(InsuranceAssignmentScope scope) {
+        return FACTS_SQL.replace("/* authorized subject scope */", scopeSql(scope));
+    }
+
+    private Object[] projectionArgs(int tenantId, InsuranceAssignmentScope scope, String keyword) {
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), zoneId);
+        String like = keyword == null || keyword.isBlank() ? null : "%" + keyword.trim() + "%";
+        return concat(scopeArgs(tenantId, scope), like, like, MIN_INTERVENTION_DAYS, now, now,
+                now.toLocalDate().minusDays(27).atStartOfDay(), now.toLocalDate().plusDays(1).atStartOfDay(),
+                now, now.minusDays(28));
+    }
+
+    private InsuranceInterventionWorkbenchResponse.SubjectSummary mapProjectedSummary(ResultSet rs) throws SQLException {
+        BigDecimal completed = rs.getBigDecimal("completed"), expected = rs.getBigDecimal("expected");
+        Double adherence = completed == null || expected == null || expected.signum() == 0 ? null
+                : completed.divide(expected, 4, RoundingMode.HALF_UP).doubleValue();
+        String due = format(rs.getTimestamp("scheduled_due"));
+        if (due == null) due = rs.getString("legacy_due");
+        return new InsuranceInterventionWorkbenchResponse.SubjectSummary(
+                rs.getString("subject_ref"), rs.getString("name"), rs.getObject("age", Integer.class),
+                rs.getString("gender"), rs.getBigDecimal("bmi"), rs.getString("workflow"),
+                rs.getObject("risk_score", Double.class), rs.getString("risk_level"), rs.getObject("risk_mock", Boolean.class),
+                factors(rs.getString("response_json")).stream().limit(3).toList(), rs.getObject("rhi_score", Double.class),
+                rs.getObject("rhi_confidence", Double.class), rs.getObject("rdi_score", Double.class),
+                rs.getObject("rdi_confidence", Double.class), rs.getString("rdi_status"), rs.getObject("rdi_mock", Boolean.class),
+                rs.getString("scored_on"), adherence, completed == null ? null : completed.doubleValue(),
+                expected == null ? null : expected.doubleValue(), 28, rs.getString("realname"), rs.getString("depart_name"),
+                rs.getString("intervention_title"), due, format(rs.getTimestamp("updated_at")));
+    }
+
     public InsuranceInterventionWorkbenchResponse.Dashboard dashboard(int tenantId, InsuranceAssignmentScope scope) {
-        List<Identity> identities = identities(tenantId, scope, null, Integer.MAX_VALUE, 0);
-        List<InsuranceInterventionWorkbenchResponse.SubjectSummary> summaries = identities.stream()
-                .map(value -> summary(tenantId, value)).toList();
-        long pendingAction = summaries.stream().filter(v -> "pending_action".equals(v.workflowStatus())).count();
-        long inProgress = summaries.stream().filter(v -> "in_progress".equals(v.workflowStatus())).count();
-        long pendingReview = summaries.stream().filter(v -> "pending_review".equals(v.workflowStatus())).count();
-        long improved = summaries.stream().filter(v -> "improved".equals(v.workflowStatus())).count();
-        BigDecimal completed = summaries.stream()
-                .map(InsuranceInterventionWorkbenchResponse.SubjectSummary::adherenceCompletedCount)
-                .filter(v -> v != null).map(BigDecimal::valueOf).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal expected = summaries.stream()
-                .map(InsuranceInterventionWorkbenchResponse.SubjectSummary::adherenceExpectedCount)
-                .filter(v -> v != null).map(BigDecimal::valueOf).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal adherence = expected.signum() > 0
-                ? completed.divide(expected, 4, RoundingMode.HALF_UP) : null;
-        String updated = summaries.stream().map(InsuranceInterventionWorkbenchResponse.SubjectSummary::updatedAt)
-                .filter(v -> v != null).max(String::compareTo).orElse(null);
-        return new InsuranceInterventionWorkbenchResponse.Dashboard(
-                "assigned_subjects", summaries.size(), pendingAction, inProgress, pendingReview,
-                improved, adherence, updated);
+        return jdbc.queryForObject(projection(scope) + """
+                SELECT COUNT(*), COUNT(IF(workflow='pending_action',1,NULL)),
+                       COUNT(IF(workflow='in_progress',1,NULL)), COUNT(IF(workflow='pending_review',1,NULL)),
+                       COUNT(IF(workflow='improved',1,NULL)), ROUND(SUM(completed)/NULLIF(SUM(expected),0),4),
+                       MAX(updated_at) FROM facts
+                """, (rs,row) -> new InsuranceInterventionWorkbenchResponse.Dashboard("assigned_subjects",
+                rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5),
+                rs.getBigDecimal(6), format(rs.getTimestamp(7))), projectionArgs(tenantId,scope,null));
     }
 
     public InsuranceInterventionWorkbenchResponse.Dashboard dashboard(int tenantId, String managerUserId) {
@@ -179,18 +210,16 @@ public class InsuranceInterventionWorkbenchService {
     ) {
         int safePage = Math.max(1, pageNo);
         int safeSize = Math.min(100, Math.max(1, pageSize));
-        List<Identity> all = identities(tenantId, scope, keyword, Integer.MAX_VALUE, 0);
-        List<InsuranceInterventionWorkbenchResponse.SubjectSummary> summaries = all.stream()
-                .map(value -> summary(tenantId, value))
-                .filter(value -> workflowStatus == null || workflowStatus.isBlank()
-                        || workflowStatus.trim().equals(value.workflowStatus()))
-                .sorted(Comparator.comparing(InsuranceInterventionWorkbenchResponse.SubjectSummary::updatedAt,
-                        Comparator.nullsLast(Comparator.reverseOrder())))
-                .toList();
-        int from = Math.min((safePage - 1) * safeSize, summaries.size());
-        int to = Math.min(from + safeSize, summaries.size());
-        return new InsuranceInterventionWorkbenchResponse.SubjectPage(
-                "assigned_subjects", safePage, safeSize, summaries.size(), summaries.subList(from, to));
+        String status = workflowStatus == null || workflowStatus.isBlank() ? null : workflowStatus.trim();
+        return jdbc.query(projection(scope) + PAGE_SQL, rs -> {
+            List<InsuranceInterventionWorkbenchResponse.SubjectSummary> rows = new ArrayList<>();
+            long total = 0;
+            while (rs.next()) {
+                total = rs.getLong("n");
+                if (rs.getString("subject_ref") != null) rows.add(mapProjectedSummary(rs));
+            }
+            return new InsuranceInterventionWorkbenchResponse.SubjectPage("assigned_subjects", safePage, safeSize, total, rows);
+        }, concat(projectionArgs(tenantId,scope,keyword), status,status,safeSize,(safePage-1L)*safeSize));
     }
 
     public InsuranceInterventionWorkbenchResponse.SubjectPage subjects(
@@ -210,7 +239,7 @@ public class InsuranceInterventionWorkbenchService {
                 "assigned_subjects", summary, riskTrend(identity.userId()), rhiTrend(identity.userId()),
                 rdiTrend(identity.userId()), factors(latestRisk == null ? null : latestRisk.responseJson()),
                 rdiContributions(identity.userId()), healthMetrics(tenantId, identity.userId()), plan(tenantId, identity),
-                feedback(tenantId, identity.subjectRef()), actions(tenantId, identity.subjectRef()),
+                feedback(tenantId, identity.subjectRef(), identity.userId()), actions(tenantId, identity.subjectRef()),
                 attribution,
                 Boolean.TRUE.equals(summary.riskIsMock())
                         ? "当前风险或干预包含演练数据，不可作为真实改善结论。"
@@ -872,20 +901,35 @@ public class InsuranceInterventionWorkbenchService {
         if (value != null && !value.isBlank()) node.put(field, value);
     }
 
-    private List<InsuranceInterventionWorkbenchResponse.Feedback> feedback(int tenantId, String subjectRef) {
+    List<InsuranceInterventionWorkbenchResponse.Feedback> feedback(int tenantId, String subjectRef, String userId) {
         return jdbc.query("""
-                SELECT id, feedback_type, intervention_id, plan_item_id,
-                       completion_rate, adherence_score, expected_count, completed_count,
-                       verification_type, calculation_version, occurred_at, outcome_summary_json
-                FROM rehealth_insurance_intervention_feedback
-                WHERE tenant_id=? AND subject_ref=?
-                  AND occurred_at >= DATE_SUB(NOW(3), INTERVAL 28 DAY)
-                ORDER BY occurred_at DESC LIMIT 100
+                SELECT id,feedback_type,intervention_id,plan_item_id,completion_rate,adherence_score,
+                       expected_count,completed_count,verification_type,calculation_version,occurred_at,outcome_summary_json
+                FROM (
+                    SELECT e.id,e.feedback_type,e.plan_id AS intervention_id,e.plan_item_id,e.score_value AS completion_rate,
+                           e.score_value AS adherence_score,IF(e.score_value IS NULL,0,1) AS expected_count,
+                           e.score_value AS completed_count,e.verification_type,'care_plan_execution' AS calculation_version,
+                           e.occurred_at,NULL AS outcome_summary_json,e.created_at
+                    FROM rehealth_care_plan_execution e JOIN rehealth_care_plan p ON p.id=e.plan_id
+                      AND p.tenant_id=e.tenant_id AND p.subject_ref=e.subject_ref AND p.owner_type='insurance'
+                    WHERE e.tenant_id=? AND e.subject_ref=? AND p.rehealth_user_id=? AND e.occurred_at>=DATE_SUB(NOW(3), INTERVAL 28 DAY)
+                    UNION ALL
+                    SELECT f.id,f.feedback_type,f.intervention_id,f.plan_item_id,f.completion_rate,f.adherence_score,
+                           f.expected_count,f.completed_count,f.verification_type,f.calculation_version,f.occurred_at,
+                           f.outcome_summary_json,f.created_at
+                    FROM rehealth_insurance_intervention_feedback f
+                    WHERE f.tenant_id=? AND f.subject_ref=? AND f.occurred_at>=DATE_SUB(NOW(3), INTERVAL 28 DAY)
+                      AND NOT EXISTS (SELECT 1 FROM rehealth_care_plan_execution e
+                                      JOIN rehealth_care_plan p ON p.id=e.plan_id AND p.tenant_id=e.tenant_id
+                                      AND p.subject_ref=e.subject_ref AND p.owner_type='insurance' AND p.rehealth_user_id=?
+                                      WHERE e.tenant_id=f.tenant_id AND e.subject_ref=f.subject_ref
+                                      AND e.source_system=f.source_system AND e.source_record_id=f.source_record_id)
+                ) history ORDER BY occurred_at DESC,created_at DESC,id DESC LIMIT 100
                 """, (rs, row) -> new InsuranceInterventionWorkbenchResponse.Feedback(
                 rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
                 nullableDouble(rs, 5), nullableDouble(rs, 6), nullableDouble(rs, 7),
                 nullableDouble(rs, 8), rs.getString(9), rs.getString(10),
-                format(rs.getTimestamp(11)), tree(rs.getString(12))), tenantId, subjectRef);
+                format(rs.getTimestamp(11)), tree(rs.getString(12))), tenantId, subjectRef, userId, tenantId, subjectRef, userId);
     }
 
     private List<InsuranceInterventionWorkbenchResponse.Action> actions(int tenantId, String subjectRef) {

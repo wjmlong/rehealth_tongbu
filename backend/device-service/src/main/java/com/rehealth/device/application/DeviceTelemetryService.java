@@ -34,6 +34,11 @@ public class DeviceTelemetryService {
     public TelemetryBatchResponse accept(String accessToken, String tenantId, TelemetryBatchRequest request) {
         requireAuthenticationContext(accessToken);
         TelemetryValidationResult validation = validate(request);
+        if (vendorSource(request.source) || containsVendor(request.measurements, r -> r.source)
+                || containsVendor(request.sleepSessions, r -> r.source) || containsVendor(request.activitySessions, r -> r.source)
+                || containsVendor(request.dietRecords, r -> r.source)) {
+            throw new DeviceRequestException(HttpStatus.FORBIDDEN, "VIOMI_SERVER_SOURCE_REQUIRED");
+        }
         DeviceClaims claims = identityAuthorization.authorize(accessToken, tenantId, request.deviceId);
         return telemetryWriter.write(claims, request, validation);
     }
@@ -44,6 +49,14 @@ public class DeviceTelemetryService {
             throw new DeviceRequestException(HttpStatus.BAD_REQUEST, "VIOMI_CONTEXT_INVALID");
         }
         return telemetryWriter.writeViomi(new DeviceClaims(userId, "0", request.deviceId), request, validation);
+    }
+
+    private static boolean vendorSource(String source) {
+        return source != null && "viomi_cloud".equalsIgnoreCase(source.trim());
+    }
+
+    private static <T> boolean containsVendor(java.util.List<T> rows, java.util.function.Function<T,String> source) {
+        return rows != null && rows.stream().anyMatch(row -> row != null && vendorSource(source.apply(row)));
     }
 
     private TelemetryValidationResult validate(TelemetryBatchRequest request) {

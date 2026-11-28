@@ -298,3 +298,5 @@ python tools/validate_database_schema_docs.py
 ```
 
 生成器只读取 catalog 和 Room schema，不读取业务列值。运行实例不可用时，应保留上一次已审核文档，并明确标记无法重新验证，不能以字段名猜测新结构。
+
+Timescale V5 增加批次载荷摘要及覆盖 PENDING、FAILED、PUBLISHING 的部分出队索引；已存在的无摘要收据保留原重放语义。V5 同时提供批量 INSERT 的同源冲突检查函数，内容不同时整个事务回滚。

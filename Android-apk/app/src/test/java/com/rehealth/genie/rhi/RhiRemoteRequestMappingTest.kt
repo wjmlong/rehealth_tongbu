@@ -66,7 +66,8 @@ class RhiRemoteRequestMappingTest {
             availableDays = 90,
             availableFeatureCount = 32,
             domains = emptyMap(),
-            features = featureValues,
+            features = featureValues + ("biological_sex" to RhiExtractedFeature(0.0, 0.6)),
+            productTier = RhiProductTier.CLINICAL,
         )
 
         val request = input.toRemoteRequest(calculation)

@@ -250,7 +250,10 @@ class RhiRepository(
                 date = local.date,
                 score = remote.dynamicHealthIndex.score,
                 confidence = confidence,
-            ).takeIf { confidence >= RhiPeriodAggregator.MIN_VALID_CONFIDENCE }
+            ).takeIf {
+                confidence >= RhiPeriodAggregator.MIN_VALID_CONFIDENCE &&
+                    local.result.availableFeatureCount > 0 && local.result.availableDays > 0
+            }
         }
         val periodStart = scoredOn.minusDays((periodDays - 1).toLong())
         val valid = allValid.filter { it.date >= periodStart }
@@ -288,19 +291,15 @@ internal fun RhiLiteCalculationInput.toRemoteRequest(
     calculation: RhiLiteCalculation,
 ): RhiV2EvaluateRequestDto {
     fun value(name: String): Double? = calculation.features[name]?.value
-    val sex = context.biologicalSex.toRemoteBiologicalSex()
+    val sex = context.biologicalSex.toRemoteBiologicalSex().takeIf { calculation.features.containsKey("biological_sex") }
     val snapshotObservedAt = scoredOn.atStartOfDay(zoneId).toInstant().toEpochMilli()
     val qualities = RhiV2FeatureFields.ALL.associateWith { field ->
         val feature = calculation.features[field]
         val available = if (field == "biological_sex") sex != null else feature != null
-        val confidence = if (field == "biological_sex") {
-            if (sex == null) 0.0 else 0.60
-        } else {
-            feature?.confidence ?: 0.0
-        }
+        val confidence = feature?.confidence ?: 0.0
         FeatureQualityDto(
             status = when {
-                !available -> "MISSING"
+                !available || confidence <= 0 -> "MISSING"
                 confidence >= 0.60 -> "VALID"
                 else -> "LOW_CONFIDENCE"
             },
@@ -367,7 +366,8 @@ internal fun RhiLiteCalculationInput.toRemoteRequest(
             adherenceComposite28dPct = value("adherence_composite_28d_pct"),
         ),
         featureQuality = qualities,
-        productTier = "clinical",
+        featureConfidence = RhiV2FeatureFields.ALL.associateWith { calculation.features[it]?.confidence ?: 0.0 },
+        productTier = calculation.productTier.name.lowercase(java.util.Locale.ROOT),
         glycemiaMetric = when {
             value("glycemia_value") == null -> null
             context.manual?.hba1cPercent != null -> "hba1c_percent"
@@ -377,6 +377,7 @@ internal fun RhiLiteCalculationInput.toRemoteRequest(
         history = RhiV2HistoryContextDto(
             availableDays = calculation.availableDays,
             previousDisplayScore = previousDisplayScore,
+            previousConfidence = previousConfidence,
         ),
         deviceContext = RhiV2DeviceContextDto(
             brand = "ReHealth",
@@ -438,7 +439,7 @@ private fun String.hasManualClinicalValue(manual: RhiManualHealthInputEntity?): 
     else -> false
 }
 
-private fun String?.toRemoteBiologicalSex(): String? {
+internal fun String?.toRemoteBiologicalSex(): String? {
     val normalized = this?.trim()?.lowercase() ?: return null
     return when {
         normalized in setOf("male", "m", "1", "男", "男性") -> "male"

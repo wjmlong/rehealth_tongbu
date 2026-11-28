@@ -457,6 +457,7 @@ def generate_timescale_schema(output: Path) -> int:
     v2 = (TIMESCALE_MIGRATIONS / "V2__create_hardware_schema.sql").read_text(encoding="utf-8-sig")
     v3 = (TIMESCALE_MIGRATIONS / "V3__create_hypertables_and_lifecycle_policies.sql").read_text(encoding="utf-8-sig")
     v4 = (TIMESCALE_MIGRATIONS / "V4__create_diet_behavior_records.sql").read_text(encoding="utf-8-sig")
+    v5 = (TIMESCALE_MIGRATIONS / "V5__outbox_claim_and_batch_digest.sql").read_text(encoding="utf-8-sig")
     v1 = v1.split("DO $$", 1)[0].strip()
     diet_column = "    diet_record_count integer NOT NULL DEFAULT 0 CHECK (diet_record_count >= 0),\n"
     marker = "    quality_summary jsonb NOT NULL DEFAULT '{}'::jsonb,"
@@ -480,6 +481,7 @@ def generate_timescale_schema(output: Path) -> int:
         v2,
         v4,
         v3,
+        v5,
         pg_column_comments(),
     ])
     (output / "timescaledb/01_schema.sql").write_text(schema.rstrip() + "\n", encoding="utf-8", newline="\n")

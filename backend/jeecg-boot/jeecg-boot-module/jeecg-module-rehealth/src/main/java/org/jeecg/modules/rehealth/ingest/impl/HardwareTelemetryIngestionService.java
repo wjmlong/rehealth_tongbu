@@ -39,15 +39,31 @@ public class HardwareTelemetryIngestionService implements HardwareIngestionPort 
 
     @Override
     public TelemetryBatchResponseDto acceptBatch(TelemetryBatchRequestDto request) {
+        return ingest(request, false);
+    }
+
+    @Override
+    public TelemetryBatchResponseDto acceptViomi(TelemetryBatchRequestDto request) {
+        return ingest(request, true);
+    }
+
+    private TelemetryBatchResponseDto ingest(TelemetryBatchRequestDto request, boolean verifiedViomi) {
         if (authority != null && authority.timescale()) {
             throw new HardwarePersistenceUnavailableException("legacy telemetry is read-only after cutover");
         }
         TelemetryBatchValidationResult validation = validator.validate(request);
+        if (validation.valid && !verifiedViomi && (isVendor(request.source)
+                || java.util.stream.Stream.of(request.measurements, request.sleepSessions, request.activitySessions, request.dietRecords)
+                    .filter(java.util.Objects::nonNull).flatMap(java.util.List::stream)
+                    .anyMatch(row -> row != null && isVendor(row.get("source"))))) {
+            validation.valid = false;
+            validation.errors.add("Viomi telemetry requires verified server ingress");
+        }
         if (!validation.valid) {
             return rejectedResponse(request, validation);
         }
 
-        HardwareWriteResult writeResult = telemetryWriter.write(request);
+        HardwareWriteResult writeResult = verifiedViomi ? telemetryWriter.writeViomi(request) : telemetryWriter.write(request);
         TelemetryBatchResponseDto response = baseResponse(request, validation);
         response.receiptId = writeResult.receiptId;
         response.status = writeResult.status;
@@ -63,6 +79,10 @@ public class HardwareTelemetryIngestionService implements HardwareIngestionPort 
         response.warnings.addAll(validation.warnings);
         response.warnings.addAll(writeResult.warnings);
         return response;
+    }
+
+    private static boolean isVendor(Object source) {
+        return source instanceof String value && "viomi_cloud".equalsIgnoreCase(value.trim());
     }
 
     private TelemetryBatchResponseDto rejectedResponse(TelemetryBatchRequestDto request, TelemetryBatchValidationResult validation) {

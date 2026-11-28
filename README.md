@@ -565,3 +565,5 @@ python backend/qa/rehealth_stack_gate.py topology `
 
 如果一次变更不需要更新文档，任务或 PR 的验证说明中应明确写出“文档无影响”及
 原因。禁止只修改实现而让根 README、接口契约和部署说明长期失真。
+
+2026-11-28 后端与 Android 的 P1/P2 分支验证、基准及复测命令见[本地验收记录](docs/archive/acceptance/2026-11-28-p1-p2.md)。

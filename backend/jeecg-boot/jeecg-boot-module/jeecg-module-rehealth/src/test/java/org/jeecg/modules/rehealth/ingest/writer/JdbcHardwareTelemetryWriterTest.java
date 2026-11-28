@@ -100,13 +100,13 @@ class JdbcHardwareTelemetryWriterTest {
         first.measurements = java.util.List.of(sample);
         first.activitySessions.clear();
         first.sleepSessions.clear();
-        var receipt = writer.write(first);
+        var receipt = writer.writeViomi(first);
         jdbcTemplate.update("UPDATE hardware_measurement SET id = ?", UUID.randomUUID().toString());
         first.batchId = "overlapping-window";
-        var another = writer.write(first);
+        var another = writer.writeViomi(first);
         assertTrue(another.persisted);
         org.junit.jupiter.api.Assertions.assertNotEquals(receipt.receiptId, another.receiptId);
-        assertEquals(another.receiptId, writer.write(first).receiptId);
+        assertEquals(another.receiptId, writer.writeViomi(first).receiptId);
         assertEquals(2, count("hardware_upload_batch"));
         assertEquals(1, count("hardware_measurement"));
     }

@@ -163,6 +163,7 @@ public class JwtUtil {
 		// 附带username和clientType信息
 		return JWT.create()
 			.withClaim("username", username)
+			.withJWTId(java.util.UUID.randomUUID().toString())
 			.withClaim("clientType", clientType)
 			.withExpiresAt(date)
 			.sign(algorithm);

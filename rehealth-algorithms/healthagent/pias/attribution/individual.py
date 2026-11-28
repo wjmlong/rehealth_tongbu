@@ -12,6 +12,8 @@ Key Features:
 - Personalized recommendations
 """
 
+from healthagent.pias.score_band import risk_level
+
 import numpy as np
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime, date
@@ -325,15 +327,7 @@ class IndividualAttributor:
         return float(beta[0]), float(beta[1])
 
     def _get_risk_level(self, score: float) -> str:
-        """Get risk level from score."""
-        if score < 0.3:
-            return "low"
-        elif score < 0.5:
-            return "moderate"
-        elif score < 0.7:
-            return "high"
-        else:
-            return "very_high"
+        return risk_level(score)
 
     def _generate_report(
         self,

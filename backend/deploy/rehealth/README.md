@@ -639,3 +639,9 @@ separate stdout/stderr logs are written to the ignored
 `backend/deploy/rehealth/.local-runtime/` directory. The model service loads
 the reviewed local model, PIAS uses its production entrypoint, and the external
 health-agent provider follows the ignored local `.env` configuration.
+
+### 饮食拍照与监控
+
+Compose 的 `edge → gateway → jeecg-system → 视觉提供方` 依次使用专用 Nginx 90 秒读超时、Gateway 85 秒响应超时、Jeecg 单次推理至多 75 秒且无 SDK 重试。普通路由保持其默认配置。edge 同时规范化 `/jeecgboot/` 与 `/jeecg-boot/`。本地直连 Jeecg 或自设隧道时，仅经过的组件生效，外部代理的上限由部署方核对。
+
+Prometheus 的 pias job 在内部 8010 端口抓取 `/metrics`。生产应用按 HTTP 状态大类累计 `pias_http_requests_total`，抓取本身不计入。不使用 URL、用户、机构、健康值或请求 ID 作为标签。

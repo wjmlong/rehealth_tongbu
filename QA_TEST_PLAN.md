@@ -548,3 +548,5 @@ git diff --check
 - `/measurements/batch` is not treated as durable telemetry sync until E2.
 - No raw PPG/RRI or raw packet payload is uploaded by default.
 - No raw health data or raw BLE packets are logged in production builds.
+
+工作台每页 SQL 次数、Timescale 5000 条基线、两端 RHI 边界、共享 Redis 窗口和 PIAS 抓取的复测命令见[本地验收记录](docs/archive/acceptance/2026-11-28-p1-p2.md)。

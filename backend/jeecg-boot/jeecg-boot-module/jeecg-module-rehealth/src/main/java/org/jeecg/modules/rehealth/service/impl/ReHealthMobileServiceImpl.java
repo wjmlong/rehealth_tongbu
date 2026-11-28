@@ -113,6 +113,11 @@ public class ReHealthMobileServiceImpl implements ReHealthMobileService {
                 "PUT /rehealth/mobile/profile",
                 "GET /rehealth/mobile/rhi/manual-inputs",
                 "PUT /rehealth/mobile/rhi/manual-inputs",
+                "GET /rehealth/mobile/insurance/assignments/current",
+                "POST /rehealth/mobile/insurance/assignments/redeem",
+                "POST /rehealth/mobile/insurance/assignments/scan",
+                "POST /rehealth/mobile/insurance/assignments/scan/{sessionId}/confirm",
+                "POST /rehealth/mobile/insurance/assignments/scan/{sessionId}/cancel",
                 "POST /rehealth/mobile/interviews",
                 "GET /rehealth/mobile/interviews/latest",
                 "POST /rehealth/mobile/devices/bind",
@@ -259,8 +264,9 @@ public class ReHealthMobileServiceImpl implements ReHealthMobileService {
             String requestId = correlationId(evaluation.path("requestId").asText(null));
             evaluation.put("requestId", requestId);
             ObjectNode history = evaluation.withObject("/history");
-            history.put("available_days", index + 1);
-            if (index > 0) {
+            boolean version22 = evaluation.hasNonNull("featureConfidence");
+            if (!version22) history.put("available_days", index + 1);
+            if (!version22 && index > 0) {
                 history.put(
                         "previous_display_score",
                         rhiScore(responses.get(index - 1))

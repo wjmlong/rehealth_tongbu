@@ -71,6 +71,11 @@ public class TimescaleTelemetryStore implements TelemetryWritePort {
         } catch (DeviceRequestException exception) {
             throw exception;
         } catch (DataAccessException exception) {
+            for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+                if (cause instanceof java.sql.SQLException sql && "RH409".equals(sql.getSQLState())) {
+                    throw new DeviceRequestException(HttpStatus.CONFLICT, "TELEMETRY_SOURCE_CONFLICT");
+                }
+            }
             throw unavailable(exception);
         } catch (TransactionException exception) {
             throw unavailable(exception);
@@ -108,12 +113,14 @@ public class TimescaleTelemetryStore implements TelemetryWritePort {
             TelemetryValidationResult validation,
             boolean viomi
     ) {
-        batches.lock(claims, request.batchId);
+        // Different batch IDs can overlap the same source keys in different orders.
+        batches.lock(claims);
         StoredTelemetryBatch replay = batches.findReplay(claims, request.batchId);
         if (replay == null && viomi && "0".equals(claims.tenantId())) {
             // The migration preserves pre-cutover receipts under the reserved legacy tenant.
             var imported = batches.findReplay(new DeviceClaims(claims.userId(), "legacy", claims.deviceId()), request.batchId);
             if (imported != null) {
+                verifyContent(imported, request);
                 var result = response(request.batchId, imported.receiptId(), true, imported.counts(), imported.rejectedCount());
                 result.queued = false;
                 result.durableQueue = false;
@@ -123,6 +130,7 @@ public class TimescaleTelemetryStore implements TelemetryWritePort {
             }
         }
         if (replay != null) {
+            verifyContent(replay, request);
             return response(request.batchId, replay.receiptId(), true,
                     replay.counts(), replay.rejectedCount());
         }
@@ -136,6 +144,7 @@ public class TimescaleTelemetryStore implements TelemetryWritePort {
         if (!inserted) {
             StoredTelemetryBatch concurrentReplay = batches.findReplay(claims, request.batchId);
             if (concurrentReplay != null) {
+                verifyContent(concurrentReplay, request);
                 return response(request.batchId, concurrentReplay.receiptId(), true,
                         concurrentReplay.counts(), concurrentReplay.rejectedCount());
             }
@@ -155,6 +164,13 @@ public class TimescaleTelemetryStore implements TelemetryWritePort {
 
         batches.markEventPending(batchDatabaseId);
         return response(request.batchId, receiptId.toString(), false, validation, rejectedCount);
+    }
+
+    private void verifyContent(StoredTelemetryBatch stored, TelemetryBatchRequest request) {
+        // Pre-V5 receipts retain their original replay semantics.
+        if (stored.contentDigest() != null && !stored.contentDigest().equals(payloads.contentDigest(request))) {
+            throw new DeviceRequestException(HttpStatus.CONFLICT, "TELEMETRY_BATCH_CONFLICT");
+        }
     }
 
     private TelemetryBatchResponse response(

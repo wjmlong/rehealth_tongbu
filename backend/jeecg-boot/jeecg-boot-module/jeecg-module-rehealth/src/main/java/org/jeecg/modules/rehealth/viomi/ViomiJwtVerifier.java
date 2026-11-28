@@ -22,8 +22,15 @@ public class ViomiJwtVerifier {
     private final ObjectMapper objectMapper;
     private final String appKey;
     private final String configuredAppId;
+    private final java.time.Clock clock;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public ViomiJwtVerifier(ObjectMapper objectMapper, ViomiAdapterProperties properties) {
+        this(objectMapper, properties, java.time.Clock.systemUTC());
+    }
+
+    ViomiJwtVerifier(ObjectMapper objectMapper, ViomiAdapterProperties properties, java.time.Clock clock) {
+        this.clock = clock;
         this.objectMapper = objectMapper;
         this.appKey = properties.getAppKey();
         this.configuredAppId = properties.getAppId();
@@ -33,7 +40,7 @@ public class ViomiJwtVerifier {
         if (token == null || token.isBlank() || appKey == null || appKey.isBlank()) {
             return ViomiAuthResult.failed();
         }
-        String[] parts = token.split("\\.");
+        String[] parts = token.split("\\.", -1);
         if (parts.length != 3) {
             return ViomiAuthResult.failed();
         }
@@ -44,7 +51,14 @@ public class ViomiJwtVerifier {
         }
         try {
             JsonNode payload = objectMapper.readTree(decodeBase64Url(parts[1]));
-            String appId = firstText(payload, "appId", "AppId", "userId", "UserId");
+            JsonNode header = objectMapper.readTree(decodeBase64Url(parts[0]));
+            if (!"HS256".equals(header.path("alg").asText()) || !payload.isObject()) return ViomiAuthResult.failed();
+            JsonNode exp = payload.get("exp");
+            if (exp != null && (!exp.isIntegralNumber() || !exp.canConvertToLong()
+                    || exp.longValue() <= clock.instant().getEpochSecond())) return ViomiAuthResult.failed();
+            String appId = firstText(payload, "appId", "AppId");
+            if (appId != null && configuredAppId != null && !configuredAppId.isBlank()
+                    && !appId.equals(configuredAppId)) return ViomiAuthResult.failed();
             if (appId == null) {
                 appId = configuredAppId;
             }

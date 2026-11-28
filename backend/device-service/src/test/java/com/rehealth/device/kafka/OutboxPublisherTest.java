@@ -109,17 +109,17 @@ class OutboxPublisherTest {
         }
 
         @Override
-        public void markPublished(UUID eventId) {
+        public void markPublished(UUID eventId, int claimAttempt) {
             transitions.add("published");
         }
 
         @Override
-        public void markRetryable(UUID eventId, String errorCode, Instant availableAt) {
+        public void markRetryable(UUID eventId, int claimAttempt, String errorCode, Instant availableAt) {
             transitions.add("retry:" + errorCode);
         }
 
         @Override
-        public void quarantine(UUID eventId, String errorCode) {
+        public void quarantine(UUID eventId, int claimAttempt, String errorCode) {
             transitions.add("quarantine:" + errorCode);
         }
     }

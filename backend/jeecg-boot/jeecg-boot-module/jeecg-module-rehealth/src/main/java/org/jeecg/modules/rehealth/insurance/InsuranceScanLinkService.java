@@ -32,22 +32,22 @@ public class InsuranceScanLinkService {
     private static final int CODE_LENGTH = 8;
     private static final int DEFAULT_EXPIRES_MINUTES = 30 * 24 * 60;
     private static final int SESSION_TTL_MINUTES = 5;
-    private static final int SCAN_RATE_LIMIT_PER_MINUTE = 10;
-    private static final int MAX_SCAN_ATTEMPTS = 3;
 
     private final JdbcTemplate jdbc;
     private final InsuranceEmployeeQrMapper qrMapper;
     private final InsuranceScanSessionMapper sessionMapper;
     private final InsuranceAssignmentService assignmentService;
+    private final InsuranceScanWindow scanWindow;
     private final SecureRandom random = new SecureRandom();
 
     public InsuranceScanLinkService(
             @Qualifier("rehealthSoftwareJdbcTemplate") JdbcTemplate jdbc,
             InsuranceEmployeeQrMapper qrMapper,
             InsuranceScanSessionMapper sessionMapper,
-            InsuranceAssignmentService assignmentService
+            InsuranceAssignmentService assignmentService, InsuranceScanWindow scanWindow
     ) {
         this.jdbc = jdbc;
+        this.scanWindow = scanWindow;
         this.qrMapper = qrMapper;
         this.sessionMapper = sessionMapper;
         this.assignmentService = assignmentService;
@@ -113,21 +113,26 @@ public class InsuranceScanLinkService {
 
     /**
      * Validates the scanned code and creates a pending one-shot session.
-     * Rate limits: at most {@link #SCAN_RATE_LIMIT_PER_MINUTE} scans per user
+     * Rate limits: at most 10 scans per user
      * per minute.
      */
     @Transactional
     public InsuranceScanLinkResponse.ScanPreview scan(String code, String userId) {
+        scanWindow.record(userId, "attempt");
+        if (code == null || code.isBlank() || code.trim().length() > 16) {
+            scanWindow.record(userId, "failure");
+        }
         String normalized = required(code, "employeeCode", 16);
-        enforceRateLimit(userId);
         InsuranceEmployeeQrEntity qr = qrMapper.selectOne(new LambdaQueryWrapper<InsuranceEmployeeQrEntity>()
                 .eq(InsuranceEmployeeQrEntity::getCode, normalized)
                 .last("LIMIT 1"));
         if (qr == null || !isUsable(qr)) {
+            scanWindow.record(userId, "failure");
             throw InsuranceApiException.notFound("码无效或已失效");
         }
         int tenantId = qr.getTenantId();
         if (!isActiveTenantMember(tenantId, qr.getEmployeeId())) {
+            scanWindow.record(userId, "failure");
             throw InsuranceApiException.forbidden("该员工已不在服务状态");
         }
         LocalDateTime now = LocalDateTime.now();
@@ -252,19 +257,6 @@ public class InsuranceScanLinkService {
             return rows.isEmpty() ? null : rows.get(0);
         } catch (org.springframework.dao.DataAccessException ignored) {
             return null;
-        }
-    }
-
-    private void enforceRateLimit(String userId) {
-        Long recent = sessionMapper.selectCount(new LambdaQueryWrapper<InsuranceScanSessionEntity>()
-                .eq(InsuranceScanSessionEntity::getUserId, userId)
-                .ge(InsuranceScanSessionEntity::getCreatedAt, LocalDateTime.now().minusMinutes(1)));
-        if (recent != null && recent >= SCAN_RATE_LIMIT_PER_MINUTE) {
-            throw InsuranceApiException.tooManyRequests("操作过于频繁，请稍后再试");
-        }
-        if (recent != null && recent >= MAX_SCAN_ATTEMPTS) {
-            // 轻量防枚举：短窗口内多次尝试即限流（与每分钟上限叠加）
-            throw InsuranceApiException.tooManyRequests("操作过于频繁，请稍后再试");
         }
     }
 

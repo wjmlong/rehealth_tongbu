@@ -508,7 +508,7 @@ object RhiLiteEngine {
         }
         // Sex is a clinical-risk covariate only. It carries no score, but it must
         // be represented so the confidence denominator can account for it.
-        input.context.biologicalSex?.takeIf { it.isNotBlank() }?.let {
+        input.context.biologicalSex.toRemoteBiologicalSex()?.let {
             result["biological_sex"] = FeatureValue(0.0, profileConfidence)
         }
         input.context.diabetesStatus?.takeIf { it in 0..1 }?.let {

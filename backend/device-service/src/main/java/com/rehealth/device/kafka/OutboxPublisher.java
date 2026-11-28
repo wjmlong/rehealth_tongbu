@@ -47,11 +47,11 @@ public final class OutboxPublisher {
                     ? properties.getPersistedTopic()
                     : properties.getQualityTopic();
             sender.send(topic, serialized.deviceKey(), serialized.json());
-            store.markPublished(event.eventId());
+            store.markPublished(event.eventId(), event.attemptCount());
         } catch (OutboxContractException exception) {
-            store.quarantine(event.eventId(), "CONTRACT_POISON");
+            store.quarantine(event.eventId(), event.attemptCount(), "CONTRACT_POISON");
         } catch (BrokerPublishException exception) {
-            store.markRetryable(event.eventId(), "BROKER_UNAVAILABLE", retryAt(event.attemptCount()));
+            store.markRetryable(event.eventId(), event.attemptCount(), "BROKER_UNAVAILABLE", retryAt(event.attemptCount()));
         }
     }
 

@@ -339,7 +339,7 @@ suspend fun uploadRhiSnapshot(
     private companion object {
         const val PHOTO_WRITE_TIMEOUT_SECONDS = 45L
         const val PHOTO_READ_TIMEOUT_SECONDS = 100L
-        const val PHOTO_CALL_TIMEOUT_SECONDS = 110L
+        const val PHOTO_CALL_TIMEOUT_SECONDS = 155L
         const val HEALTH_AGENT_READ_TIMEOUT_SECONDS = 90L
         const val HEALTH_AGENT_CALL_TIMEOUT_SECONDS = 100L
     }

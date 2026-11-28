@@ -29,8 +29,9 @@ class InsuranceScanLinkServiceTest {
     private final InsuranceEmployeeQrMapper qrMapper = mock(InsuranceEmployeeQrMapper.class);
     private final InsuranceScanSessionMapper sessionMapper = mock(InsuranceScanSessionMapper.class);
     private final InsuranceAssignmentService assignmentService = mock(InsuranceAssignmentService.class);
+    private final InsuranceScanWindow window = mock(InsuranceScanWindow.class);
     private final InsuranceScanLinkService service = new InsuranceScanLinkService(
-            jdbc, qrMapper, sessionMapper, assignmentService);
+            jdbc, qrMapper, sessionMapper, assignmentService, window);
 
     private InsuranceEmployeeQrEntity qr(String code, String status, LocalDateTime expiresAt) {
         InsuranceEmployeeQrEntity entity = new InsuranceEmployeeQrEntity();
@@ -122,6 +123,7 @@ class InsuranceScanLinkServiceTest {
         when(qrMapper.selectOne(any())).thenReturn(qr("ABCD2345", "active", LocalDateTime.now().minusDays(1)));
         assertEquals(HttpStatus.NOT_FOUND,
                 assertThrows(InsuranceApiException.class, () -> service.scan("ABCD2345", "app-user-1")).status());
+        verify(window, org.mockito.Mockito.times(3)).record("app-user-1", "failure");
     }
 
     @Test
@@ -140,7 +142,8 @@ class InsuranceScanLinkServiceTest {
 
     @Test
     void scanRateLimitsFrequentAttemptsPerUser() {
-        when(sessionMapper.selectCount(any())).thenReturn(10L);
+        org.mockito.Mockito.doThrow(InsuranceApiException.tooManyRequests("limited"))
+                .when(window).record("app-user-1", "attempt");
 
         InsuranceApiException error = assertThrows(
                 InsuranceApiException.class,

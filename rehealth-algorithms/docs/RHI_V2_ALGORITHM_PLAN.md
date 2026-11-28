@@ -210,3 +210,5 @@ HbA1c 和 eGFR 保存为 nullable 字段；经确认上臂袖带 7 日血压和�
 4. **Learned weights**：研究单调 GAM、单调 CatBoost/LightGBM、混合效应和状态空间模型；
 5. **Validated production**：校准、亚组、公平、隐私和发布门禁全部通过后，
    才允许把 `algorithm_status` 改为 `validated_production`。
+
+Android 与 model-service 的 v2.2 采用相同 32 项字段置信度、可用输入选择的 lite/standard/clinical 档及历史展示值。置信度保留三位，分数保留一位，恰好中点取最近偶数。等级使用保留三位后的置信度。端云同输入核对入口为 backend/qa/compare_rhi_fixture.py。旧版无逐项置信度请求保留 preview 2.0。

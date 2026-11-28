@@ -19,6 +19,7 @@ import org.jeecg.common.constant.CommonConstant;
 import org.jeecg.common.constant.SymbolConstant;
 import org.jeecg.common.constant.enums.DySmsEnum;
 import org.jeecg.common.system.util.JwtUtil;
+import org.jeecg.modules.system.service.ClientSessionRegistry;
 import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.common.sms.SmsVerificationException;
 import org.jeecg.common.sms.SmsVerificationService;
@@ -58,6 +59,9 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public class LoginController {
 	@Autowired
+    private ClientSessionRegistry clientSessions;
+
+    @Autowired
 	private ISysUserService sysUserService;
 	@Autowired
 	private ISysPermissionService sysPermissionService;
@@ -563,7 +567,7 @@ public class LoginController {
 		obj.put("token", token);
 
 		// 是否允许同一账号多地同时登录，踢掉之前的登录
-		handleSingleSignOn(username, token, clientType);
+		clientSessions.register(username, token, clientType);
 
 		//2.设置登录租户
 		Result<JSONObject> loginTenantError = sysUserService.setLoginTenant(sysUser, obj, username,result);
@@ -618,55 +622,6 @@ public class LoginController {
 		result.setResult(obj);
 		result.success("登录成功");
 		return result;
-	}
-
-	/**
-	 * 同一账号在同一客户端类型只能登录一次
-	 * 
-	 * @author scott
-	 * @date 2025-10-31
-	 * PC端、APP端、官网、手机号登录分别独立，互不影响
-	 * 
-	 * @param username 用户名
-	 * @param newToken 新生成的token
-	 * @param clientType 客户端类型（PC、APP、PHONE）
-	 */
-	private void handleSingleSignOn(String username, String newToken, String clientType) {
-		// 检查是否允许并发登录
-		if (jeecgBaseConfig.getFirewall() == null || jeecgBaseConfig.getFirewall().getIsConcurrent()==null || Boolean.TRUE.equals(jeecgBaseConfig.getFirewall().getIsConcurrent())) {
-			// 允许并发登录，只设置当前用户的token缓存，不踢掉之前的登录
-			log.debug("并发登录已启用：用户[{}]在{}端允许多地同时登录", username, clientType);
-			return;
-		}
-		
-		log.info("【并发登录限制已开启】 用户[{}]在{}端不允许多地同时登录", username, clientType);
-		// 根据客户端类型选择对应的Redis key前缀
-		String redisKeyPrefix;
-		if (CommonConstant.CLIENT_TYPE_APP.equalsIgnoreCase(clientType)) {
-			redisKeyPrefix = CommonConstant.PREFIX_USER_TOKEN_APP;
-		} else if (CommonConstant.CLIENT_TYPE_WEB.equalsIgnoreCase(clientType)) {
-			redisKeyPrefix = CommonConstant.PREFIX_USER_TOKEN_WEB;
-		} else if (CommonConstant.CLIENT_TYPE_PHONE.equalsIgnoreCase(clientType)) {
-			redisKeyPrefix = CommonConstant.PREFIX_USER_TOKEN_PHONE;
-		} else {
-			redisKeyPrefix = CommonConstant.PREFIX_USER_TOKEN_PC;
-		}
-		
-		String userTokenKey = redisKeyPrefix + username;
-		
-		// 获取该用户在当前客户端类型下之前的token
-		Object oldTokenObj = redisUtil.get(userTokenKey);
-		if (oldTokenObj != null && !oldTokenObj.equals(newToken)) {
-			String oldToken = oldTokenObj.toString();
-			// 清除旧登录token的缓存（设置 1 小时过期时间）
-			redisUtil.del(CommonConstant.PREFIX_USER_TOKEN + oldToken);
-			redisUtil.set(CommonConstant.PREFIX_USER_TOKEN_ERROR_MSG + oldToken, "不允许同一账号多地同时登录，当前登录被踢掉！", 60 * 1 * 60);
-			log.info("【并发登录限制已开启】用户[{}]在{}端的旧登录已被踢下线！", username, clientType);
-		}
-		
-		// 保存新的token到单点登录缓存
-		redisUtil.set(userTokenKey, newToken);
-		redisUtil.expire(userTokenKey, JwtUtil.EXPIRE_TIME * 2 / 1000);
 	}
 
 	/**
@@ -834,7 +789,7 @@ public class LoginController {
 		result.setCode(200);
 
 		// 7.同一客户端类型下执行单点登录；WEB、PC、APP 互不影响
-		handleSingleSignOn(username, token, clientType);
+		clientSessions.register(username, token, clientType);
 		
 		// 8.登录成功记录日志
 		redisUtil.del(CommonConstant.LOGIN_FAIL + loginIdentifier);

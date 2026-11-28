@@ -37,7 +37,7 @@ public class ViomiTelemetryPersistence {
             receipt = device.writeViomi(owner, batch);
         } else {
             batch.userId = owner;
-            receipt = legacy.acceptBatch(batch);
+            receipt = legacy.acceptViomi(batch);
         }
         if (receipt == null || !receipt.accepted || !receipt.persisted
                 || receipt.receiptId == null || receipt.receiptId.isBlank()) {

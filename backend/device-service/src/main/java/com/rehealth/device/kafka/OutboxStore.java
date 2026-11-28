@@ -6,7 +6,7 @@ import java.util.UUID;
 
 public interface OutboxStore {
     Optional<OutboxEvent> claimNext();
-    void markPublished(UUID eventId);
-    void markRetryable(UUID eventId, String errorCode, Instant availableAt);
-    void quarantine(UUID eventId, String errorCode);
+    void markPublished(UUID eventId, int claimAttempt);
+    void markRetryable(UUID eventId, int claimAttempt, String errorCode, Instant availableAt);
+    void quarantine(UUID eventId, int claimAttempt, String errorCode);
 }

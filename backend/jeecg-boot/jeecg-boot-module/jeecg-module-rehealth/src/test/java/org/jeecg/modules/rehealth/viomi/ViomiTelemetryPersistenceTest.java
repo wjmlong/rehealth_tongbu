@@ -45,7 +45,7 @@ class ViomiTelemetryPersistenceTest {
         when(bindings.activeViomiOwners(batch.deviceId)).thenReturn(List.of("bound-user"));
         var receipt = new TelemetryBatchResponseDto();
         receipt.accepted = receipt.persisted = true;
-        when(legacy.acceptBatch(batch)).thenReturn(receipt);
+        when(legacy.acceptViomi(batch)).thenReturn(receipt);
         assertThrows(HardwarePersistenceUnavailableException.class, () -> persistence.write(null, batch));
         receipt.receiptId = "fixture-receipt";
         assertSame(receipt, persistence.write("bound-user", batch));

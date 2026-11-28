@@ -99,3 +99,7 @@ The private key is accepted only through
 `REHEALTH_CUTOVER_SIGNING_KEY`; the CLI never writes it. The QA gate validates
 the report and signature but always records `route_changed=false`. Gateway
 cutover remains a separate task.
+
+### Batch conflicts and Outbox recovery
+
+V5 adds a nullable batch-content digest, a claim index on (available_at, created_at, id) for PENDING, FAILED and PUBLISHING, and a comparison function. Each binding serializes its writes inside the transaction. A replay of the same batch and content returns its original receipt. Different batch IDs get their own receipt/event set; identical facts sharing the table’s binding, time, type and stable source key are stored once. Changed content at that key returns 409 and rolls back the whole batch. Pre-V5 receipts lack the digest; missing record IDs fall back to a batch-local key. Stable IDs and the same event time are required for cross-batch deduplication. ACK/retry/quarantine verify the current attempt so an older publisher cannot overwrite a reclaimed lease.

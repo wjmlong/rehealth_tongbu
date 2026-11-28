@@ -90,6 +90,16 @@ class ArtifactValidationResult:
 
 
 class RiskScorer(ABC):
+    @staticmethod
+    def _risk_level(score: float) -> str:
+        if score < 0.25:
+            return "low"
+        if score < 0.50:
+            return "moderate"
+        if score < 0.75:
+            return "high"
+        return "very_high"
+
     @property
     @abstractmethod
     def model_version(self) -> str:
@@ -336,15 +346,6 @@ class MockRiskScorer(RiskScorer):
             return f"Baseline CVD risk estimate is {level}.{quality_note}"
         return f"Baseline CVD risk estimate is {level}. This is not a diagnosis."
 
-    def _risk_level(self, score: float) -> str:
-        if score < 0.25:
-            return "low"
-        if score < 0.50:
-            return "moderate"
-        if score < 0.75:
-            return "high"
-        return "very_high"
-
     def _valid_number(self, value: float | None) -> bool:
         return value is not None and isfinite(value)
 
@@ -495,15 +496,6 @@ class RealCatBoostRiskScorer(RiskScorer):
             raise ModelUnavailableError(
                 "feature order mismatch; expected Android C1 CVD 16 fields in canonical order"
             )
-
-    def _risk_level(self, score: float) -> str:
-        if score < 0.25:
-            return "low"
-        if score < 0.50:
-            return "moderate"
-        if score < 0.75:
-            return "high"
-        return "very_high"
 
 
 CatBoostRiskScorer = RealCatBoostRiskScorer

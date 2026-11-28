@@ -75,6 +75,135 @@ class TelemetryIngestionIT {
     }
 
     @Test
+    void fiveThousandMeasurementWrites() throws Exception {
+        TestStore fixture = newStore();
+        DataSource ds = fixture.jdbc().getDataSource();
+        int[] calls = {0, 0};
+        JdbcTemplate measured = new JdbcTemplate(ds) {
+            @Override public int update(String sql, Object... args) {
+                calls[0]++;
+                return super.update(sql, args);
+            }
+            @Override public int[] batchUpdate(String sql, List<Object[]> args) {
+                calls[1]++;
+                return super.batchUpdate(sql, args);
+            }
+        };
+        var store = new TimescaleTelemetryStore(measured,
+                new TransactionTemplate(new DataSourceTransactionManager(ds)), new ObjectMapper());
+        var request = new TelemetryBatchRequest();
+        request.schemaVersion = "telemetry-v2";
+        request.batchId = "scale-5000";
+        request.deviceId = "ring-a";
+        request.source = "ANDROID_ROOM";
+        for (int i = 0; i < 5000; i++) request.measurements.add(measurement("fixture-" + i));
+        var validation = validate(request);
+        var logger = java.util.logging.Logger.getLogger("org.postgresql.core.v3.QueryExecutorImpl");
+        var originalLevel = logger.getLevel();
+        boolean parents = logger.getUseParentHandlers();
+        var syncs = new java.util.concurrent.atomic.AtomicInteger();
+        var handler = new java.util.logging.Handler() {
+            @Override public void publish(java.util.logging.LogRecord record) {
+                if (record.getMessage().contains("FE=> Sync")) syncs.incrementAndGet();
+            }
+            @Override public void flush() {}
+            @Override public void close() {}
+        };
+        logger.setUseParentHandlers(false);
+        logger.setLevel(java.util.logging.Level.FINEST);
+        logger.addHandler(handler);
+        long start = System.nanoTime();
+        TelemetryBatchResponse receipt;
+        try {
+            receipt = store.write(owner("tenant-a","user-a","ring-a"), request, validation);
+        } finally {
+            logger.removeHandler(handler);
+            logger.setLevel(originalLevel);
+            logger.setUseParentHandlers(parents);
+        }
+        System.out.printf("scale5000 elapsed_ms=%d jdbc_update=%d jdbc_batch=%d pg_protocol_sync=%d%n",
+                (System.nanoTime()-start)/1_000_000, calls[0], calls[1], syncs.get());
+        assertTrue(syncs.get()>0);
+        assertTrue(receipt.persisted);
+        assertEquals(5000, scalarInt(measured, "SELECT count(*) FROM hardware_measurement"));
+        assertEquals(1, scalarInt(measured, "SELECT count(*) FROM hardware_outbox"));
+    }
+
+    @Test
+    void overlappingBatchConcurrentRetryAndConflictsAreAtomic() throws Exception {
+        var store = newStore();
+        var owner = owner("tenant-a","user-a","ring-a");
+        var first = mixedBatch("cross-A");
+        var second = mixedBatch("cross-B");
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var start = new CountDownLatch(1);
+            var results = List.of(first, second).stream().map(r -> pool.submit(() -> {
+                start.await();
+                return store.write(owner,r,validate(r));
+            })).toList();
+            start.countDown();
+            var a = results.get(0).get();
+            var b = results.get(1).get();
+            assertFalse(a.receiptId.equals(b.receiptId));
+            assertEquals(b.receiptId,store.write(owner,second,validate(second)).receiptId);
+            assertEquals(2,scalarInt(store.jdbc(),"SELECT count(*) FROM hardware_upload_batch"));
+            assertEquals(1,scalarInt(store.jdbc(),"SELECT count(*) FROM hardware_measurement"));
+            assertEquals(4,scalarInt(store.jdbc(),"SELECT count(*) FROM hardware_outbox"));
+            second.measurements.get(0).primaryValue = 79.0;
+            assertEquals("TELEMETRY_BATCH_CONFLICT", assertThrows(DeviceRequestException.class,
+                    () -> store.write(owner,second,validate(second))).errorCode());
+            second.batchId = "cross-C";
+            second.measurements.add(0,measurement("rollback-this"));
+            assertEquals("TELEMETRY_SOURCE_CONFLICT", assertThrows(DeviceRequestException.class,
+                    () -> store.write(owner,second,validate(second))).errorCode());
+            assertEquals(1,scalarInt(store.jdbc(),"SELECT count(*) FROM hardware_measurement"));
+            assertEquals(2,scalarInt(store.jdbc(),"SELECT count(*) FROM hardware_upload_batch"));
+            assertEquals(4,scalarInt(store.jdbc(),"SELECT count(*) FROM hardware_outbox"));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void onlyCurrentOutboxLeaseCanCompleteAndDueQueryUsesPartialIndex() throws Exception {
+        var fixture = newStore();
+        var req = mixedBatch("outbox-fixture");
+        fixture.write(owner("a","u","d"),req,validate(req));
+        var jdbc = fixture.jdbc();
+        var outbox = new com.rehealth.device.kafka.JdbcOutboxStore(jdbc, new TransactionTemplate(
+                new DataSourceTransactionManager(jdbc.getDataSource())));
+        jdbc.update("UPDATE hardware_outbox SET status='PUBLISHED' WHERE event_type LIKE '%quality%'");
+        var old = outbox.claimNext().orElseThrow();
+        assertTrue(outbox.claimNext().isEmpty());
+        jdbc.update("UPDATE hardware_outbox SET available_at=now()-interval '1 second' WHERE id=?", old.eventId());
+        var current = outbox.claimNext().orElseThrow();
+        assertEquals(old.eventId(),current.eventId());
+        outbox.quarantine(old.eventId(),old.attemptCount(),"stale");
+        outbox.markPublished(old.eventId(),old.attemptCount());
+        assertEquals("PUBLISHING",jdbc.queryForObject("SELECT status FROM hardware_outbox WHERE id=?",String.class,old.eventId()));
+        outbox.markPublished(current.eventId(),current.attemptCount());
+        assertEquals("PUBLISHED",jdbc.queryForObject("SELECT status FROM hardware_outbox WHERE id=?",String.class,old.eventId()));
+        jdbc.update("""
+                INSERT INTO hardware_outbox (id,upload_batch_id,tenant_id,aggregate_type,aggregate_id,event_type,event_version,
+                                             status,event_metadata,available_at)
+                SELECT gen_random_uuid(),b.id,'a','qa',gen_random_uuid(),'fixture',1,
+                       CASE WHEN i<=10000 THEN 'PUBLISHED' WHEN i<=10100 THEN 'FAILED'
+                            WHEN i<=10200 THEN 'PUBLISHING' ELSE 'PENDING' END,'{}',
+                       CASE WHEN i%2=0 THEN now()-interval '1 minute' ELSE now()+interval '5 minutes' END
+                FROM generate_series(1,10300) i CROSS JOIN hardware_upload_batch b
+                """);
+        jdbc.execute("ANALYZE hardware_outbox");
+        String plan = String.join("\n",jdbc.queryForList("""
+                EXPLAIN (ANALYZE,BUFFERS) SELECT id,event_type,event_metadata FROM hardware_outbox
+                 WHERE status IN ('PENDING','FAILED','PUBLISHING') AND available_at<=now()
+                 ORDER BY available_at,created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
+                """,String.class));
+        System.out.println(plan);
+        assertTrue(plan.contains("idx_hardware_outbox_claim"),plan);
+    }
+
+    @Test
     void firstAndReplayReturnOriginalReceiptAndOneLogicalEventSet() throws Exception {
         requireHappy();
         TestStore store = newStore();

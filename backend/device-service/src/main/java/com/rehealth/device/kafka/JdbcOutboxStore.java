@@ -31,7 +31,7 @@ public class JdbcOutboxStore implements OutboxStore {
                     FROM hardware_outbox
                     WHERE (status IN ('PENDING', 'FAILED', 'PUBLISHING'))
                       AND available_at <= now()
-                    ORDER BY created_at, id
+                    ORDER BY available_at, created_at, id
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED
                     """, (row, index) -> new OutboxEvent(
@@ -57,14 +57,15 @@ public class JdbcOutboxStore implements OutboxStore {
     }
 
     @Override
-    public void markPublished(UUID eventId) {
+    public void markPublished(UUID eventId, int claimAttempt) {
         transactions.executeWithoutResult(status -> {
-            jdbc.update("""
+            int owned = jdbc.update("""
                     UPDATE hardware_outbox
                     SET status = 'PUBLISHED', published_at = now(),
                         last_error_code = NULL, updated_at = now()
-                    WHERE id = ? AND status = 'PUBLISHING'
-                    """, eventId);
+                    WHERE id = ? AND status = 'PUBLISHING' AND attempt_count = ?
+                    """, eventId, claimAttempt + 1);
+            if (owned == 0) return;
             jdbc.update("""
                     UPDATE hardware_reconciliation reconciliation
                     SET state = 'EVENT_PUBLISHED', last_error_code = NULL, updated_at = now()
@@ -91,22 +92,23 @@ public class JdbcOutboxStore implements OutboxStore {
     }
 
     @Override
-    public void markRetryable(UUID eventId, String errorCode, Instant availableAt) {
+    public void markRetryable(UUID eventId, int claimAttempt, String errorCode, Instant availableAt) {
         jdbc.update("""
                 UPDATE hardware_outbox
                 SET status = 'FAILED', last_error_code = ?, available_at = ?, updated_at = now()
-                WHERE id = ? AND status = 'PUBLISHING'
-                """, errorCode, Timestamp.from(availableAt), eventId);
+                WHERE id = ? AND status = 'PUBLISHING' AND attempt_count = ?
+                """, errorCode, Timestamp.from(availableAt), eventId, claimAttempt + 1);
     }
 
     @Override
-    public void quarantine(UUID eventId, String errorCode) {
+    public void quarantine(UUID eventId, int claimAttempt, String errorCode) {
         transactions.executeWithoutResult(status -> {
-            jdbc.update("""
+            int owned = jdbc.update("""
                     UPDATE hardware_outbox
                     SET status = 'DLQ_REVIEW', last_error_code = ?, updated_at = now()
-                    WHERE id = ?
-                    """, errorCode, eventId);
+                    WHERE id = ? AND status = 'PUBLISHING' AND attempt_count = ?
+                    """, errorCode, eventId, claimAttempt + 1);
+            if (owned == 0) return;
             jdbc.update("""
                     UPDATE hardware_reconciliation reconciliation
                     SET state = 'DLQ_REVIEW', last_error_code = ?, updated_at = now()

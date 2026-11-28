@@ -288,3 +288,9 @@ DRAFT -> SNAPSHOT_FROZEN -> JOB_QUEUED -> RUNNING
 
 官网 BFF 透传：`GET/POST /api/insurer/plans`（"我的客户"页顶部「计划目录」弹窗）。
 给用户挂计划的两种方式：① **产品级**——导入/编辑保单时指定 `default_plan_id`（目录中的计划），用户 App 一键绑定即生效；② **实例级**——对已授权用户创建并发布关怀计划（`POST /rehealth/insurance/v1/interventions/{subjectId}/care-plans` → `publish`）。
+
+### 扫码与工作台读取
+
+移动扫码三个 POST 依赖已登录 APP 用户。scan 仅取 employeeCode，兼容字段 tenantId 不能指定归属。预览包含服务人员及既有联系信息，会话有效期五分钟；confirm 的 replaceExisting 明确授权替换，cancel 仅取消本人待确认会话。详细请求、响应、路径参数及错误见 [移动 OpenAPI](openapi/rehealth-mobile-v1.openapi.json)。同一用户的多实例共享 Redis 滚动 60 秒，最多受理十次扫描，三次无效扫描后拒绝新的尝试。
+
+工作台列表在有效授权和负责人范围内筛选，在 MySQL 8 的同一查询中计算总数并分页；按更新时间降序、姓名和 subject_ref 排序。详情最近 28 天反馈按 occurred_at、created_at、id 倒序，最多 100 条。新计划读取 care_plan_execution；旧表保留独有记录，同租户、主体、来源系统及来源记录 ID 均相同则采用保险计划执行事实。两类写入使用同一个来源 ID 时才可跨表去重。

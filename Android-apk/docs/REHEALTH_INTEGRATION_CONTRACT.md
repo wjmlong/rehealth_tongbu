@@ -486,3 +486,5 @@ collection reliability, reconnect behavior, and battery impact are
 `HARDWARE_QA_PENDING` until the applicable MRD/RWFit ring or HBand watch/band and
 Android 13+ device have been validated. An Android test phone is available, but
 the HBand wearable capability and accuracy matrix remains pending.
+
+拍照分析请求使用单独的 OkHttp 配置，写 45 秒、读 100 秒、整次调用 155 秒。RHI 远程复算发送本地计算得到的 tier、32 项字段置信度和上日置信度。扫码会话的 confirm/cancel 协议见 [移动 OpenAPI](../../backend/contracts/openapi/rehealth-mobile-v1.openapi.json)。
