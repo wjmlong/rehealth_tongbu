@@ -124,13 +124,12 @@ public class WechatAppLoginServiceImpl implements IWechatAppLoginService {
                 return null;
             }
             if (resp.getInteger("errcode") != null && resp.getInteger("errcode") != 0) {
-                log.warn("wechat oauth2/access_token error: errcode={}, errmsg={}",
-                        resp.getInteger("errcode"), resp.getString("errmsg"));
+                log.warn("wechat oauth2/access_token error: errcode={}", resp.getInteger("errcode"));
                 return null;
             }
             return resp;
         } catch (Exception e) {
-            log.error("wechat oauth2/access_token 调用失败", e);
+            log.warn("wechat oauth2/access_token 调用失败");
             return null;
         }
     }

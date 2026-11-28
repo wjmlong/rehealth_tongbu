@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from cutover_routes import device_routes
+from cutover_types import GateError as CutoverError
+
 
 EXIT_USAGE: Final = 64
 REQUIRED_SERVICES: Final = frozenset(
@@ -113,6 +116,14 @@ def validate_routes(deploy_root: Path) -> None:
     routes = json.loads((deploy_root / "gateway" / "rehealth-routes.json").read_text(encoding="utf-8"))
     if not isinstance(routes, list):
         raise GateError("gateway route seed must be an array")
+    audit_present = (deploy_root / "gateway" / "deployment-audit.json").is_file()
+    device_route_present = any(isinstance(r, dict) and r.get("id") == "rehealth-device-telemetry" for r in routes)
+    if device_route_present != audit_present:
+        raise GateError("telemetry route seed and cutover audit disagree")
+    try:
+        routes = device_routes(routes)
+    except CutoverError as error:
+        raise GateError(f"gateway route seed cannot be promoted: {error}") from error
     encoded = json.dumps(routes, ensure_ascii=False, sort_keys=True)
     required = (
         "/jeecg-boot/rehealth/mobile/measurements/batch",
@@ -143,13 +154,14 @@ def validate_routes(deploy_root: Path) -> None:
         required_headers = {
             "X-ReHealth-User-Id",
             "X-ReHealth-Tenant-Id",
+            "X-ReHealth-Device-Id",
+            "X-ReHealth-Service-Credential",
         }
         if not required_headers.issubset(removed):
             raise GateError("gateway route must strip spoofable ReHealth identity headers")
         preserved = {
             "X-Access-Token",
             "X-Tenant-Id",
-            "X-ReHealth-Device-Id",
         }
         if preserved & removed:
             raise GateError("gateway route strips required authentication or binding context")
@@ -208,6 +220,28 @@ def validate_topology(config: dict[str, object], deploy_root: Path) -> list[str]
     missing = sorted(REQUIRED_SERVICES - set(services))
     if missing:
         raise GateError(f"required services missing: {missing}")
+    protected_settings = {
+        "jeecg-boot": {"JEECG_SMS_DEV_MODE": "false", "REHEALTH_REQUIRE_REAL_MODEL": "true"},
+        "device-service": {"REHEALTH_KAFKA_PUBLISHER_ENABLED": "true"},
+        "nacos": {"NACOS_AUTH_ENABLE": "true"},
+        "nacos-seed": {"NACOS_AUTH_ENABLE": "true"},
+    }
+    for service, expected in protected_settings.items():
+        environment = require_mapping(require_mapping(services, service), "environment")
+        if any(environment.get(key) != value for key, value in expected.items()):
+            raise GateError(f"unsafe staging/production settings for {service}")
+    jeecg = require_mapping(services, "jeecg-boot")
+    targets = {entry.get("target") for entry in jeecg.get("secrets", []) if isinstance(entry, dict)}
+    if not {"rehealth.wechat.app.appid", "rehealth.wechat.app.secret", "rehealth.viomi.app-id",
+            "rehealth.viomi.app-key", "rehealth.viomi.plan-encryption-secret"}.issubset(targets):
+        raise GateError("protected Jeecg configtree secret mounts are incomplete")
+    nacos = require_mapping(services, "nacos")
+    if not any(mount.get("type") == "volume" and mount.get("target") == "/home/nacos/data"
+               for mount in nacos.get("volumes", []) if isinstance(mount, dict)):
+        raise GateError("Nacos persistence is missing")
+    model_check = require_mapping(require_mapping(services, "model-service"), "healthcheck").get("test", [])
+    if not any("8000/ready" in command for command in model_check):
+        raise GateError("model-service healthcheck must probe readiness")
     published = sorted(
         name
         for name, raw_service in services.items()

@@ -41,6 +41,7 @@ public class InsuranceRiskService {
     private final ObjectMapper objectMapper;
     private final boolean devTenantMembershipScopeEnabled;
     private final boolean developmentRuntime;
+    private final boolean protectedRuntime;
 
     public InsuranceRiskService(
             InsuranceRiskRepository repository,
@@ -67,6 +68,7 @@ public class InsuranceRiskService {
         this.devTenantMembershipScopeEnabled = devTenantMembershipScopeEnabled;
         this.developmentRuntime = runtimeMode != null
                 && "development".equals(runtimeMode.trim().toLowerCase(Locale.ROOT));
+        this.protectedRuntime = "staging".equalsIgnoreCase(runtimeMode) || "production".equalsIgnoreCase(runtimeMode);
     }
 
     //update-begin---author:ai-agent ---date:2026-08-25  for：【保险侧用户服务关系一期】风险查询接入三级范围-----------
@@ -475,7 +477,8 @@ public class InsuranceRiskService {
     }
 
     private void requireScopeEnabled() {
-        if (!devTenantMembershipScopeEnabled || !developmentRuntime) {
+        if (!(developmentRuntime && devTenantMembershipScopeEnabled)
+                && !(protectedRuntime && !devTenantMembershipScopeEnabled)) {
             throw InsuranceApiException.serviceUnavailable(
                     "insured membership data source is not connected; the development-only tenant scope is unavailable"
             );

@@ -31,6 +31,11 @@
     <dependencies>
         <dependency>
             <groupId>org.jeecgframework.boot3</groupId>
+            <artifactId>rehealth-cutover-contract</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.jeecgframework.boot3</groupId>
             <artifactId>jeecg-boot-base-core</artifactId>
         </dependency>
         <dependency>

@@ -2,6 +2,8 @@ package org.jeecg.modules.rehealth.insurance;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jeecg.modules.rehealth.ingest.writer.HardwarePersistenceUnavailableException;
+import org.jeecg.modules.rehealth.ingest.DeviceTelemetryClient;
+import org.jeecg.modules.rehealth.ingest.TelemetryAuthority;
 import org.jeecg.modules.rehealth.mobile.dto.RecentTelemetryResponseDto;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,6 +18,8 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class InsuranceInterventionWorkbenchHealthMetricTest {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
@@ -66,6 +70,19 @@ class InsuranceInterventionWorkbenchHealthMetricTest {
         assertTrue(metrics.get("sleep_minutes").synthetic());
         assertTrue(metrics.get("activity_minutes").synthetic());
         assertEquals("device_telemetry", metrics.get("sleep_minutes").dataSource());
+    }
+
+    @Test
+    void afterCutoverRequestsOnlyTheAuthorizedOwnerAndTenantFromDeviceService() {
+        var device = mock(DeviceTelemetryClient.class);
+        var authority = mock(TelemetryAuthority.class);
+        when(authority.timescale()).thenReturn(true);
+        var telemetry = new RecentTelemetryResponseDto();
+        telemetry.measurements.add(measurement("BLOOD_OXYGEN", 97.0, null, "%", 20L, "viomi_cloud"));
+        when(device.insuranceRecent(1000, "app-user-1", 200)).thenReturn(telemetry);
+        var service = new InsuranceInterventionWorkbenchService(new JdbcTemplate(), new ObjectMapper(),
+                (userId, limit) -> { throw new AssertionError("legacy query after cutover"); }, device, authority);
+        assertEquals("spo2", service.healthMetrics(1000, "app-user-1").get(0).metricCode());
     }
 
     @Test

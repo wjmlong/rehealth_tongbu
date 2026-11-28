@@ -1,15 +1,13 @@
 package org.jeecg.modules.rehealth.viomi;
 
-import org.jeecg.modules.rehealth.ingest.HardwareIngestionPort;
 import org.jeecg.modules.rehealth.mobile.dto.TelemetryBatchRequestDto;
-import org.jeecg.modules.rehealth.mobile.dto.TelemetryBatchResponseDto;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
  * Orchestrates the Viomi active-report flow: authenticate, map to the canonical telemetry batch,
- * and persist through the same {@link HardwareIngestionPort} used by the mobile app.
+ * and persist through the verified device binding and current telemetry authority.
  */
 @Service
 public class ViomiReportService {
@@ -18,14 +16,14 @@ public class ViomiReportService {
 
     private final ViomiJwtVerifier jwtVerifier;
     private final ViomiTelemetryMapper mapper;
-    private final HardwareIngestionPort ingestionPort;
+    private final ViomiTelemetryPersistence persistence;
     private final ViomiAdapterProperties properties;
 
     public ViomiReportService(ViomiJwtVerifier jwtVerifier, ViomiTelemetryMapper mapper,
-                              HardwareIngestionPort ingestionPort, ViomiAdapterProperties properties) {
+                              ViomiTelemetryPersistence persistence, ViomiAdapterProperties properties) {
         this.jwtVerifier = jwtVerifier;
         this.mapper = mapper;
-        this.ingestionPort = ingestionPort;
+        this.persistence = persistence;
         this.properties = properties;
     }
 
@@ -36,12 +34,16 @@ public class ViomiReportService {
         }
         String token = resolveToken(envelope, authorizationHeader);
         ViomiAuthResult auth = jwtVerifier.verify(token);
-        if (properties.isRequireAuth() && !auth.valid) {
+        if (properties.isRequireAuth() && (!auth.valid || auth.imei == null || auth.imei.isBlank())) {
             log.warn("Viomi report auth failed for dataType={}", envelope.DataType);
             return ViomiAck.fail("auth failed");
         }
 
         String imei = firstNonBlank(auth.imei, envelope.Imei);
+        if (imei == null || !imei.matches("[0-9]{8,32}")
+                || (auth.imei != null && envelope.Imei != null && !imei.equals(envelope.Imei.trim()))) {
+            return ViomiAck.fail("device binding rejected");
+        }
         TelemetryBatchRequestDto batch = mapper.toBatch(envelope, imei);
 
         if (batch.measurements.isEmpty() && batch.sleepSessions.isEmpty() && batch.activitySessions.isEmpty()) {
@@ -50,14 +52,10 @@ public class ViomiReportService {
         }
 
         try {
-            TelemetryBatchResponseDto result = ingestionPort.acceptBatch(batch);
-            if (result != null && result.status != null && result.status.startsWith("REJECTED")) {
-                log.warn("Viomi batch rejected for deviceId={}: {}", batch.deviceId, result.warnings);
-                return ViomiAck.fail("rejected");
-            }
+            persistence.write(null, batch);
             return ViomiAck.ok();
         } catch (RuntimeException e) {
-            log.error("Viomi batch persistence failed for deviceId={}", batch.deviceId, e);
+            log.warn("Viomi batch was not persisted");
             return ViomiAck.fail("persistence error");
         }
     }

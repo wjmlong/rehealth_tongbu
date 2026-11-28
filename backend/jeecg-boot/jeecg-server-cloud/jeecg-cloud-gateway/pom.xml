@@ -11,6 +11,11 @@
     <artifactId>jeecg-cloud-gateway</artifactId>
 
     <dependencies>
+        <dependency>
+            <groupId>org.jeecgframework.boot3</groupId>
+            <artifactId>rehealth-cutover-contract</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <!-- jeecg 微服务基础依赖-->
         <dependency>
             <groupId>org.jeecgframework.boot3</groupId>

@@ -46,6 +46,7 @@ import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -114,23 +115,65 @@ class TelemetryIngestionIT {
     }
 
     @Test
-    void recentReadReturnsOnlyTheAuthorizedOwnerAndDevice() throws Exception {
+    void recentReadIncludesOwnerDevicesAndExcludesOtherOwnersAndTenants() throws Exception {
         requireHappy();
         TestStore store = newStore();
         TelemetryBatchRequest request = mixedBatch("batch-recent");
         DeviceClaims owner = owner("tenant-a", "user-a", "ring-a");
         store.write(owner, request, validate(request));
+        store.write(owner("tenant-a", "user-a", "ring-b"), request, validate(request));
+        store.write(owner("tenant-b", "user-a", "ring-c"), request, validate(request));
+        store.write(owner("tenant-a", "user-b", "ring-d"), request, validate(request));
 
         RecentTelemetryResponse response = store.reader().recent(owner, 10);
 
         assertEquals("user-a", response.userId);
         assertEquals(10, response.limit);
-        assertEquals(1, response.measurements.size());
+        assertEquals(2, response.measurements.size());
         assertEquals("measurement-1", response.measurements.get(0).id);
-        assertEquals(1, response.sleepSessions.size());
+        assertEquals(2, response.sleepSessions.size());
         assertEquals("sleep-1", response.sleepSessions.get(0).id);
-        assertEquals(1, response.activities.size());
+        assertEquals(2, response.activities.size());
         assertEquals("activity-1", response.activities.get(0).id);
+    }
+
+    @Test
+    void overlappingViomiBatchesKeepDurableReceiptsAndTenantScopedPersonalHistory() throws Exception {
+        requireHappy();
+        TestStore store = newStore();
+        TelemetryBatchRequest push = mixedBatch("viomi-push");
+        TelemetryBatchRequest pull = mixedBatch("viomi-pull");
+        for (TelemetryBatchRequest request : List.of(push, pull)) {
+            request.source = "viomi_cloud";
+            request.sleepSessions.clear();
+            request.activitySessions.clear();
+            request.dietRecords.clear();
+            request.quality.clear();
+            request.measurements.get(0).qualityCode = null;
+        }
+        DeviceClaims owner = owner("0", "bound-user", "viomi-device");
+        var report = store.writer().writeViomi(owner, push, validate(push));
+        var retry = store.writer().writeViomi(owner, push, validate(push));
+        var sync = store.writer().writeViomi(owner, pull, validate(pull));
+        assertEquals(report.receiptId, retry.receiptId);
+        assertEquals("ACCEPTED_DUPLICATE", retry.status);
+        assertTrue(sync.persisted);
+        assertEquals(1, scalarInt(store.jdbc(), "SELECT count(*) FROM hardware_measurement"));
+        assertEquals(2, scalarInt(store.jdbc(), "SELECT count(*) FROM hardware_outbox"));
+        var imported = store.write(owner("legacy", "bound-user", "prior-ring"), push, validate(push));
+        var afterCutover = owner("0", "bound-user", "prior-ring");
+        var importedReplay = store.writer().writeViomi(afterCutover, push, validate(push));
+        assertEquals(imported.receiptId, importedReplay.receiptId);
+        assertEquals("IMPORTED_PERSISTED", importedReplay.ingestStage);
+        assertFalse(importedReplay.queued);
+        assertTrue(store.writer().writeViomi(afterCutover, pull, validate(pull)).persisted);
+        assertEquals(2, scalarInt(store.jdbc(), "SELECT count(*) FROM hardware_measurement"));
+        store.write(owner("502", "bound-user", "foreign-ring"), push, validate(push));
+        store.write(owner("0", "other-user", "foreign-person"), push, validate(push));
+        assertEquals(2, store.reader().recent(owner, 20).measurements.size());
+        var insurer = owner("501", "bound-user", null);
+        assertEquals(0, store.reader().recent(insurer, 20).measurements.size());
+        assertEquals(2, store.reader().recentWithPersonalHistory(insurer, 20).measurements.size());
     }
 
     @Test

@@ -74,6 +74,18 @@ class HttpIdentityAuthorizationAdapterTest {
     }
 
     @Test
+    void resolvesRecentWithoutClientTenantOrDevice() {
+        server.expect(requestTo("http://identity.internal/authorize-recent"))
+                .andExpect(header("X-Access-Token", "user-token"))
+                .andExpect(content().json("{\"tenantId\":null,\"deviceId\":null}"))
+                .andRespond(withSuccess("""
+                        {"authorized":true,"userId":"user-owner","tenantId":"0"}
+                        """, MediaType.APPLICATION_JSON));
+        assertEquals(new DeviceClaims("user-owner", "0", null), adapter.authorizeRecent("user-token", null));
+        server.verify();
+    }
+
+    @Test
     void mapsRejectedUserTokenToStableUnauthorizedError() {
         server.expect(requestTo("http://identity.internal/authorize-device"))
                 .andRespond(withUnauthorizedRequest());

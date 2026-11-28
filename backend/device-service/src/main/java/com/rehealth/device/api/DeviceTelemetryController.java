@@ -36,13 +36,12 @@ public class DeviceTelemetryController {
     }
 
     @GetMapping("/recent")
-    @Operation(summary = "Read recent telemetry scoped to the authenticated owner and device")
+    @Operation(summary = "Read recent telemetry scoped to the authenticated owner and tenant")
     public ResponseEntity<ApiEnvelope<RecentTelemetryResponse>> recent(
             @RequestHeader(value = "X-Access-Token", required = false) String accessToken,
             @RequestHeader(value = "X-Tenant-Id", required = false) String tenantId,
-            @RequestHeader(value = "X-ReHealth-Device-Id", required = false) String deviceId,
             @RequestParam(value = "limit", defaultValue = "50") int limit
     ) {
-        return ResponseEntity.ok(ApiEnvelope.ok(telemetryService.recent(accessToken, tenantId, deviceId, limit)));
+        return ResponseEntity.ok(ApiEnvelope.ok(telemetryService.recent(accessToken, tenantId, limit)));
     }
 }

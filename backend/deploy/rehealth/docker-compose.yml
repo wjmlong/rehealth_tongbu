@@ -49,17 +49,17 @@ services:
       args:
         JAR_FILE: jeecg-boot/jeecg-server-cloud/jeecg-cloud-gateway/target/jeecg-cloud-gateway-3.9.2.jar
     environment:
-      SPRING_PROFILES_ACTIVE: ${REHEALTH_RUNTIME_MODE:-development}
+      SPRING_PROFILES_ACTIVE: ${REHEALTH_RUNTIME_MODE:-production}
+      REHEALTH_RUNTIME_MODE: ${REHEALTH_RUNTIME_MODE:-production}
       SPRING_CLOUD_NACOS_DISCOVERY_SERVER_ADDR: nacos:8848
       SPRING_CLOUD_NACOS_CONFIG_SERVER_ADDR: nacos:8848
-      REHEALTH_GATEWAY_ROUTE_SEED: /etc/rehealth/gateway/rehealth-routes.json
+      REHEALTH_TELEMETRY_CUTOVER_AUDIT_FILE: /etc/rehealth/gateway/deployment-audit.json
       REHEALTH_DEVICE_SERVICE_URL: http://device-service:8091
-      # Gateway uses standard spring.redis (not the rehealth override), so point it
+      # Gateway uses Spring Boot 3 spring.data.redis configuration. Point it
       # at the redis service explicitly. Default jar config is localhost, which fails
       # inside the docker network.
-      SPRING_REDIS_HOST: redis
-      SPRING_REDIS_PORT: "6379"
-      SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
       # Dynamic route loading source. jeecg.route.config.data-type must be non-null
       # or DynamicRouteLoader.refresh() NPEs on RouterDataType.yml.toString().endsWith(null)
       # at line 99. 'nacos' makes the gateway pull its route table from the seeded
@@ -67,10 +67,14 @@ services:
       JEECG_ROUTE_CONFIG_DATA_TYPE: nacos
       JEECG_ROUTE_CONFIG_DATA_ID: gateway-router
     volumes:
-      - ./gateway/rehealth-routes.json:/etc/rehealth/gateway/rehealth-routes.json:ro
+      - ./gateway:/etc/rehealth/gateway:ro
     secrets:
       - source: redis_password
-        target: spring.redis.password
+        target: spring.data.redis.password
+      - source: nacos_client_username
+        target: spring.cloud.nacos.config.username
+      - source: nacos_client_password
+        target: spring.cloud.nacos.config.password
     depends_on:
       nacos:
         condition: service_healthy
@@ -94,7 +98,9 @@ services:
       args:
         JAR_FILE: jeecg-boot/jeecg-server-cloud/jeecg-system-cloud-start/target/jeecg-system-cloud-start-3.9.2.jar
     environment:
-      SPRING_PROFILES_ACTIVE: ${REHEALTH_RUNTIME_MODE:-development}
+      SPRING_PROFILES_ACTIVE: ${REHEALTH_RUNTIME_MODE:-production}
+      REHEALTH_RUNTIME_MODE: ${REHEALTH_RUNTIME_MODE:-production}
+      REHEALTH_TELEMETRY_CUTOVER_AUDIT_FILE: /etc/rehealth/gateway/deployment-audit.json
       SPRING_QUARTZ_PROPERTIES_ORG_QUARTZ_JOBSTORE_TABLEPREFIX: qrtz_
       SPRING_CLOUD_NACOS_DISCOVERY_SERVER_ADDR: nacos:8848
       SPRING_CLOUD_NACOS_CONFIG_SERVER_ADDR: nacos:8848
@@ -103,10 +109,13 @@ services:
       REHEALTH_SOFTWARE_DB_PASSWORD_FILE: /run/secrets/software_db_password
       REHEALTH_REDIS_HOST: redis
       REHEALTH_REDIS_PASSWORD_FILE: /run/secrets/redis_password
-      REHEALTH_MODEL_SERVICE_BASE_URL: http://model-service:8000
+      REHEALTH_SOFTWARE_DB_ENABLED: "true"
+      REHEALTH_TIMESCALE_ENABLED: "true"
+      REHEALTH_REQUIRE_REAL_MODEL: ${REHEALTH_REQUIRE_REAL_MODEL:-true}
+      REHEALTH_MODEL_SERVICE_BASE_URL: ${REHEALTH_MODEL_SERVICE_BASE_URL:-http://model-service:8000}
       REHEALTH_DEVICE_SERVICE_ENABLED: "true"
-      REHEALTH_DEVICE_SERVICE_BASE_URL: http://device-service:8091
-      REHEALTH_ATTRIBUTION_SERVICE_BASE_URL: http://pias:8010
+      REHEALTH_DEVICE_SERVICE_BASE_URL: ${REHEALTH_DEVICE_SERVICE_BASE_URL:-http://device-service:8091}
+      REHEALTH_ATTRIBUTION_SERVICE_BASE_URL: ${REHEALTH_ATTRIBUTION_SERVICE_BASE_URL:-http://pias:8010}
       REHEALTH_ATTRIBUTION_MODE: ${REHEALTH_ATTRIBUTION_MODE:-pias}
       REHEALTH_ATTRIBUTION_PROVENANCE: ${REHEALTH_ATTRIBUTION_PROVENANCE:-pias}
       # PIAS 内部服务调用需要 internal token；注意属性名是 rehealth.attribution-service.internal-token-file，
@@ -141,8 +150,7 @@ services:
       SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_LOCATION: /run/secrets/kafka_truststore
       REHEALTH_KAFKA_SECURITY_SASL_JAAS_CONFIG_FILE: /run/secrets/kafka_sasl_jaas_config
       REHEALTH_KAFKA_SECURITY_SSL_TRUSTSTORE_PASSWORD_FILE: /run/secrets/kafka_truststore_password
-      # 本地默认使用固定测试码；staging/production 必须显式关闭并启用号码认证服务。
-      JEECG_SMS_DEV_MODE: ${JEECG_SMS_DEV_MODE:-true}
+      JEECG_SMS_DEV_MODE: ${JEECG_SMS_DEV_MODE:-false}
       JEECG_SMS_DYPNS_ENABLED: ${JEECG_SMS_DYPNS_ENABLED:-false}
       JEECG_SMS_DYPNS_ACCESS_KEY_ID_FILE: /run/secrets/aliyun_sms_access_key_id
       JEECG_SMS_DYPNS_ACCESS_KEY_SECRET_FILE: /run/secrets/aliyun_sms_access_key_secret
@@ -158,6 +166,12 @@ services:
       JEECG_SMS_ALIYUN_ACCESS_KEY_SECRET_FILE: /run/secrets/aliyun_sms_access_key_secret
       JEECG_SMS_ALIYUN_SIGN_NAME: ${JEECG_SMS_ALIYUN_SIGN_NAME:-}
       JEECG_SMS_ALIYUN_LOGIN_TEMPLATE_CODE: ${JEECG_SMS_ALIYUN_LOGIN_TEMPLATE_CODE:-}
+      REHEALTH_VIOMI_ENABLED: ${REHEALTH_VIOMI_ENABLED:-true}
+      REHEALTH_VIOMI_COMMAND_HEART_RATE: ${REHEALTH_VIOMI_COMMAND_HEART_RATE:-0}
+      REHEALTH_VIOMI_COMMAND_BLOOD_PRESSURE: ${REHEALTH_VIOMI_COMMAND_BLOOD_PRESSURE:-0}
+      REHEALTH_VIOMI_COMMAND_BLOOD_OXYGEN: ${REHEALTH_VIOMI_COMMAND_BLOOD_OXYGEN:-0}
+    volumes:
+      - ./gateway:/etc/rehealth/gateway:ro
     secrets:
       - software_db_password
       - redis_password
@@ -169,6 +183,20 @@ services:
       - kafka_truststore_password
       - aliyun_sms_access_key_id
       - aliyun_sms_access_key_secret
+      - source: nacos_client_username
+        target: spring.cloud.nacos.config.username
+      - source: nacos_client_password
+        target: spring.cloud.nacos.config.password
+      - source: wechat_app_id
+        target: rehealth.wechat.app.appid
+      - source: wechat_app_secret
+        target: rehealth.wechat.app.secret
+      - source: viomi_app_id
+        target: rehealth.viomi.app-id
+      - source: viomi_app_key
+        target: rehealth.viomi.app-key
+      - source: viomi_plan_encryption_secret
+        target: rehealth.viomi.plan-encryption-secret
     depends_on:
       software-db:
         condition: service_healthy
@@ -203,7 +231,7 @@ services:
       args:
         JAR_FILE: device-service/target/device-service.jar
     environment:
-      SPRING_PROFILES_ACTIVE: ${REHEALTH_RUNTIME_MODE:-development}
+      SPRING_PROFILES_ACTIVE: ${REHEALTH_RUNTIME_MODE:-production}
       SPRING_CLOUD_NACOS_DISCOVERY_SERVER_ADDR: nacos:8848
       REHEALTH_HARDWARE_DB_ENABLED: "true"
       REHEALTH_HARDWARE_DB_URL: jdbc:postgresql://hardware-db:5432/rehealth_hardware
@@ -211,10 +239,10 @@ services:
       REHEALTH_HARDWARE_DB_PASSWORD_FILE: /run/secrets/hardware_db_password
       REHEALTH_IDENTITY_BASE_URL: http://jeecg-boot:7001/rehealth/internal/v1/identity
       REHEALTH_IDENTITY_ENABLED: "true"
-      REHEALTH_IDENTITY_READINESS_URL: http://jeecg-boot:7001/actuator/health/readiness
+      REHEALTH_IDENTITY_READINESS_URL: http://jeecg-boot:7001/rehealth/internal/v1/identity/ready
       REHEALTH_INTERNAL_SERVICE_CREDENTIAL_FILE: /run/secrets/internal_service_credential
       REHEALTH_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      REHEALTH_KAFKA_PUBLISHER_ENABLED: "false"
+      REHEALTH_KAFKA_PUBLISHER_ENABLED: ${REHEALTH_KAFKA_PUBLISHER_ENABLED:-true}
       REHEALTH_KAFKA_SECURITY_PROTOCOL: ${REHEALTH_KAFKA_SECURITY_PROTOCOL:-PLAINTEXT}
       REHEALTH_KAFKA_SASL_MECHANISM: ${REHEALTH_KAFKA_SASL_MECHANISM:-PLAIN}
       REHEALTH_KAFKA_SSL_TRUSTSTORE_LOCATION: /run/secrets/kafka_truststore
@@ -382,19 +410,20 @@ services:
       - sh
       - -ec
       - |
+        case "$$REHEALTH_RUNTIME_MODE:$$NACOS_AUTH_ENABLE" in
+          production:true|staging:true|development:true|development:false) ;;
+          *) echo 'Invalid Nacos authentication setting for runtime mode' >&2; exit 1 ;;
+        esac
         export NACOS_AUTH_TOKEN="$$(cat /run/secrets/nacos_auth_token)"
         export NACOS_AUTH_IDENTITY_KEY="$$(cat /run/secrets/nacos_identity_key)"
         export NACOS_AUTH_IDENTITY_VALUE="$$(cat /run/secrets/nacos_identity_value)"
         exec sh bin/docker-startup.sh
     environment:
       MODE: standalone
-      # Local-dev convenience: Nacos auth disabled so the Spring Cloud clients
-      # (which ship with empty Nacos credentials) and manual config seeding can
-      # read/write configs without a bootstrap token. The auth filter in
-      # nacos/nacos-server:v2.5.1 also rejects header names derived from the
-      # NACOS_AUTH_TOKEN secret (which contains '/' and '+'), breaking the
-      # config API entirely. Re-enable + provision a user for non-local runs.
-      NACOS_AUTH_ENABLE: "false"
+      REHEALTH_RUNTIME_MODE: ${REHEALTH_RUNTIME_MODE:-production}
+      NACOS_AUTH_ENABLE: ${REHEALTH_NACOS_AUTH_ENABLED:-true}
+    volumes:
+      - nacos-data:/home/nacos/data
     secrets:
       - nacos_auth_token
       - nacos_identity_key
@@ -410,20 +439,23 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  # One-shot idempotent Nacos config seeder. Nacos runs with no persistent
-  # volume in dev, so its config (jeecg.yaml/jeecg-dev.yaml/gateway-router.json)
-  # is lost whenever the nacos container is recreated. This container re-pushes
-  # the seeds on every `up` before the Java services start, so the stack is
-  # self-healing and never boots into the gateway NPE (missing route config).
+  # The route seed follows the signed cutover audit mounted with the route.
   nacos-seed:
     profiles: *rehealth-profiles
     image: nacos/nacos-server:v2.5.1@sha256:8987908cb94ed5f9d30522a64493d35732a6c05f216d667a7addb022f3d92e80
     restart: "no"
     entrypoint: ["/bin/bash"]
     command: ["/nacos-seed.sh"]
+    environment:
+      NACOS_AUTH_ENABLE: ${REHEALTH_NACOS_AUTH_ENABLED:-true}
+      REHEALTH_RUNTIME_MODE: ${REHEALTH_RUNTIME_MODE:-production}
+    secrets:
+      - nacos_seed_username
+      - nacos_seed_password
     volumes:
       - ./.local-runtime/nacos-seed:/seed:ro
       - ./scripts/nacos-seed.sh:/nacos-seed.sh:ro
+      - ./gateway:/etc/rehealth/gateway:ro
     depends_on:
       nacos:
         condition: service_healthy
@@ -468,7 +500,7 @@ services:
       context: ../../..
       dockerfile: backend/deploy/rehealth/images/model-service.Dockerfile
     environment:
-      REHEALTH_RUNTIME_MODE: ${REHEALTH_RUNTIME_MODE:-development}
+      REHEALTH_RUNTIME_MODE: ${REHEALTH_RUNTIME_MODE:-production}
       # model-service 通过 REHEALTH_CVD_* 读取模型工件；REHEALTH_MODEL_DIR 是死配置（代码未消费）。
       # 工件挂载在 /artifacts，必须给出绝对路径以满足 scorer 的路径安全校验（路径须位于 artifact root 之下）。
       REHEALTH_CVD_ARTIFACT_ROOT: /artifacts
@@ -476,7 +508,7 @@ services:
       REHEALTH_CVD_FEATURE_ORDER_PATH: /artifacts/cvd_features.json
       REHEALTH_CVD_MODEL_META_PATH: /artifacts/model_meta_v2.json
       REHEALTH_MODEL_VERIFICATION_FILE: /verified/manifest.sha256
-      REHEALTH_MODEL_SERVICE_BASE_URL: ${REHEALTH_MODEL_SERVICE_BASE_URL:-https://model.internal.rehealth.invalid}
+      REHEALTH_MODEL_SERVICE_BASE_URL: ${REHEALTH_MODEL_SERVICE_BASE_URL:-http://model-service:8000}
       REHEALTH_PROVIDER_CREDENTIAL_FILE: /run/secrets/provider_credential
       REHEALTH_AGENT_PROVIDER_ENABLED: ${REHEALTH_AGENT_PROVIDER_ENABLED:-true}
       REHEALTH_AGENT_PROVIDER_BASE_URL: ${REHEALTH_AGENT_PROVIDER_BASE_URL:-https://api.deepseek.com}
@@ -492,7 +524,7 @@ services:
       model-artifact-verify:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3)"]
       interval: 15s
       timeout: 5s
       retries: 12
@@ -507,7 +539,7 @@ services:
       context: ../../..
       dockerfile: backend/deploy/rehealth/images/pias.Dockerfile
     environment:
-      REHEALTH_RUNTIME_MODE: ${REHEALTH_RUNTIME_MODE:-development}
+      REHEALTH_RUNTIME_MODE: ${REHEALTH_RUNTIME_MODE:-production}
       REHEALTH_INTERNAL_SERVICE_CREDENTIAL_FILE: /run/secrets/internal_service_credential
     secrets:
       - internal_service_credential
@@ -587,6 +619,14 @@ secrets:
     file: ./secrets/nacos_identity_key
   nacos_identity_value:
     file: ./secrets/nacos_identity_value
+  nacos_client_username:
+    file: ./secrets/nacos_client_username
+  nacos_client_password:
+    file: ./secrets/nacos_client_password
+  nacos_seed_username:
+    file: ./secrets/nacos_seed_username
+  nacos_seed_password:
+    file: ./secrets/nacos_seed_password
   grafana_admin_password:
     file: ./secrets/grafana_admin_password
   model_artifact_public_key:
@@ -605,12 +645,23 @@ secrets:
     file: ./secrets/aliyun_sms_access_key_id
   aliyun_sms_access_key_secret:
     file: ./secrets/aliyun_sms_access_key_secret
+  wechat_app_id:
+    file: ./secrets/wechat_app_id
+  wechat_app_secret:
+    file: ./secrets/wechat_app_secret
+  viomi_app_id:
+    file: ./secrets/viomi_app_id
+  viomi_app_key:
+    file: ./secrets/viomi_app_key
+  viomi_plan_encryption_secret:
+    file: ./secrets/viomi_plan_encryption_secret
 
 volumes:
   software-db-data:
   hardware-db-data:
   kafka-data:
   redis-data:
+  nacos-data:
   model-artifact-verification:
   prometheus-data:
   grafana-data:

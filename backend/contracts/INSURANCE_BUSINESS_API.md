@@ -97,9 +97,14 @@ JeecgBoot `rehealth:insurance:organization:*`、`member:*`、`role:assign` 和
 
 官网 BFF 的 `GET /api/insurer/insureds/export` 使用相同服务端条件导出 UTF-8 CSV，最多 10000 条，并对电子表格公式前缀做转义。导出不新增数据权限，也不返回租户 ID、原始健康遥测或未列入风险列表白名单的字段。
 
+Staging 和 production 的风险分层、名单、筛选和详情均要求目标用户在当前租户有生效的参保关系、有效授权和有效保单关联，再应用组织、团队或个人负责范围。开发租户范围仅在 development 且显式开启时使用。
+
 ### 2.2 干预改善工作台
 
 干预改善工作台复用上述负责人范围，不接受浏览器提供租户或用户范围，并只返回 `consent_status=granted` 的服务对象。人工行动继续使用 `rehealth:insurance:risk:view` / `rehealth:insurance:intervention:manage`；机构计划另拆分为 `rehealth:insurance:care-plan:view`、`rehealth:insurance:care-plan:manage` 和 `rehealth:insurance:care-plan:publish`，避免能够编辑草稿的账号自动获得发布或撤回权限。
+
+签名切流后，`health_metrics` 通过 Device Service 获取已授权主体的当前租户遥测
+及该主体获授权的个人历史。切流前保留已有 MySQL 用户遥测查询。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |

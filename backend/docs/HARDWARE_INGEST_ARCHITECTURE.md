@@ -3,7 +3,7 @@
 日期：2026-07-31
 当前模块：`device-service`
 
-## 当前 Device Service 流程
+## 签核切流后的 Device Service 流程
 
 ```text
 已认证的 Android 批次（telemetry-v2）
@@ -100,7 +100,7 @@ Android -> POST /rehealth/mobile/viomi/sync（IMEI + Epoch 毫秒时间窗 + 指
 下一次执行和运行状态；原始 IMEI 只以 AES-GCM 密文保存，密钥由
 `REHEALTH_VIOMI_PLAN_ENCRYPTION_SECRET` 注入。调度器抢占到期行后调用
 `/api/command/sendcommand`，并按 5/10/15/30 秒回查；只有出现晚于下发前基线的真实历史记录才经
-`HardwareIngestionPort` 持久化并标记成功。命令受理码不等于测量成功。
+当前遥测权威路径持久化并标记成功。命令受理码不等于测量成功。
 
 命令码必须分别通过 `REHEALTH_VIOMI_COMMAND_HEART_RATE`、
 `REHEALTH_VIOMI_COMMAND_BLOOD_PRESSURE`、`REHEALTH_VIOMI_COMMAND_BLOOD_OXYGEN` 配置；
@@ -115,18 +115,17 @@ Android -> POST /rehealth/mobile/viomi/sync（IMEI + Epoch 毫秒时间窗 + 指
 ```text
 云米云端（使用共享 AppKey 的 JWT HS256 签名）
   -> POST /rehealth/viomi/report（@IgnoreAuth；无 Jeecg 会话）
-  -> ViomiReportController 写入精确的 {"code":1,"msg":"操作成功"} 确认响应
-  -> ViomiReportService 校验 JWT、映射载荷并调用 HardwareIngestionPort
-  -> HardwareTelemetryIngestionService
-  -> TelemetryBatchValidator
-  -> JdbcHardwareTelemetryWriter（复用同一 hardware 数据源和幂等机制）
+  -> ViomiReportService 校验 JWT 并映射载荷
+  -> ViomiTelemetryPersistence 核对软件库中唯一有效的设备归属
+  -> 按已签核路由审计选择旧 MySQL 或 Device Service 的事务写入
+  -> 持久化成功后向云米返回成功确认
 ```
 
 ### 认证
 
 - 令牌通过 `Authorization: Bearer <jwt>` 请求头或请求体字段 `AccessToken` 传递。
 - 使用 `rehealth.viomi.app-key` 通过 HMAC-SHA256（JWT HS256）验证。
-- 从 JWT 载荷读取 `appId`/`imei` 声明；缺失时回退到请求体 `Imei` 字段和已配置的 `rehealth.viomi.app-id`。
+- 开启认证时只使用已签名的 IMEI；请求体另带 IMEI 时必须匹配。
 - 当 `rehealth.viomi.require-auth=true`（默认）且验证失败时，端点返回 `{"code":0,"msg":"操作失败"}`，使云米执行重试。
 
 ### 字段映射（云米 -> ReHealth `metricType`）
@@ -134,7 +133,7 @@ Android -> POST /rehealth/mobile/viomi/sync（IMEI + Epoch 毫秒时间窗 + 指
 | 云米 `DataType` | 云米字段 | ReHealth `metricType` | 单位 |
 | --- | --- | --- | --- |
 | `Health` | `heartRate` | `HEART_RATE` | bpm |
-| `Health` | `bloodOxygen` | `SPO2` | % |
+| `Health` | `bloodOxygen` | `BLOOD_OXYGEN` | % |
 | `Health` | `bloodPressureMax`/`bloodPressureMin` | `BLOOD_PRESSURE`（主值=收缩压，次值=舒张压） | mmHg |
 | `Health` | `steps` | `STEPS` | 步 |
 | `Health` | `distance` | `DISTANCE` | m |
@@ -148,9 +147,9 @@ Android -> POST /rehealth/mobile/viomi/sync（IMEI + Epoch 毫秒时间窗 + 指
 
 ### 所有权与幂等性
 
-- `deviceId` = 云米 `imei`。
-- `userId` = 已配置的 `rehealth.viomi.user-id`（默认 `viomi-gateway`），即平台网关账号，因为回调没有 Jeecg 用户会话。通过 `software_db` 设备绑定将每个 IMEI 映射到真实用户是后续工作，依赖 E1.1。
-- `batchId` = `viomi-{imei}-{dataType}-{reqId|hash}`，以同一 `(user_id, device_id, batch_id)` 唯一键保证幂等。
+回调和拉取使用同一设备 ID（`viomi-` 加 IMEI 的 SHA-256 前 24 位）、`viomi_cloud` 来源和记录 ID。有效绑定必须匹配厂商、设备哈希和一个有效账户。拉取还需与登录用户匹配。历史平台账号下的记录仅可凭核实的历史归属迁移或由真实绑定重新同步。
+
+切流前由 MySQL 发放事务收据，切流后由 Device Service 写个人分区 `0`，在同一 TimescaleDB 事务中写入收据、记录和 Outbox。相同批次重试返回原收据，窗口交叠或回调与拉取重叠时复用同一记录。迁入 `legacy` 的同一用户、设备和批次也保留原收据。保险工作台先校验机构访问范围，再读取该机构和同一被保险人的个人历史。
 
 ### 响应契约
 
@@ -178,7 +177,6 @@ rehealth:
     app-key: ${REHEALTH_VIOMI_APP_KEY:}
     require-auth: ${REHEALTH_VIOMI_REQUIRE_AUTH:true}
     user-id: ${REHEALTH_VIOMI_USER_ID:viomi-gateway}
-    source: ${REHEALTH_VIOMI_SOURCE:viomi}
     plan-encryption-secret: ${REHEALTH_VIOMI_PLAN_ENCRYPTION_SECRET:}
     command:
       heart-rate: ${REHEALTH_VIOMI_COMMAND_HEART_RATE:0}
@@ -186,8 +184,8 @@ rehealth:
       blood-oxygen: ${REHEALTH_VIOMI_COMMAND_BLOOD_OXYGEN:0}
 ```
 
-`app-id`/`app-key` 由云米在接入期间签发，并通过 `REHEALTH_VIOMI_APP_ID`/`REHEALTH_VIOMI_APP_KEY` 环境变量注入，源码中不保存密钥。`require-auth` 默认为 `true`；在云米签发真实凭据前进行本地集成时，可设置 `REHEALTH_VIOMI_REQUIRE_AUTH=false` 让上报通过，但数据仍会持久化到配置的 `user-id` 下。
+正式 Compose 通过只读 configtree 文件注入云米 App ID、App Key 与计划加密密钥。隔离的开发配置可关闭回调验签，所有者仍由绑定确定。`rehealth.viomi.user-id` 只作为云米出站请求的供应商账号回退值。
 
 ## 生产后续工作
 
-直接 JDBC 事务适合 MVP 试点，并非最终高并发拓扑。后续任务应在不改变 Android 批次契约的前提下，增加一套持久化队列/流、消费者批量写入器、压力测试、可观测性、分区/保留策略和死信处理。
+生产切流需完成签名对账、数据库与消息链路验收。具体门禁见[部署说明](../deploy/rehealth/README.md)。

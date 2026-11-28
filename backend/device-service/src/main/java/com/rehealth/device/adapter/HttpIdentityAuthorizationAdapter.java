@@ -9,8 +9,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
-import java.util.Map;
-
 public final class HttpIdentityAuthorizationAdapter implements IdentityAuthorizationPort {
     private final RestClient authorizationClient;
     private final RestClient readinessClient;
@@ -28,15 +26,27 @@ public final class HttpIdentityAuthorizationAdapter implements IdentityAuthoriza
 
     @Override
     public DeviceClaims authorize(String accessToken, String tenantId, String deviceId) {
+        return authorize("/authorize-device", accessToken, tenantId, deviceId);
+    }
+
+    @Override
+    public DeviceClaims authorizeRecent(String accessToken, String tenantId) {
+        return authorize("/authorize-recent", accessToken, tenantId, null);
+    }
+
+    private DeviceClaims authorize(String path, String accessToken, String tenantId, String deviceId) {
         try {
             AuthorizationResponse response = authorizationClient.post()
-                    .uri("/authorize-device")
+                    .uri(path)
                     .header("X-ReHealth-Service-Credential", credentialProvider.credential())
                     .header("X-Access-Token", accessToken)
-                    .body(Map.of("tenantId", tenantId, "deviceId", deviceId))
+                    .body(new AuthorizationRequest(tenantId, deviceId))
                     .retrieve()
                     .body(AuthorizationResponse.class);
-            if (response == null || !response.authorized()) {
+            if (response == null || !response.authorized()
+                    || response.userId() == null || response.userId().isBlank()
+                    || response.tenantId() == null || response.tenantId().isBlank()
+                    || (deviceId != null && !deviceId.equals(response.deviceId()))) {
                 throw unavailable();
             }
             return new DeviceClaims(response.userId(), response.tenantId(), response.deviceId());
@@ -61,6 +71,7 @@ public final class HttpIdentityAuthorizationAdapter implements IdentityAuthoriza
         try {
             return readinessClient.get()
                     .uri("")
+                    .header("X-ReHealth-Service-Credential", credentialProvider.credential())
                     .retrieve()
                     .toBodilessEntity()
                     .getStatusCode()
@@ -81,5 +92,8 @@ public final class HttpIdentityAuthorizationAdapter implements IdentityAuthoriza
             String tenantId,
             String deviceId
     ) {
+    }
+
+    private record AuthorizationRequest(String tenantId, String deviceId) {
     }
 }

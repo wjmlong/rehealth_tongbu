@@ -10,6 +10,10 @@ import java.time.ZoneId;
 public interface TelemetryReadPort {
     RecentTelemetryResponse recent(DeviceClaims claims, int limit);
 
+    default RecentTelemetryResponse recentWithPersonalHistory(DeviceClaims claims, int limit) {
+        return recent(claims, limit);
+    }
+
     /**
      * Aggregated health summary for one user inside one validated tenant.
      * Intended for trusted administrative callers only.

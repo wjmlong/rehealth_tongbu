@@ -4,30 +4,44 @@ import org.jeecg.modules.rehealth.config.ReHealthIngestProperties;
 import org.jeecg.modules.rehealth.ingest.HardwareIngestionPort;
 import org.jeecg.modules.rehealth.ingest.TelemetryBatchValidationResult;
 import org.jeecg.modules.rehealth.ingest.TelemetryBatchValidator;
+import org.jeecg.modules.rehealth.ingest.TelemetryAuthority;
+import org.jeecg.modules.rehealth.ingest.writer.HardwarePersistenceUnavailableException;
 import org.jeecg.modules.rehealth.ingest.writer.HardwareTelemetryWriter;
 import org.jeecg.modules.rehealth.ingest.writer.HardwareWriteResult;
 import org.jeecg.modules.rehealth.mobile.dto.TelemetryBatchRequestDto;
 import org.jeecg.modules.rehealth.mobile.dto.TelemetryBatchResponseDto;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 public class HardwareTelemetryIngestionService implements HardwareIngestionPort {
     private final TelemetryBatchValidator validator;
     private final HardwareTelemetryWriter telemetryWriter;
     private final ReHealthIngestProperties properties;
+    private final TelemetryAuthority authority;
 
     public HardwareTelemetryIngestionService(
             TelemetryBatchValidator validator,
             HardwareTelemetryWriter telemetryWriter,
             ReHealthIngestProperties properties
     ) {
+        this(validator, telemetryWriter, properties, null);
+    }
+
+    @Autowired
+    public HardwareTelemetryIngestionService(TelemetryBatchValidator validator, HardwareTelemetryWriter telemetryWriter,
+            ReHealthIngestProperties properties, TelemetryAuthority authority) {
         this.validator = validator;
         this.telemetryWriter = telemetryWriter;
         this.properties = properties;
+        this.authority = authority;
     }
 
     @Override
     public TelemetryBatchResponseDto acceptBatch(TelemetryBatchRequestDto request) {
+        if (authority != null && authority.timescale()) {
+            throw new HardwarePersistenceUnavailableException("legacy telemetry is read-only after cutover");
+        }
         TelemetryBatchValidationResult validation = validator.validate(request);
         if (!validation.valid) {
             return rejectedResponse(request, validation);

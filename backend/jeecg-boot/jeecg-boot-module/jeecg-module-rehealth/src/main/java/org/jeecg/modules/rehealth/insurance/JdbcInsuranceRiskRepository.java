@@ -1,6 +1,8 @@
 package org.jeecg.modules.rehealth.insurance;
 
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -29,6 +31,7 @@ public class JdbcInsuranceRiskRepository implements InsuranceRiskRepository {
                   AND account.del_flag = 0
                   AND tenant.status = 1
                   AND tenant.del_flag = 0
+                  /*policy-scope*/
                   AND (
                       EXISTS (
                           SELECT 1
@@ -48,8 +51,10 @@ public class JdbcInsuranceRiskRepository implements InsuranceRiskRepository {
                       FROM rehealth_insurance_user_assignment assignment
                       JOIN rehealth_insurance_enrollment enrollment
                           ON enrollment.id = assignment.enrollment_id
+                         AND enrollment.tenant_id = assignment.tenant_id
                       WHERE assignment.tenant_id = insurance_subject.tenant_id
                         AND enrollment.subject_ref = insurance_subject.subject_ref
+                        /*active-enrollment*/
                         AND assignment.status = 'active'
                         AND (
                             assignment.employee_id = ?
@@ -107,6 +112,7 @@ public class JdbcInsuranceRiskRepository implements InsuranceRiskRepository {
                       AND link.subject_ref = ts.subject_id
                       AND link.status = 'assigned'
                       AND candidate.status = 'active'
+                      /*current-policy*/
                     ORDER BY candidate.effective_on DESC, candidate.created_at DESC, candidate.id DESC
                     LIMIT 1
                 )
@@ -135,11 +141,52 @@ public class JdbcInsuranceRiskRepository implements InsuranceRiskRepository {
             """;
 
     private final JdbcTemplate jdbc;
+    private final String tenantAndRiskCte;
+    private final String subjectCte;
 
     public JdbcInsuranceRiskRepository(
             @Qualifier("rehealthSoftwareJdbcTemplate") JdbcTemplate jdbc
     ) {
+        this(jdbc, true, "development");
+    }
+
+    @Autowired
+    public JdbcInsuranceRiskRepository(
+            @Qualifier("rehealthSoftwareJdbcTemplate") JdbcTemplate jdbc,
+            @Value("${rehealth.insurance.tenant-membership-dev-scope-enabled:false}") boolean devScope,
+            @Value("${rehealth.runtime.mode:${REHEALTH_RUNTIME_MODE:development}}") String runtimeMode
+    ) {
         this.jdbc = jdbc;
+        String policyScope = devScope && "development".equalsIgnoreCase(runtimeMode) ? "" : """
+                  AND insurance_subject.consent_status = 'granted'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM rehealth_insurance_policy_link authorized_link
+                      JOIN rehealth_insurance_policy authorized_policy
+                        ON authorized_policy.tenant_id = authorized_link.tenant_id
+                       AND authorized_policy.policy_no = authorized_link.policy_no
+                      WHERE authorized_link.tenant_id = insurance_subject.tenant_id
+                        AND authorized_link.subject_ref = insurance_subject.subject_ref
+                        AND authorized_link.status = 'assigned'
+                        AND authorized_policy.status = 'active'
+                        AND (authorized_policy.effective_on IS NULL OR authorized_policy.effective_on <= CURRENT_DATE)
+                        AND (authorized_policy.expires_on IS NULL OR authorized_policy.expires_on >= CURRENT_DATE)
+                  )
+                """;
+        String activeEnrollment = policyScope.isEmpty() ? "" : """
+                AND enrollment.rehealth_user_id = insurance_subject.rehealth_user_id
+                AND enrollment.enrollment_status = 'active'
+                AND assignment.start_time <= CURRENT_TIMESTAMP
+                AND (assignment.end_time IS NULL OR assignment.end_time > CURRENT_TIMESTAMP)
+                """;
+        this.tenantAndRiskCte = TENANT_AND_RISK_CTE.replace("/*policy-scope*/", policyScope)
+                .replace("/*active-enrollment*/", activeEnrollment);
+        String currentPolicy = policyScope.isEmpty() ? "" : """
+                AND (candidate.effective_on IS NULL OR candidate.effective_on <= CURRENT_DATE)
+                AND (candidate.expires_on IS NULL OR candidate.expires_on >= CURRENT_DATE)
+                """;
+        this.subjectCte = SUBJECT_CTE.replace("/*policy-scope*/", policyScope)
+                .replace("/*active-enrollment*/", activeEnrollment).replace("/*current-policy*/", currentPolicy);
     }
 
     @Override
@@ -159,7 +206,7 @@ public class JdbcInsuranceRiskRepository implements InsuranceRiskRepository {
     }
 
     private DashboardSnapshot dashboardScoped(int tenantId, InsuranceAssignmentScope scope) {
-        String sql = TENANT_AND_RISK_CTE + """
+        String sql = tenantAndRiskCte + """
                 SELECT COUNT(*) AS total_insured,
                        COALESCE(SUM(CASE
                            WHEN r.evaluated_at IS NOT NULL AND r.is_mock = 0 THEN 1 ELSE 0
@@ -249,7 +296,7 @@ public class JdbcInsuranceRiskRepository implements InsuranceRiskRepository {
                   AND (? IS NULL OR profile.age >= ?)
                   AND (? IS NULL OR profile.age <= ?)
                 """;
-        String countSql = SUBJECT_CTE + "SELECT COUNT(*) " + SUBJECT_FROM + filters;
+        String countSql = subjectCte + "SELECT COUNT(*) " + SUBJECT_FROM + filters;
         Long total = jdbc.queryForObject(
                 countSql,
                 Long.class,
@@ -266,7 +313,7 @@ public class JdbcInsuranceRiskRepository implements InsuranceRiskRepository {
                         maxAge)
         );
 
-        String pageSql = SUBJECT_CTE + """
+        String pageSql = subjectCte + """
                 SELECT ts.subject_id, profile.name, profile.age, profile.gender, profile.bmi,
                        policy.product_name, policy.channel_name,
                        r.is_mock AS risk_is_mock, r.risk_score, r.risk_level, r.model_version,
@@ -314,14 +361,14 @@ public class JdbcInsuranceRiskRepository implements InsuranceRiskRepository {
 
     @Override
     public FilterOptions filterOptions(int tenantId, InsuranceAssignmentScope scope) {
-        List<String> channels = jdbc.query(SUBJECT_CTE + """
+        List<String> channels = jdbc.query(subjectCte + """
                 SELECT DISTINCT TRIM(policy.channel_name) AS channel_name
                 """ + SUBJECT_FROM + """
                 WHERE policy.channel_name IS NOT NULL AND TRIM(policy.channel_name) <> ''
                 ORDER BY channel_name
                 """, (resultSet, rowNum) -> resultSet.getString("channel_name"),
                 scopeArgs(tenantId, scope));
-        return jdbc.queryForObject(SUBJECT_CTE + """
+        return jdbc.queryForObject(subjectCte + """
                 SELECT MIN(profile.age) AS min_age, MAX(profile.age) AS max_age
                 """ + SUBJECT_FROM,
                 (resultSet, rowNum) -> new FilterOptions(
@@ -352,7 +399,7 @@ public class JdbcInsuranceRiskRepository implements InsuranceRiskRepository {
     }
 
     private Optional<SubjectSnapshot> subjectScoped(int tenantId, InsuranceAssignmentScope scope, String subjectId) {
-        String sql = SUBJECT_CTE + """
+        String sql = subjectCte + """
                 SELECT ts.subject_id, profile.name, profile.age, profile.gender, profile.bmi,
                        policy.product_name, policy.channel_name,
                        r.is_mock AS risk_is_mock, r.risk_score, r.risk_level, r.model_version,

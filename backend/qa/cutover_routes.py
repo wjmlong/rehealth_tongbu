@@ -62,6 +62,14 @@ def device_routes(routes: list[dict[str, object]]) -> list[dict[str, object]]:
                 "name": "RemoveRequestHeader",
                 "args": {"name": "X-ReHealth-Tenant-Id"},
             },
+            {
+                "name": "RemoveRequestHeader",
+                "args": {"name": "X-ReHealth-Device-Id"},
+            },
+            {
+                "name": "RemoveRequestHeader",
+                "args": {"name": "X-ReHealth-Service-Credential"},
+            },
         ],
         "uri": "lb://rehealth-device-service",
     }

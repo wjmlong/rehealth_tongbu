@@ -20,9 +20,17 @@ services:
       - "127.0.0.1:6379:6379"
 
   nacos:
+    environment:
+      REHEALTH_RUNTIME_MODE: development
+      NACOS_AUTH_ENABLE: "false"
     ports:
       - "127.0.0.1:8848:8848"
       - "127.0.0.1:9848:9848"
+
+  nacos-seed:
+    environment:
+      REHEALTH_RUNTIME_MODE: development
+      NACOS_AUTH_ENABLE: "false"
 
   grafana:
     ports:

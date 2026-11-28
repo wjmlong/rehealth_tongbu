@@ -1,6 +1,8 @@
 package com.rehealth.device.application;
 
 import com.rehealth.device.config.ServiceCredentialProvider;
+import com.rehealth.contracts.telemetry.v1.RecentTelemetryResponse;
+import com.rehealth.device.domain.DeviceClaims;
 import com.rehealth.device.port.TelemetryReadPort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -25,12 +27,12 @@ public class InternalOperationsService {
     }
 
     public Map<String, String> status(String suppliedCredential) {
-        validateCredential(suppliedCredential);
+        requireCredential(suppliedCredential);
         return Map.of("service", "device-service", "persistence", "PORT");
     }
 
     public UserHealthSummary userHealth(String suppliedCredential, String tenantId, String userId) {
-        validateCredential(suppliedCredential);
+        requireCredential(suppliedCredential);
         if (tenantId == null || tenantId.isBlank()) {
             throw new DeviceRequestException(HttpStatus.BAD_REQUEST, "TENANT_ID_REQUIRED");
         }
@@ -40,13 +42,22 @@ public class InternalOperationsService {
         return telemetryReader.healthSummaryForUser(tenantId, userId);
     }
 
+    public RecentTelemetryResponse insuranceRecent(String credential, String tenantId, String userId, int limit) {
+        requireCredential(credential);
+        if (tenantId == null || !tenantId.matches("[1-9][0-9]*") || userId == null || userId.isBlank()
+                || limit < 1 || limit > 500) {
+            throw new DeviceRequestException(HttpStatus.BAD_REQUEST, "INVALID_RECENT_SCOPE");
+        }
+        return telemetryReader.recentWithPersonalHistory(new DeviceClaims(userId, tenantId, null), limit);
+    }
+
     public InterventionTelemetryContext interventionContext(
             String suppliedCredential,
             String tenantId,
             String userId,
             String timeZone
     ) {
-        validateCredential(suppliedCredential);
+        requireCredential(suppliedCredential);
         if (tenantId == null || tenantId.isBlank()) {
             throw new DeviceRequestException(HttpStatus.BAD_REQUEST, "TENANT_ID_REQUIRED");
         }
@@ -63,7 +74,7 @@ public class InternalOperationsService {
         }
     }
 
-    private void validateCredential(String suppliedCredential) {
+    public void requireCredential(String suppliedCredential) {
         byte[] expected = credentialProvider.credential().getBytes(StandardCharsets.UTF_8);
         byte[] supplied = suppliedCredential == null
                 ? new byte[0]
@@ -72,4 +83,5 @@ public class InternalOperationsService {
             throw new DeviceRequestException(HttpStatus.FORBIDDEN, "SERVICE_CREDENTIAL_REJECTED");
         }
     }
+
 }

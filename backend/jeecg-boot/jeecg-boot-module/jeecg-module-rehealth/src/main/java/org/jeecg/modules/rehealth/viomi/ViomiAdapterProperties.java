@@ -28,9 +28,6 @@ public class ViomiAdapterProperties {
     @Value("${rehealth.viomi.user-id:viomi-gateway}")
     private String userId;
 
-    @Value("${rehealth.viomi.source:viomi}")
-    private String source;
-
     @Value("${rehealth.viomi.base-url:https://openapi.miwitracker.com}")
     private String baseUrl;
 
@@ -70,10 +67,6 @@ public class ViomiAdapterProperties {
 
     public String getUserId() {
         return userId;
-    }
-
-    public String getSource() {
-        return source;
     }
 
     public String getBaseUrl() {

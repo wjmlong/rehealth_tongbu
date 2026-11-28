@@ -6,6 +6,10 @@ import com.rehealth.contracts.telemetry.v1.TelemetryValidationResult;
 import com.rehealth.device.domain.DeviceClaims;
 
 public interface TelemetryWritePort {
+    default TelemetryBatchResponse writeViomi(DeviceClaims claims, TelemetryBatchRequest request,
+                                               TelemetryValidationResult validation) {
+        return write(claims, request, validation);
+    }
     TelemetryBatchResponse write(
             DeviceClaims claims,
             TelemetryBatchRequest request,

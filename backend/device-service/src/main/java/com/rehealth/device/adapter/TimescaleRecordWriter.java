@@ -26,10 +26,11 @@ final class TimescaleRecordWriter {
             UUID batchId,
             DeviceClaims claims,
             TelemetryBatchRequest request,
-            Instant receivedAt
+            Instant receivedAt,
+            boolean viomi
     ) {
-        writeMeasurements(batchId, claims, request);
-        writeSleep(batchId, claims, request);
+        writeMeasurements(batchId, claims, request, viomi);
+        writeSleep(batchId, claims, request, viomi);
         writeActivities(batchId, claims, request);
         writeDiet(batchId, claims, request);
         return writeQualityEvents(batchId, claims, request, receivedAt);
@@ -38,19 +39,31 @@ final class TimescaleRecordWriter {
     private void writeMeasurements(
             UUID batchId,
             DeviceClaims claims,
-            TelemetryBatchRequest request
+            TelemetryBatchRequest request,
+            boolean viomi
     ) {
         List<MeasurementRecord> measurements =
                 request.measurements == null ? List.of() : request.measurements;
         for (int index = 0; index < measurements.size(); index++) {
             MeasurementRecord record = measurements.get(index);
+            if (viomi && Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM hardware_measurement
+                        WHERE tenant_id = 'legacy' AND user_id = ? AND device_id = ?
+                          AND source_record_id = ? AND observed_at = ? AND metric_type = ?)
+                    """, Boolean.class, claims.userId(), claims.deviceId(), record.id,
+                    payloads.timestamp(record.measuredAt), record.metricType))) {
+                continue;
+            }
             jdbc.update("""
                             INSERT INTO hardware_measurement (
                               id, upload_batch_id, tenant_id, user_id, device_id,
                               source_record_id, metric_type, observed_at, primary_value,
                               secondary_value, unit, quality_code, source
                             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
+                            """ + (viomi ? """
+                            ON CONFLICT (tenant_id, user_id, device_id, observed_at, metric_type, source_record_id)
+                            DO NOTHING
+                            """ : ""),
                     UUID.randomUUID(), batchId, claims.tenantId(), claims.userId(), claims.deviceId(),
                     payloads.sourceId(record.id, request.batchId, "measurement", index), record.metricType,
                     payloads.timestamp(record.measuredAt), record.primaryValue, record.secondaryValue,
@@ -58,11 +71,19 @@ final class TimescaleRecordWriter {
         }
     }
 
-    private void writeSleep(UUID batchId, DeviceClaims claims, TelemetryBatchRequest request) {
+    private void writeSleep(UUID batchId, DeviceClaims claims, TelemetryBatchRequest request, boolean viomi) {
         List<SleepSessionRecord> sleepSessions =
                 request.sleepSessions == null ? List.of() : request.sleepSessions;
         for (int index = 0; index < sleepSessions.size(); index++) {
             SleepSessionRecord record = sleepSessions.get(index);
+            if (viomi && Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM hardware_sleep_session
+                        WHERE tenant_id = 'legacy' AND user_id = ? AND device_id = ?
+                          AND source_record_id = ? AND started_at = ?)
+                    """, Boolean.class, claims.userId(), claims.deviceId(), record.id,
+                    payloads.timestamp(record.startedAt)))) {
+                continue;
+            }
             jdbc.update("""
                             INSERT INTO hardware_sleep_session (
                               id, upload_batch_id, tenant_id, user_id, device_id,
@@ -70,7 +91,9 @@ final class TimescaleRecordWriter {
                               light_minutes, awake_minutes, rem_minutes,
                               interruption_minutes, source
                             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
+                            """ + (viomi ? """
+                            ON CONFLICT (tenant_id, user_id, device_id, started_at, source_record_id) DO NOTHING
+                            """ : ""),
                     UUID.randomUUID(), batchId, claims.tenantId(), claims.userId(), claims.deviceId(),
                     payloads.sourceId(record.id, request.batchId, "sleep", index),
                     payloads.timestamp(record.startedAt), payloads.timestamp(record.endedAt),
@@ -144,6 +167,7 @@ final class TimescaleRecordWriter {
                 request.measurements == null ? List.of() : request.measurements;
         for (int index = 0; index < measurements.size(); index++) {
             MeasurementRecord record = measurements.get(index);
+
             if (record.qualityCode == null || record.qualityCode.isBlank()) {
                 continue;
             }

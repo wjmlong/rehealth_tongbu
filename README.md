@@ -24,8 +24,9 @@ ReHealth 是面向可穿戴设备和健康干预场景的软硬件一体化系�
   -> 用户反馈与风险趋势
 ```
 
-云米 S8/S9/GS20/GS17/A67/K9L 使用独立云端拉取链路：App 以 IMEI 绑定，JeecgBoot
-持有厂商凭据并先将心率、血氧、血压持久化到硬件库，再返回 App 写入 Room。首次绑定
+云米 S8/S9/GS20/GS17/A67/K9L 使用云端拉取链路。App 以 IMEI 绑定，JeecgBoot
+负责厂商认证与绑定归属，先将心率、血氧、血压持久化再返回 App 写入 Room。厂商上报
+与拉取共用遥测契约，签名切流后经 Device Service 写 TimescaleDB 和 Outbox。首次绑定
 回填最多 31 天，后续增量同步；Room v15 隔离测量，Room v16 将相同的登录用户/设备归属扩展到睡眠、活动和信号/ECG，Room v17 增加按登录用户隔离的 PIAS 展示缓存，Room v18 将保险干预反馈队列按登录用户、保险租户、计划绑定和计划项隔离，Room v19 再为版本化机构计划反馈增加稳定 `occurrence_id`；旧的无归属行保留但不向其他账号展示。
 
 Android 按 `productCode` 选择单一有效 Provider，Release 只注册 HBand 和 Viomi Cloud；

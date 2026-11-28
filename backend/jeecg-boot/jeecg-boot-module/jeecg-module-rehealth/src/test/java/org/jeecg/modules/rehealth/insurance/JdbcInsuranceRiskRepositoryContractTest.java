@@ -49,6 +49,26 @@ class JdbcInsuranceRiskRepositoryContractTest {
     }
 
     @Test
+    void protectedRuntimeRequiresActivePolicyConsentAndTenantForTheSharedQuery() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        String subjectRef = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+        JdbcInsuranceRiskRepository repository = new JdbcInsuranceRiskRepository(jdbc, false, "production");
+        repository.subject(1000, subjectRef);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(),
+                ArgumentMatchers.<RowMapper<InsuranceRiskRepository.SubjectSnapshot>>any(),
+                eq(1000), isNull(), isNull(), isNull(), isNull(), eq(subjectRef));
+        String query = sql.getValue();
+        assertTrue(query.contains("insurance_subject.consent_status = 'granted'"));
+        assertTrue(query.contains("authorized_link.tenant_id = insurance_subject.tenant_id"));
+        assertTrue(query.contains("authorized_policy.tenant_id = authorized_link.tenant_id"));
+        assertTrue(query.contains("authorized_link.status = 'assigned'"));
+        assertTrue(query.contains("authorized_policy.status = 'active'"));
+        assertTrue(query.contains("enrollment.tenant_id = assignment.tenant_id"));
+    }
+
+    @Test
     void teamScopeExtendsOwnershipToSharedDepartmentsInsideTheSql() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         String subjectRef = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";

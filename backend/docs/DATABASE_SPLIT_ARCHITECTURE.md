@@ -15,7 +15,7 @@ ReHealth 后端需要两个数据库所有权域：
 
 Android 绝不直接写入任一数据库。Android 先在本地持久化，再通过后端 API 上传。model-service 绝不拥有 JeecgBoot 数据库。
 
-当前实现更新（2026-07-31）：`software_db` 仍使用 Jeecg/MySQL，而 `hardware_db` 权威已完成向 Device Service/TimescaleDB 的迁移。下文早期 Jeecg 双数据源/MySQL 内容是历史 MVP 设计背景，不是当前有效写入路径。TimescaleDB V4 新增 `hardware_diet_record` Hypertable；其他服务通过 Device Service API 使用按租户/用户限定的摘要，不直接执行 SQL 或跨库关联。
+Jeecg/MySQL 管理 `software_db`。遥测权威由当前部署的签核切流记录确定：切流前使用独立的 MySQL 硬件库，切流后使用 Device Service/TimescaleDB。TimescaleDB V4 新增 `hardware_diet_record` Hypertable；其他服务通过 Device Service API 使用按租户/用户限定的摘要，不直接执行 SQL 或跨库关联。
 
 ## 数据库职责
 

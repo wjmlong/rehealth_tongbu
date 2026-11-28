@@ -28,6 +28,8 @@
 	</parent>
 
 	<properties>
+        <!-- Standalone SpringCloud builds still resolve the local Nacos data ID fallback. -->
+        <profile.name>dev</profile.name>
 		<jeecgboot.version>3.9.2</jeecgboot.version>
 		<!-- JDK版本支持17、21、24、25 -->
 		<java.version>17</java.version>
@@ -88,6 +90,7 @@
 	</properties>
 
 	<modules>
+        <module>rehealth-cutover-contract</module>
         <module>jeecg-boot-base-core</module>
         <module>jeecg-module-system</module>
 		<module>jeecg-boot-module</module>

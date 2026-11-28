@@ -87,6 +87,20 @@ class InternalIdentityAndDeviceAuthorizationIT {
     }
 
     @Test
+    void recentUsesTheSessionAndPersonalPartitionWithoutADeviceHeader() {
+        InternalDeviceAuthorizationRequestDto request = new InternalDeviceAuthorizationRequestDto();
+        var response = controller.authorizeRecent(SERVICE_CREDENTIAL, VALID_TOKEN, null, null, null, request);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("user-owner", response.getBody().userId);
+        assertEquals("0", response.getBody().tenantId);
+        assertEquals(HttpStatus.FORBIDDEN, controller.authorizeRecent(
+                SERVICE_CREDENTIAL, VALID_TOKEN, null, null, "ring-other-user", request).getStatusCode());
+        request.tenantId = "tenant-other";
+        assertEquals(HttpStatus.FORBIDDEN, controller.authorizeRecent(
+                SERVICE_CREDENTIAL, VALID_TOKEN, null, null, null, request).getStatusCode());
+    }
+
+    @Test
     void authorizesAuthenticatedOwnerForActiveBinding() {
         runCase("valid");
         ResponseEntity<InternalDeviceAuthorizationResponseDto> response = authorize(
