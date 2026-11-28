@@ -39,7 +39,8 @@ public class ViomiTelemetryPersistence {
             batch.userId = owner;
             receipt = legacy.acceptBatch(batch);
         }
-        if (receipt == null || !receipt.accepted || !receipt.persisted) {
+        if (receipt == null || !receipt.accepted || !receipt.persisted
+                || receipt.receiptId == null || receipt.receiptId.isBlank()) {
             throw new HardwarePersistenceUnavailableException("Viomi telemetry was not durably persisted");
         }
         return receipt;

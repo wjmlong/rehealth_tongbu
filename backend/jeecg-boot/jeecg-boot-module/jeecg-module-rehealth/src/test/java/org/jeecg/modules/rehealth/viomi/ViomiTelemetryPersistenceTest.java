@@ -28,6 +28,7 @@ class ViomiTelemetryPersistenceTest {
         var batch = batch();
         var receipt = new TelemetryBatchResponseDto();
         receipt.accepted = receipt.persisted = true;
+        receipt.receiptId = "fixture-receipt";
         when(bindings.activeViomiOwners(batch.deviceId)).thenReturn(List.of("bound-user"));
         when(authority.timescale()).thenReturn(true);
         when(device.writeViomi("bound-user", batch)).thenReturn(receipt, receipt, null);
@@ -36,6 +37,20 @@ class ViomiTelemetryPersistenceTest {
         assertNull(batch.userId);
         assertThrows(HardwarePersistenceUnavailableException.class, () -> persistence.write(null, batch));
         verifyNoInteractions(legacy);
+    }
+
+    @Test
+    void legacyAuthorityRequiresACommittedReceiptAndUsesTheBoundOwner() {
+        var batch = batch();
+        when(bindings.activeViomiOwners(batch.deviceId)).thenReturn(List.of("bound-user"));
+        var receipt = new TelemetryBatchResponseDto();
+        receipt.accepted = receipt.persisted = true;
+        when(legacy.acceptBatch(batch)).thenReturn(receipt);
+        assertThrows(HardwarePersistenceUnavailableException.class, () -> persistence.write(null, batch));
+        receipt.receiptId = "fixture-receipt";
+        assertSame(receipt, persistence.write("bound-user", batch));
+        org.junit.jupiter.api.Assertions.assertEquals("bound-user", batch.userId);
+        verifyNoInteractions(device);
     }
 
     @Test
