@@ -113,7 +113,7 @@ function buildRehealthTasks(nowIso) {
       archived: false,
       title: '2026-11-27 全栈静态审计与跨库契约/算法/鉴权加固（7+1 Commits）',
       body:
-        '• 仓库基线：rehealth_tongbu 本地 main 含 7 个未推送提交（53926a9, f8f550c, 3550a55, 4e36452, 35d93a0, 4fa67c3, 61134eb）；独立仓 RehealthCore_website 本地 main 含 1 个未推送提交（0a488a6）。\n' +
+        '• 仓库基线：rehealth_tongbu 已推送至交棒分支 handoff/win-to-mac-20261128（含 53926a9, f8f550c, 3550a55, 4e36452, 35d93a0, 4fa67c3, 61134eb 及交棒文档/脚本，origin/main 992cafab 保持未动）；独立仓 RehealthCore_website 已推送至 handoff/win-to-mac-20261128（含 0a488a6 与 f1e4c7e，origin/main 1728bd0 保持未动）。\n' +
         '• 核心加固：BLE 前台恢复与 30 天增量分页；注册/绑定手机正则与 401 统一清会话；total_sleep_minutes 贯通 Room v20→TimescaleDB V5→MySQL V2→OpenAPI；V20260827_1 保险表主键/字符集加固；model-service 直连 CatBoost cat_cols 原生 SHAP 与 sync_local_artifacts.py；Android 全页面按账号隔离与 CVD-16 百分比规范；官网 predict_real/auth/RWE/PSM/BFF 校验修复。\n' +
         '• 静态/单测验证：validate_contracts.py 77 accepted；model-service pytest 78 passed/1 skipped；RehealthCore_website pytest 133 passed；contracts/telemetry 10 passed；device-service 18 passed；jeecg-module-rehealth 280+17+28 passed；Android 345 unit tests passed。',
       owner: 'wjmlong_win',
@@ -122,7 +122,7 @@ function buildRehealthTasks(nowIso) {
       pipeline: 'submit-review',
       agent: 'Antigravity',
       customPrompt: '',
-      branch: 'main',
+      branch: 'handoff/win-to-mac-20261128',
       prUrl: '',
       comments: []
     },
@@ -142,7 +142,7 @@ function buildRehealthTasks(nowIso) {
       pipeline: 'submit-review',
       agent: 'Antigravity',
       customPrompt: '',
-      branch: 'main',
+      branch: 'handoff/win-to-mac-20261128',
       prUrl: '',
       comments: []
     },
@@ -155,7 +155,10 @@ function buildRehealthTasks(nowIso) {
       title: 'Win→Mac 接力 · 在 Mac 常驻服务器部署后端全栈 + 初始化测试库 + 打通 18080 真机闭环',
       body:
         '• 架构决策与持久化定位：2C2G ECS（47.80.30.228）无法承载约 4–6 GB RAM 的全套后端栈，故由本机 Mac（wjmlong_mac）充当 ReHealth 常驻后端服务器（4 容器 + 4 原生服务 + 可选 BFF:8090），ECS 仅保留 Nginx 443 -> 127.0.0.1:18080 SSH 反向隧道转发至 Mac:8080；双仓固定存放于 ~/Projects/rehealth_tongbu 与 ~/Projects/RehealthCore_website（严禁放在 .gemini/antigravity/scratch 等临时目录）。\n' +
-        '• 接力背景：Windows 交棒机（wjmlong_win，2026-11-27）已完成 7+1+handoff 本地 commits 全栈审计加固与 OnePlus 10T Room 17→20 + 游客模式真机回归（详见 docs/跨机接力与山子看板协作指南.md）；Mac 接棒机使用原生 POSIX Bash (.sh) 拉起全栈并打通真机联网闭环。\n' +
+        '• 接力分支与克隆命令：双仓均已推送交棒分支 handoff/win-to-mac-20261128（origin/main 992cafab / 1728bd0 刻意保持未动以保护既有基线）。首次克隆请执行：\n' +
+        '  cd ~/Projects && git clone -b handoff/win-to-mac-20261128 https://github.com/wjmlong/rehealth_tongbu.git && git clone -b handoff/win-to-mac-20261128 https://github.com/RehealthAI/RehealthCore_website.git\n' +
+        '  （若 Mac 此前已克隆过 main，在双仓分别执行 git fetch origin && git checkout -B handoff/win-to-mac-20261128 origin/handoff/win-to-mac-20261128）。\n' +
+        '• 接力背景：Windows 交棒机（wjmlong_win，2026-11-27）已完成 7+1+handoff commits 全栈审计加固与 OnePlus 10T Room 17→20 + 游客模式真机回归（详见 docs/跨机接力与山子看板协作指南.md）；Mac 接棒机使用原生 POSIX Bash (.sh) 拉起全栈并打通真机联网闭环。\n' +
         '• Mac 标准拉起顺序（全部使用 .sh，严禁使用 .ps1）：\n' +
         '  1) 初始化 .env 与 17 个 secrets 文件并检查工具链：bash backend/deploy/rehealth/bootstrap-mac-env.sh（如需 AI 健康问答，将 DeepSeek Key 单行写入 secrets/provider_credential）；\n' +
         '  2) 启动 Docker 4 个核心基础设施容器（含 kafka-init）：docker compose --env-file backend/deploy/rehealth/.env -f backend/deploy/rehealth/docker-compose.yml -f backend/deploy/rehealth/docker-compose.local-infra.yml --profile development up -d software-db hardware-db redis kafka kafka-init（按需追加 nacos prometheus grafana；Apple Silicon 保持 Docker Desktop Rosetta/x86_64 模拟开启，Intel Mac 原生运行）；\n' +
@@ -170,15 +173,19 @@ function buildRehealthTasks(nowIso) {
       pipeline: 'handoff',
       agent: 'Antigravity',
       customPrompt:
-        '请先完整阅读 docs/跨机接力与山子看板协作指南.md（继承 Windows 端全部查漏上下文、真机调试结论与架构决策）；确认双仓位于持久化服务器目录 ~/Projects/rehealth_tongbu 与 ~/Projects/RehealthCore_website（严禁放在 .gemini/antigravity/scratch 等临时目录）；本机 Mac 充当 ReHealth 常驻后端服务器，2C2G ECS（47.80.30.228）仅保留 Nginx 443 -> 18080 SSH 反向隧道转发至 Mac:8080。\n\n' +
+        '请先完整阅读 docs/跨机接力与山子看板协作指南.md（继承 Windows 端全部查漏上下文、真机调试结论与架构决策）；确认双仓位于持久化服务器目录 ~/Projects/rehealth_tongbu 与 ~/Projects/RehealthCore_website（严禁放在 .gemini/antigravity/scratch 等临时目录）；本机 Mac 充当 ReHealth 常驻后端服务器，2C2G ECS（47.80.30.228）仅保留 Nginx 443 -> 18080 SSH 反向隧道转发至 Mac:8080。\n' +
+        '注意：origin/main（992cafab / 1728bd0）刻意保持未动以保护既有基线，本次交棒统一使用分支 handoff/win-to-mac-20261128。\n\n' +
         '请严格按以下顺序只读检查并执行（严禁把任何密码/API Key/PEM 内容输出到日志或文档，严禁运行 .ps1）：\n' +
-        '1. 确认 ~/Projects/rehealth_tongbu 已包含 53926a9..61134eb 及 Mac 接力脚本/指南提交（~/Projects/RehealthCore_website 已包含 0a488a6 与 scripts/start-local-api.sh），运行 bash backend/deploy/rehealth/bootstrap-mac-env.sh 生成 .env 与 17 个 secrets/* 占位并核对 docker/java>=17/mvn/python3/lsof；\n' +
+        '1. 在 ~/Projects/ 克隆或切换到交棒分支 handoff/win-to-mac-20261128：\n' +
+        '   - 首次克隆：mkdir -p ~/Projects && cd ~/Projects && git clone -b handoff/win-to-mac-20261128 https://github.com/wjmlong/rehealth_tongbu.git && git clone -b handoff/win-to-mac-20261128 https://github.com/RehealthAI/RehealthCore_website.git\n' +
+        '   - 若此前已克隆过 main，则在双仓分别执行：git fetch origin && git checkout -B handoff/win-to-mac-20261128 origin/handoff/win-to-mac-20261128\n' +
+        '   - 确认 ~/Projects/rehealth_tongbu 已包含 53926a9..61134eb 及 a8f51d1/54e5686/f78784b 与交棒分支指南对齐提交（~/Projects/RehealthCore_website 已包含 0a488a6 与 f1e4c7e scripts/start-local-api.sh），随后运行 bash backend/deploy/rehealth/bootstrap-mac-env.sh 生成 .env 与 17 个 secrets/* 占位并核对 docker/java>=17/mvn/python3/lsof；\n' +
         '2. 运行 docker compose --env-file backend/deploy/rehealth/.env -f backend/deploy/rehealth/docker-compose.yml -f backend/deploy/rehealth/docker-compose.local-infra.yml --profile development up -d software-db hardware-db redis kafka kafka-init（Apple Silicon 确保 Rosetta/模拟开启）；\n' +
         '3. 运行 bash backend/deploy/rehealth/init-mac-databases.sh 初始化全新 MySQL 卷（01_schema → 03_init_data → QA 种子 local_app_9101_02 / local_insurance_manager_01 密码 123456 → V20260821_1..V20260827_1 + hardware V2），确认 TimescaleDB 随 device-service 自动跑完 Flyway V1..V5；\n' +
         '4. 运行 python3 model-service/scripts/sync_local_artifacts.py --source ~/Projects/RehealthCore_website/backend/models 校验并同步 4 个模型制品；\n' +
         '5. 用 mvn -DskipTests package 构建最新 jeecg-system-cloud-start-3.9.2.jar 与 device-service.jar 后执行 bash backend/deploy/rehealth/start-local-apps.sh，检查 .local-runtime/*.out.log 与端口 8000/8010/8080/8091；\n' +
         '6. 执行 bash tools/dev-tunnel/start_tunnel.sh ~/.ssh/rehealth.pem（配合 caffeinate -dims 防休眠），验证 https://rehealth.youngjimmy.store/jeecg-boot/ 返回 200，随后用真机登录 local_app_9101_02 / 123456 按指南 §1.5 清单复测上传、真实 CVD-16 评估、PIAS 归因与干预反馈。',
-      branch: 'main',
+      branch: 'handoff/win-to-mac-20261128',
       prUrl: '',
       comments: [
         {
@@ -187,7 +194,7 @@ function buildRehealthTasks(nowIso) {
           color: '#8b5a3c',
           tag: '请求接力',
           text:
-            '【Win→Mac 常驻后端交棒说明】Windows 端已完成 6 域全栈审计加固、OnePlus 10T（1334da01）Room 17→20 + 游客模式真机回归（APK SHA-256 7BE78D52...）与全部 Mac 原生 .sh 脚本。请在 Mac 持久化目录 ~/Projects/rehealth_tongbu 与 ~/Projects/RehealthCore_website（严禁放入 scratch 临时目录）拉起全套常驻后端，ECS（47.80.30.228）仅保留 443->18080 SSH 反向隧道。请先完整阅读 docs/跨机接力与山子看板协作指南.md，再按 bootstrap-mac-env.sh -> Docker 4 容器 -> init-mac-databases.sh -> sync_local_artifacts.py --source ~/Projects/RehealthCore_website/backend/models -> Maven package -> start-local-apps.sh -> start_tunnel.sh 拉起全栈，用 QA 账号 local_app_9101_02 / 123456 走通 §1.5 真机闭环。',
+            '【Win→Mac 常驻后端交棒说明】Windows 端已完成 6 域全栈审计加固、OnePlus 10T（1334da01）Room 17→20 + 游客模式真机回归（APK SHA-256 7BE78D52...）与全部 Mac 原生 .sh 脚本，并已推送至双仓交棒分支 handoff/win-to-mac-20261128（origin/main 992cafab / 1728bd0 保持未动）。请在 Mac 持久化目录 ~/Projects/rehealth_tongbu 与 ~/Projects/RehealthCore_website（严禁放入 scratch 临时目录）克隆或切到 handoff/win-to-mac-20261128 并拉起全套常驻后端，ECS（47.80.30.228）仅保留 443->18080 SSH 反向隧道。请先完整阅读 docs/跨机接力与山子看板协作指南.md，再按 bootstrap-mac-env.sh -> Docker 4 容器 -> init-mac-databases.sh -> sync_local_artifacts.py --source ~/Projects/RehealthCore_website/backend/models -> Maven package -> start-local-apps.sh -> start_tunnel.sh 拉起全栈，用 QA 账号 local_app_9101_02 / 123456 走通 §1.5 真机闭环。',
           createdAt: nowIso
         }
       ]
@@ -209,11 +216,11 @@ function buildRehealthTasks(nowIso) {
       pipeline: 'handoff',
       agent: 'Antigravity',
       customPrompt:
-        '你正在接力执行 ReHealth 卡片 RH-4：HBand MT116 真机 QA 与 DataScreen 未连接文案优化。\n' +
+        '你正在接力执行 ReHealth 卡片 RH-4：HBand MT116 真机 QA 与 DataScreen 未连接文案优化（基于 ~/Projects/rehealth_tongbu 的 handoff/win-to-mac-20261128 分支）。\n' +
         '1. 先阅读 Android-apk/docs/wearable/HBAND_DEVICE_QA.md 与 Android-apk/app/src/main/java/com/rehealth/genie/ui/DataScreen.kt（约 L605-623、L1145-1167）；\n' +
         '2. 将 DataScreen 未连接状态下容易误导用户的「未支持」文案区分为「连接后可用」（已连接但设备未报告该能力时保持「未支持」），并补齐单测与 testDebugUnitTest；\n' +
         '3. 配合连接真机与物理 MT116，按 HBAND_DEVICE_QA.md 执行蓝牙扫描、绑定、锁屏前台常驻采集与离线队列冲刷验证，记录脱敏证据后更新 HBAND_DEVICE_QA.md 与 STATUS.md。',
-      branch: 'main',
+      branch: 'handoff/win-to-mac-20261128',
       prUrl: '',
       comments: []
     },
