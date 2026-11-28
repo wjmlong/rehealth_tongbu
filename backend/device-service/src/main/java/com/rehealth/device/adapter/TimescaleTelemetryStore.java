@@ -50,9 +50,20 @@ public class TimescaleTelemetryStore implements TelemetryWritePort {
             TelemetryBatchRequest request,
             TelemetryValidationResult validation
     ) {
+        return write(claims, request, validation, false);
+    }
+
+    @Override
+    public TelemetryBatchResponse writeViomi(DeviceClaims claims, TelemetryBatchRequest request,
+                                              TelemetryValidationResult validation) {
+        return write(claims, request, validation, true);
+    }
+
+    private TelemetryBatchResponse write(DeviceClaims claims, TelemetryBatchRequest request,
+                                         TelemetryValidationResult validation, boolean viomi) {
         try {
             TelemetryBatchResponse response =
-                    transactions.execute(status -> writeTransaction(claims, request, validation));
+                    transactions.execute(status -> writeTransaction(claims, request, validation, viomi));
             if (response == null) {
                 throw unavailable();
             }
@@ -94,10 +105,23 @@ public class TimescaleTelemetryStore implements TelemetryWritePort {
     private TelemetryBatchResponse writeTransaction(
             DeviceClaims claims,
             TelemetryBatchRequest request,
-            TelemetryValidationResult validation
+            TelemetryValidationResult validation,
+            boolean viomi
     ) {
         batches.lock(claims, request.batchId);
         StoredTelemetryBatch replay = batches.findReplay(claims, request.batchId);
+        if (replay == null && viomi && "0".equals(claims.tenantId())) {
+            // The migration preserves pre-cutover receipts under the reserved legacy tenant.
+            var imported = batches.findReplay(new DeviceClaims(claims.userId(), "legacy", claims.deviceId()), request.batchId);
+            if (imported != null) {
+                var result = response(request.batchId, imported.receiptId(), true, imported.counts(), imported.rejectedCount());
+                result.queued = false;
+                result.durableQueue = false;
+                result.queueType = "none";
+                result.ingestStage = "IMPORTED_PERSISTED";
+                return result;
+            }
+        }
         if (replay != null) {
             return response(request.batchId, replay.receiptId(), true,
                     replay.counts(), replay.rejectedCount());
@@ -119,7 +143,7 @@ public class TimescaleTelemetryStore implements TelemetryWritePort {
         }
 
         batches.createReconciliation(batchDatabaseId, claims.tenantId());
-        int qualityEventCount = records.write(batchDatabaseId, claims, request, receivedAt);
+        int qualityEventCount = records.write(batchDatabaseId, claims, request, receivedAt, viomi);
         batches.markPersisted(batchDatabaseId);
 
         batches.writeOutbox(batchDatabaseId, receiptId, claims, request, validation,

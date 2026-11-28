@@ -48,29 +48,29 @@ public class TimescaleTelemetryReader implements TelemetryReadPort {
                     + ") scoped_sources WHERE source IS NOT NULL ORDER BY source"
     );
     private static final String MEASUREMENTS_SQL = """
-            SELECT source_record_id, metric_type, observed_at, primary_value,
+            SELECT device_id, source_record_id, metric_type, observed_at, primary_value,
                    secondary_value, unit, quality_code, source
             FROM hardware_measurement
-            WHERE tenant_id = ? AND user_id = ? AND device_id = ?
-            ORDER BY observed_at DESC
+            WHERE (tenant_id = ? OR (? AND tenant_id IN ('0', 'legacy'))) AND user_id = ?
+            ORDER BY observed_at DESC, id DESC
             LIMIT ?
             """;
     private static final String SLEEP_SQL = """
-            SELECT source_record_id, started_at, ended_at, deep_minutes,
+            SELECT device_id, source_record_id, started_at, ended_at, deep_minutes,
                    light_minutes, awake_minutes, rem_minutes,
                    interruption_minutes, source
             FROM hardware_sleep_session
-            WHERE tenant_id = ? AND user_id = ? AND device_id = ?
-            ORDER BY started_at DESC
+            WHERE (tenant_id = ? OR (? AND tenant_id IN ('0', 'legacy'))) AND user_id = ?
+            ORDER BY started_at DESC, id DESC
             LIMIT ?
             """;
     private static final String ACTIVITIES_SQL = """
-            SELECT source_record_id, started_at, ended_at, activity_type,
+            SELECT device_id, source_record_id, started_at, ended_at, activity_type,
                    steps, distance_meters, calories_kcal, duration_minutes,
                    average_heart_rate, source
             FROM hardware_activity
-            WHERE tenant_id = ? AND user_id = ? AND device_id = ?
-            ORDER BY started_at DESC
+            WHERE (tenant_id = ? OR (? AND tenant_id IN ('0', 'legacy'))) AND user_id = ?
+            ORDER BY started_at DESC, id DESC
             LIMIT ?
             """;
     private static final String TODAY_ACTIVITY_SQL = """
@@ -173,12 +173,21 @@ public class TimescaleTelemetryReader implements TelemetryReadPort {
 
     @Override
     public RecentTelemetryResponse recent(DeviceClaims claims, int limit) {
+        return recent(claims, limit, "0".equals(claims.tenantId()));
+    }
+
+    @Override
+    public RecentTelemetryResponse recentWithPersonalHistory(DeviceClaims claims, int limit) {
+        return recent(claims, limit, true);
+    }
+
+    private RecentTelemetryResponse recent(DeviceClaims claims, int limit, boolean includePersonalHistory) {
         try {
             RecentTelemetryResponse response = new RecentTelemetryResponse();
             response.userId = claims.userId();
             response.limit = limit;
             Object[] scope = {
-                    claims.tenantId(), claims.userId(), claims.deviceId(), limit
+                    claims.tenantId(), includePersonalHistory, claims.userId(), limit
             };
             response.measurements = jdbc.query(MEASUREMENTS_SQL, this::measurement, scope);
             response.sleepSessions = jdbc.query(SLEEP_SQL, this::sleep, scope);
@@ -572,6 +581,7 @@ public class TimescaleTelemetryReader implements TelemetryReadPort {
 
     private MeasurementRecord measurement(ResultSet result, int rowNumber) throws SQLException {
         MeasurementRecord record = new MeasurementRecord();
+        record.putExtension("deviceId", result.getString("device_id"));
         record.id = result.getString("source_record_id");
         record.metricType = result.getString("metric_type");
         record.measuredAt = epochMillis(result.getTimestamp("observed_at"));
@@ -585,6 +595,7 @@ public class TimescaleTelemetryReader implements TelemetryReadPort {
 
     private SleepSessionRecord sleep(ResultSet result, int rowNumber) throws SQLException {
         SleepSessionRecord record = new SleepSessionRecord();
+        record.putExtension("deviceId", result.getString("device_id"));
         record.id = result.getString("source_record_id");
         record.startedAt = epochMillis(result.getTimestamp("started_at"));
         record.endedAt = epochMillis(result.getTimestamp("ended_at"));
@@ -599,6 +610,7 @@ public class TimescaleTelemetryReader implements TelemetryReadPort {
 
     private ActivitySessionRecord activity(ResultSet result, int rowNumber) throws SQLException {
         ActivitySessionRecord record = new ActivitySessionRecord();
+        record.putExtension("deviceId", result.getString("device_id"));
         record.id = result.getString("source_record_id");
         record.startedAt = epochMillis(result.getTimestamp("started_at"));
         record.endedAt = epochMillis(result.getTimestamp("ended_at"));

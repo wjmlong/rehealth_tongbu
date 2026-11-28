@@ -162,7 +162,10 @@ def test_cutover_applies_exact_route_and_audits_signed_artifact(tmp_path: Path) 
         for item in telemetry["filters"]
         if item["name"] == "RemoveRequestHeader"
     }
-    assert removed == {"X-ReHealth-User-Id", "X-ReHealth-Tenant-Id"}
+    assert removed == {
+        "X-ReHealth-User-Id", "X-ReHealth-Tenant-Id",
+        "X-ReHealth-Device-Id", "X-ReHealth-Service-Credential",
+    }
     audit = json.loads(request.audit.read_text(encoding="utf-8"))
     assert audit["reconciliationSha256"] == result["reconciliation_sha256"]
     assert audit["ciSigner"] == "todo10-ci"

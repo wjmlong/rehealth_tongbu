@@ -14,23 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ViomiTelemetryMapperTest {
 
     private ViomiTelemetryMapper mapper() {
-        ViomiAdapterProperties properties = new ViomiAdapterProperties() {
-            @Override
-            public String getUserId() {
-                return "test-user";
-            }
-
-            @Override
-            public String getSource() {
-                return "viomi";
-            }
-
-            @Override
-            public String getAppId() {
-                return "app-1";
-            }
-        };
-        return new ViomiTelemetryMapper(properties, new ObjectMapper());
+        return new ViomiTelemetryMapper(new ObjectMapper());
     }
 
     private ViomiReportEnvelope envelope(String dataType, String resultData) {
@@ -50,19 +34,19 @@ class ViomiTelemetryMapperTest {
                 + "\"calorie\":\"23\",\"distance\":\"2021\",\"heartRate\":67,\"hrTime\":\"2021-10-12 08:09:09\","
                 + "\"steps\":\"1234\",\"deepSleep\":\"3600\",\"lighSleep\":\"1800\",\"sleepTime\":\"2021-10-12 23:00:00\","
                 + "\"totalSleep\":\"9000\"}";
-        TelemetryBatchRequestDto batch = mapper().toBatch(envelope("Health", resultData), null);
+        TelemetryBatchRequestDto batch = mapper().toBatch(envelope("Health", resultData), "7809101598");
 
-        assertEquals("test-user", batch.userId);
-        assertEquals("7809101598", batch.deviceId);
-        assertEquals("viomi-7809101598-Health-req-123", batch.batchId);
+        assertEquals(null, batch.userId);
+        assertEquals(ViomiPullService.deviceId("7809101598"), batch.deviceId);
+        assertTrue(batch.batchId.matches("viomi-report-[a-f0-9]{32}"));
 
         Map<String, Map<String, Object>> byType = index(batch.measurements);
         assertTrue(byType.containsKey("HEART_RATE"));
         assertEquals(67.0, byType.get("HEART_RATE").get("primaryValue"));
         assertEquals("bpm", byType.get("HEART_RATE").get("unit"));
 
-        assertTrue(byType.containsKey("SPO2"));
-        assertEquals(95.0, byType.get("SPO2").get("primaryValue"));
+        assertTrue(byType.containsKey("BLOOD_OXYGEN"));
+        assertEquals(95.0, byType.get("BLOOD_OXYGEN").get("primaryValue"));
 
         assertTrue(byType.containsKey("BLOOD_PRESSURE"));
         assertEquals(108.0, byType.get("BLOOD_PRESSURE").get("primaryValue"));
@@ -86,11 +70,11 @@ class ViomiTelemetryMapperTest {
                 + "\"bloodPressureMax\":\"108\",\"bloodPressureMin\":\"67\",\"bpTime\":\"2021-10-12 08:09:10\","
                 + "\"calorie\":\"\",\"distance\":\"\",\"heartRate\":67,\"hrTime\":\"2021-10-12 08:09:09\","
                 + "\"imei\":\"7809101598\",\"reqid\":\"\",\"steps\":\"\",\"totalSleep\":\"\"}";
-        TelemetryBatchRequestDto batch = mapper().toBatch(envelope("Health", resultData), null);
+        TelemetryBatchRequestDto batch = mapper().toBatch(envelope("Health", resultData), "7809101598");
         Map<String, Map<String, Object>> byType = index(batch.measurements);
         assertEquals(3, byType.size());
         assertTrue(byType.containsKey("HEART_RATE"));
-        assertTrue(byType.containsKey("SPO2"));
+        assertTrue(byType.containsKey("BLOOD_OXYGEN"));
         assertTrue(byType.containsKey("BLOOD_PRESSURE"));
         assertTrue(batch.sleepSessions.isEmpty());
     }
@@ -99,14 +83,14 @@ class ViomiTelemetryMapperTest {
     void mapsStepRollAndTemperature() {
         TelemetryBatchRequestDto step = mapper().toBatch(
                 envelope("StepRoll", "{\"step\":\"1234\",\"roll\":\"5\",\"dataTime\":\"2021-10-12 08:09:10\","
-                        + "\"imei\":\"7809101598\"}"), null);
+                        + "\"imei\":\"7809101598\"}"), "7809101598");
         Map<String, Map<String, Object>> stepTypes = index(step.measurements);
         assertTrue(stepTypes.containsKey("STEPS"));
         assertTrue(stepTypes.containsKey("ROLL"));
 
         TelemetryBatchRequestDto temp = mapper().toBatch(
                 envelope("Temperature", "{\"temperature\":36.1,\"temperatureTime\":\"2021-10-12 14:00:09\","
-                        + "\"imei\":\"7400138847\"}"), null);
+                        + "\"imei\":\"7400138847\"}"), "7400138847");
         Map<String, Map<String, Object>> tempTypes = index(temp.measurements);
         assertTrue(tempTypes.containsKey("BODY_TEMPERATURE"));
         assertEquals(36.1, tempTypes.get("BODY_TEMPERATURE").get("primaryValue"));
@@ -115,7 +99,7 @@ class ViomiTelemetryMapperTest {
 
     @Test
     void unknownDataTypeAcksWithoutRecords() {
-        TelemetryBatchRequestDto batch = mapper().toBatch(envelope("Alarm", "{}"), null);
+        TelemetryBatchRequestDto batch = mapper().toBatch(envelope("Alarm", "{}"), "7809101598");
         assertTrue(batch.measurements.isEmpty());
         assertTrue(batch.sleepSessions.isEmpty());
     }

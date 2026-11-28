@@ -19,6 +19,16 @@ class ReHealthRuntimeSafetyValidatorTest {
     }
 
     @Test
+    void rejectsFixedSmsCodesAndUnauthenticatedViomiInProtectedRuntime() {
+        Map<String, Object> staging = safeConfiguration("staging");
+        staging.put("JEECG_SMS_DEV_MODE", "true");
+        assertRejected(staging, "SMS_DEV_MODE_FORBIDDEN");
+        staging.remove("JEECG_SMS_DEV_MODE");
+        staging.put("rehealth.viomi.require-auth", "false");
+        assertRejected(staging, "VIOMI_AUTH_REQUIRED");
+    }
+
+    @Test
     void acceptsExplicitDevelopmentAndDemoConfigurations() {
         assertDoesNotThrow(() -> validate(Map.of(
                 "rehealth.runtime.mode", "development",

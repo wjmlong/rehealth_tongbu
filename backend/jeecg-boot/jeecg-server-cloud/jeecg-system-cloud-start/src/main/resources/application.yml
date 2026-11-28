@@ -14,22 +14,60 @@ spring:
   cloud:
     nacos:
       config:
-        server-addr: @config.server-addr@
-        group: @config.group@
-        namespace: @config.namespace@
-        username: @config.username@
-        password: @config.password@
+        server-addr: ${SPRING_CLOUD_NACOS_CONFIG_SERVER_ADDR:jeecg-boot-nacos:8848}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        namespace: ${NACOS_NAMESPACE:springboot3}
+        username: ${NACOS_CLIENT_USERNAME:}
+        password: ${NACOS_CLIENT_PASSWORD:}
       discovery:
         server-addr: ${spring.cloud.nacos.config.server-addr}
-        group: @config.group@
-        namespace: @config.namespace@
-        username: @config.username@
-        password: @config.password@
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        namespace: ${NACOS_NAMESPACE:springboot3}
+        username: ${spring.cloud.nacos.config.username:}
+        password: ${spring.cloud.nacos.config.password:}
   config:
     import:
       - optional:classpath:config/application-liteflow.yml
+      - optional:configtree:/run/secrets/
       - optional:nacos:jeecg.yaml
-      - optional:nacos:jeecg-@profile.name@.yaml
+      - optional:nacos:jeecg-${REHEALTH_RUNTIME_MODE:@profile.name@}.yaml
+
+rehealth:
+  runtime:
+    mode: ${REHEALTH_RUNTIME_MODE:development}
+  software-db:
+    enabled: ${REHEALTH_SOFTWARE_DB_ENABLED:false}
+  timescale:
+    enabled: ${REHEALTH_TIMESCALE_ENABLED:false}
+  model-service:
+    base-url: ${REHEALTH_MODEL_SERVICE_BASE_URL:}
+    require-real-model: ${REHEALTH_REQUIRE_REAL_MODEL:false}
+  device-service:
+    enabled: ${REHEALTH_DEVICE_SERVICE_ENABLED:false}
+    base-url: ${REHEALTH_DEVICE_SERVICE_BASE_URL:}
+    internal-token-file: ${REHEALTH_DEVICE_SERVICE_INTERNAL_TOKEN_FILE:}
+  attribution-service:
+    base-url: ${REHEALTH_ATTRIBUTION_SERVICE_BASE_URL:}
+    internal-token-file: ${REHEALTH_ATTRIBUTION_SERVICE_INTERNAL_TOKEN_FILE:}
+  health-agent:
+    engine: ${REHEALTH_HEALTH_AGENT_ENGINE:langchain4j}
+    internal-token-file: ${REHEALTH_AGENT_INTERNAL_TOKEN_FILE:}
+    langchain4j:
+      base-url: ${REHEALTH_LLM_BASE_URL:}
+      api-key-file: ${REHEALTH_LLM_API_KEY_FILE:}
+      model: ${REHEALTH_LLM_MODEL:}
+  vision:
+    enabled: ${REHEALTH_VISION_ENABLED:false}
+    base-url: ${REHEALTH_VISION_BASE_URL:}
+    api-key-file: ${REHEALTH_VISION_API_KEY_FILE:}
+    model: ${REHEALTH_VISION_MODEL:}
+  viomi:
+    enabled: ${REHEALTH_VIOMI_ENABLED:true}
+    require-auth: ${REHEALTH_VIOMI_REQUIRE_AUTH:true}
+    command:
+      heart-rate: ${REHEALTH_VIOMI_COMMAND_HEART_RATE:0}
+      blood-pressure: ${REHEALTH_VIOMI_COMMAND_BLOOD_PRESSURE:0}
+      blood-oxygen: ${REHEALTH_VIOMI_COMMAND_BLOOD_OXYGEN:0}
 
 # 阿里云短信仅在服务端启用。生产凭据优先从挂载的 secret 文件读取，
 # 不得复用 OSS AccessKey，也不得写入 Android 包或受版本控制的配置。

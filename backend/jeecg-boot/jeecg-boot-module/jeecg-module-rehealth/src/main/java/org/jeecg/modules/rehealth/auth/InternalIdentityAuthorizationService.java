@@ -27,13 +27,27 @@ public class InternalIdentityAuthorizationService {
             String spoofedDeviceId,
             InternalDeviceAuthorizationRequestDto request
     ) {
+        return authorize(serviceCredential, accessToken, spoofedUserId, spoofedTenantId, spoofedDeviceId, request, true);
+    }
+
+    InternalAuthorizationDecision authorizeRecent(
+            String serviceCredential, String accessToken, String spoofedUserId, String spoofedTenantId,
+            String spoofedDeviceId, InternalDeviceAuthorizationRequestDto request
+    ) {
+        return authorize(serviceCredential, accessToken, spoofedUserId, spoofedTenantId, spoofedDeviceId, request, false);
+    }
+
+    private InternalAuthorizationDecision authorize(
+            String serviceCredential, String accessToken, String spoofedUserId, String spoofedTenantId,
+            String spoofedDeviceId, InternalDeviceAuthorizationRequestDto request, boolean upload
+    ) {
         if (!serviceCredentialVerifier.matches(serviceCredential)) {
             return forbidden("SERVICE_CREDENTIAL_REJECTED");
         }
         if (hasText(spoofedUserId) || hasText(spoofedTenantId) || hasText(spoofedDeviceId)) {
             return forbidden("SPOOFED_IDENTITY_HEADER");
         }
-        if (request == null || !hasText(request.tenantId) || !hasText(request.deviceId)) {
+        if (request == null || upload != hasText(request.deviceId)) {
             return forbidden("AUTHORIZATION_CONTEXT_REJECTED");
         }
 
@@ -52,11 +66,12 @@ public class InternalIdentityAuthorizationService {
             return unavailable();
         }
 
-        if (!identity.tenantIds().contains(request.tenantId)) {
+        String tenantId = hasText(request.tenantId) ? request.tenantId : "0";
+        if (!"0".equals(tenantId) && !identity.tenantIds().contains(tenantId)) {
             return forbidden("TENANT_MEMBERSHIP_REJECTED");
         }
         try {
-            if (!businessRepository.hasActiveDeviceBinding(identity.userId(), request.deviceId)) {
+            if (upload && !businessRepository.hasActiveDeviceBinding(identity.userId(), request.deviceId)) {
                 return forbidden("DEVICE_BINDING_REJECTED");
             }
         } catch (RuntimeException exception) {
@@ -66,7 +81,7 @@ public class InternalIdentityAuthorizationService {
                 InternalAuthorizationDecision.Status.ALLOWED,
                 InternalDeviceAuthorizationResponseDto.allowed(
                         identity.userId(),
-                        request.tenantId,
+                        tenantId,
                         request.deviceId
                 )
         );
@@ -77,6 +92,10 @@ public class InternalIdentityAuthorizationService {
                 InternalAuthorizationDecision.Status.FORBIDDEN,
                 InternalDeviceAuthorizationResponseDto.denied(code)
         );
+    }
+
+    boolean acceptsCredential(String credential) {
+        return serviceCredentialVerifier.matches(credential);
     }
 
     private InternalAuthorizationDecision unavailable() {

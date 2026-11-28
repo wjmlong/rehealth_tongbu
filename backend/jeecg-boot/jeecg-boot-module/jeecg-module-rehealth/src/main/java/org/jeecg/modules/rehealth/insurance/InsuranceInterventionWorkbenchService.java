@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.jeecg.modules.rehealth.ingest.query.HardwareTelemetryQuery;
+import org.jeecg.modules.rehealth.ingest.DeviceTelemetryClient;
+import org.jeecg.modules.rehealth.ingest.TelemetryAuthority;
 import org.jeecg.modules.rehealth.ingest.writer.HardwarePersistenceUnavailableException;
 import org.jeecg.modules.rehealth.mobile.dto.RecentTelemetryResponseDto;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,9 +50,14 @@ public class InsuranceInterventionWorkbenchService {
                 INNER JOIN rehealth_insurance_enrollment enrollment
                   ON enrollment.tenant_id = subject.tenant_id
                  AND enrollment.subject_ref = subject.subject_ref
+                 AND enrollment.rehealth_user_id = subject.rehealth_user_id
+                 AND enrollment.enrollment_status = 'active'
                 INNER JOIN rehealth_insurance_user_assignment assignment
                   ON assignment.enrollment_id = enrollment.id
+                 AND assignment.tenant_id = enrollment.tenant_id
                  AND assignment.status = 'active'
+                 AND assignment.start_time <= CURRENT_TIMESTAMP
+                 AND (assignment.end_time IS NULL OR assignment.end_time > CURRENT_TIMESTAMP)
                 """);
         if (scope != null) {
             sql.append("""
@@ -88,6 +95,8 @@ public class InsuranceInterventionWorkbenchService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final HardwareTelemetryQuery hardwareTelemetryQuery;
+    private final DeviceTelemetryClient deviceTelemetry;
+    private final TelemetryAuthority telemetryAuthority;
     private final Clock clock;
     private final ZoneId zoneId;
 
@@ -95,9 +104,11 @@ public class InsuranceInterventionWorkbenchService {
     public InsuranceInterventionWorkbenchService(
             @Qualifier("rehealthSoftwareJdbcTemplate") JdbcTemplate jdbc,
             ObjectMapper objectMapper,
-            HardwareTelemetryQuery hardwareTelemetryQuery
+            HardwareTelemetryQuery hardwareTelemetryQuery,
+            DeviceTelemetryClient deviceTelemetry,
+            TelemetryAuthority telemetryAuthority
     ) {
-        this(jdbc, objectMapper, hardwareTelemetryQuery, Clock.systemUTC(), DEFAULT_ZONE);
+        this(jdbc, objectMapper, hardwareTelemetryQuery, Clock.systemUTC(), DEFAULT_ZONE, deviceTelemetry, telemetryAuthority);
     }
 
     InsuranceInterventionWorkbenchService(JdbcTemplate jdbc, ObjectMapper objectMapper) {
@@ -120,9 +131,18 @@ public class InsuranceInterventionWorkbenchService {
             Clock clock,
             ZoneId zoneId
     ) {
+        this(jdbc, objectMapper, hardwareTelemetryQuery, clock, zoneId, null, null);
+    }
+
+    private InsuranceInterventionWorkbenchService(
+            JdbcTemplate jdbc, ObjectMapper objectMapper, HardwareTelemetryQuery hardwareTelemetryQuery,
+            Clock clock, ZoneId zoneId, DeviceTelemetryClient deviceTelemetry, TelemetryAuthority telemetryAuthority
+    ) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.hardwareTelemetryQuery = hardwareTelemetryQuery;
+        this.deviceTelemetry = deviceTelemetry;
+        this.telemetryAuthority = telemetryAuthority;
         this.clock = clock;
         this.zoneId = zoneId;
     }
@@ -189,7 +209,7 @@ public class InsuranceInterventionWorkbenchService {
         return new InsuranceInterventionWorkbenchResponse.SubjectDetail(
                 "assigned_subjects", summary, riskTrend(identity.userId()), rhiTrend(identity.userId()),
                 rdiTrend(identity.userId()), factors(latestRisk == null ? null : latestRisk.responseJson()),
-                rdiContributions(identity.userId()), healthMetrics(identity.userId()), plan(tenantId, identity),
+                rdiContributions(identity.userId()), healthMetrics(tenantId, identity.userId()), plan(tenantId, identity),
                 feedback(tenantId, identity.subjectRef()), actions(tenantId, identity.subjectRef()),
                 attribution,
                 Boolean.TRUE.equals(summary.riskIsMock())
@@ -205,9 +225,15 @@ public class InsuranceInterventionWorkbenchService {
     }
 
     List<InsuranceInterventionWorkbenchResponse.HealthMetric> healthMetrics(String userId) {
+        return healthMetrics(0, userId);
+    }
+
+    List<InsuranceInterventionWorkbenchResponse.HealthMetric> healthMetrics(int tenantId, String userId) {
         RecentTelemetryResponseDto telemetry;
         try {
-            telemetry = hardwareTelemetryQuery.recentForUser(userId, 200);
+            telemetry = telemetryAuthority != null && telemetryAuthority.timescale()
+                    ? deviceTelemetry.insuranceRecent(tenantId, userId, 200)
+                    : hardwareTelemetryQuery.recentForUser(userId, 200);
         } catch (HardwarePersistenceUnavailableException | DataAccessException exception) {
             return List.of();
         }

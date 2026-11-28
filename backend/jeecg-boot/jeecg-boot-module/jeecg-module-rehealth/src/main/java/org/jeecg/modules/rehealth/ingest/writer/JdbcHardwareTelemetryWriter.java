@@ -10,6 +10,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Collections;
@@ -123,17 +124,28 @@ public class JdbcHardwareTelemetryWriter implements HardwareTelemetryWriter {
 
     private void writeMeasurements(String uploadBatchId, TelemetryBatchRequestDto request, Timestamp now) {
         for (Map<String, Object> record : valuesOrEmpty(request.measurements)) {
+            String clientId = TelemetryRecordReader.optionalString(record, "id");
+            boolean viomi = "viomi_cloud".equals(request.source) && clientId != null && clientId.startsWith("viomi-");
+            Timestamp sampleTime = timestamp(TelemetryRecordReader.requiredLong(record, "measuredAt", "measured_at"));
+            if (viomi) {
+                // Older pull rows have random primary keys but keep the same client record ID.
+                var existing = jdbcTemplate.queryForList("""
+                        SELECT id FROM hardware_measurement WHERE user_id = ? AND device_id = ?
+                          AND client_record_id = ? AND measured_at = ? AND metric_type = ? LIMIT 1
+                        """, String.class, request.userId, request.deviceId, clientId, sampleTime,
+                        TelemetryRecordReader.requiredString(record, "metricType", "metric_type"));
+                if (!existing.isEmpty()) continue;
+            }
             jdbcTemplate.update("""
                     INSERT INTO hardware_measurement (
                         id, upload_batch_id, client_record_id, user_id, device_id,
                         metric_type, measured_at, primary_value, secondary_value,
                         unit, quality_code, source, created_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    UUID.randomUUID().toString(), uploadBatchId,
-                    TelemetryRecordReader.optionalString(record, "id"), request.userId, request.deviceId,
+                    """ + (viomi ? " ON DUPLICATE KEY UPDATE id = id" : ""),
+                    sampleId(viomi, request, clientId), uploadBatchId, clientId, request.userId, request.deviceId,
                     TelemetryRecordReader.requiredString(record, "metricType", "metric_type"),
-                    timestamp(TelemetryRecordReader.requiredLong(record, "measuredAt", "measured_at")),
+                    sampleTime,
                     TelemetryRecordReader.requiredDouble(record, "primaryValue", "primary_value", "value", "value_num"),
                     TelemetryRecordReader.optionalDouble(record, "secondaryValue", "secondary_value"),
                     TelemetryRecordReader.requiredString(record, "unit"),
@@ -145,16 +157,26 @@ public class JdbcHardwareTelemetryWriter implements HardwareTelemetryWriter {
 
     private void writeSleepSessions(String uploadBatchId, TelemetryBatchRequestDto request, Timestamp now) {
         for (Map<String, Object> record : valuesOrEmpty(request.sleepSessions)) {
+            String clientId = TelemetryRecordReader.optionalString(record, "id");
+            boolean viomi = "viomi_cloud".equals(request.source) && clientId != null && clientId.startsWith("viomi-");
+            Timestamp sampleTime = timestamp(TelemetryRecordReader.requiredLong(record, "startedAt", "started_at"));
+            if (viomi) {
+                // Older pull rows have random primary keys but keep the same client record ID.
+                var existing = jdbcTemplate.queryForList("""
+                        SELECT id FROM hardware_sleep_session WHERE user_id = ? AND device_id = ?
+                          AND client_record_id = ? AND started_at = ? LIMIT 1
+                        """, String.class, request.userId, request.deviceId, clientId, sampleTime);
+                if (!existing.isEmpty()) continue;
+            }
             jdbcTemplate.update("""
                     INSERT INTO hardware_sleep_session (
                         id, upload_batch_id, client_record_id, user_id, device_id,
                         started_at, ended_at, deep_minutes, light_minutes, awake_minutes,
                         rem_minutes, interruption_minutes, source, created_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    UUID.randomUUID().toString(), uploadBatchId,
-                    TelemetryRecordReader.optionalString(record, "id"), request.userId, request.deviceId,
-                    timestamp(TelemetryRecordReader.requiredLong(record, "startedAt", "started_at")),
+                    """ + (viomi ? " ON DUPLICATE KEY UPDATE id = id" : ""),
+                    sampleId(viomi, request, clientId), uploadBatchId, clientId, request.userId, request.deviceId,
+                    sampleTime,
                     timestamp(TelemetryRecordReader.requiredLong(record, "endedAt", "ended_at")),
                     TelemetryRecordReader.integerOrDefault(record, 0, "deepMinutes", "deep_minutes"),
                     TelemetryRecordReader.integerOrDefault(record, 0, "lightMinutes", "light_minutes"),
@@ -164,6 +186,12 @@ public class JdbcHardwareTelemetryWriter implements HardwareTelemetryWriter {
                     TelemetryRecordReader.optionalString(record, "source"), now
             );
         }
+    }
+
+    private String sampleId(boolean viomi, TelemetryBatchRequestDto request, String clientId) {
+        if (!viomi) return UUID.randomUUID().toString();
+        String identity = request.userId + "\n" + request.deviceId + "\n" + clientId;
+        return UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8)).toString();
     }
 
     private void writeActivities(String uploadBatchId, TelemetryBatchRequestDto request, Timestamp now) {

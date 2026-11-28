@@ -2,7 +2,6 @@ package org.jeecg.modules.rehealth.viomi;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.jeecg.modules.rehealth.ingest.HardwareIngestionPort;
 import org.jeecg.modules.rehealth.mobile.dto.TelemetryBatchRequestDto;
 import org.jeecg.modules.rehealth.mobile.dto.TelemetryBatchResponseDto;
 import org.jeecg.modules.rehealth.mobile.dto.ViomiSyncRequestDto;
@@ -18,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -27,16 +27,16 @@ class ViomiPullServiceTest {
     void syncNormalizesShanghaiHistoryAndPersistsBeforeReturning() throws Exception {
         ViomiOpenApiGateway gateway = mock(ViomiOpenApiGateway.class);
         ReHealthBusinessRepository repository = mock(ReHealthBusinessRepository.class);
-        HardwareIngestionPort ingestion = mock(HardwareIngestionPort.class);
+        ViomiTelemetryPersistence ingestion = mock(ViomiTelemetryPersistence.class);
         ObjectMapper mapper = new ObjectMapper();
         JsonNode row = mapper.readTree("{\"Systolic\":128,\"Diastolic\":79,\"BpTime\":\"2026-08-05 12:30:00\"}");
-        when(repository.hasActiveDeviceBinding(anyString(), anyString())).thenReturn(true);
+        when(repository.activeViomiOwners(anyString())).thenReturn(List.of("user-1"));
         when(gateway.history(anyString(), anyString(), any(), any())).thenReturn(List.of(row));
         TelemetryBatchResponseDto receipt = new TelemetryBatchResponseDto();
         receipt.accepted = true;
         receipt.persisted = true;
         receipt.status = "ACCEPTED_PERSISTED";
-        when(ingestion.acceptBatch(any())).thenReturn(receipt);
+        when(ingestion.write(eq("user-1"), any())).thenReturn(receipt);
 
         ViomiSyncRequestDto request = new ViomiSyncRequestDto();
         request.imei = "123456789012345";
@@ -51,7 +51,7 @@ class ViomiPullServiceTest {
         assertEquals(79.0, response.measurements.get(0).secondaryValue);
         assertEquals(1_785_904_200_000L, response.measurements.get(0).measuredAt);
         ArgumentCaptor<TelemetryBatchRequestDto> batch = ArgumentCaptor.forClass(TelemetryBatchRequestDto.class);
-        verify(ingestion).acceptBatch(batch.capture());
+        verify(ingestion).write(eq("user-1"), batch.capture());
         assertEquals("viomi_cloud", batch.getValue().source);
         assertEquals("BLOOD_PRESSURE", batch.getValue().measurements.get(0).get("metricType"));
     }
@@ -60,11 +60,11 @@ class ViomiPullServiceTest {
     void syncDropsOutOfRangeMeasurementsWithoutPersistingEmptyBatch() throws Exception {
         ViomiOpenApiGateway gateway = mock(ViomiOpenApiGateway.class);
         ReHealthBusinessRepository repository = mock(ReHealthBusinessRepository.class);
-        HardwareIngestionPort ingestion = mock(HardwareIngestionPort.class);
+        ViomiTelemetryPersistence ingestion = mock(ViomiTelemetryPersistence.class);
         JsonNode row = new ObjectMapper().readTree(
                 "{\"Systolic\":70,\"Diastolic\":120,\"BpTime\":\"2026-08-05 12:30:00\"}"
         );
-        when(repository.hasActiveDeviceBinding(anyString(), anyString())).thenReturn(true);
+        when(repository.activeViomiOwners(anyString())).thenReturn(List.of("user-1"));
         when(gateway.history(anyString(), anyString(), any(), any())).thenReturn(List.of(row));
 
         ViomiSyncRequestDto request = new ViomiSyncRequestDto();

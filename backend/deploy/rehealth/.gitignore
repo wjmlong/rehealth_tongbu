@@ -7,3 +7,4 @@ artifacts/*
 !artifacts/README.md
 *.override.yml
 .local-runtime/
+gateway/deployment-audit.json

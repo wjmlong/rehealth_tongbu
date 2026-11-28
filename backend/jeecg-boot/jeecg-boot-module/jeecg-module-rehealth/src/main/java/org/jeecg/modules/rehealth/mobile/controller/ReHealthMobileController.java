@@ -132,6 +132,10 @@ public class ReHealthMobileController {
     @PostMapping("/devices/bind")
     @Operation(summary = "Bind wearable device to current ReHealth user")
     public Result<DeviceBindResponseDto> bindDevice(@RequestBody DeviceBindRequestDto request) {
+        if (request != null && ("VIOMI".equalsIgnoreCase(request.manufacturer)
+                || (request.deviceId != null && request.deviceId.toLowerCase(java.util.Locale.ROOT).startsWith("viomi-")))) {
+            return Result.error(400, "Viomi watches require the Viomi binding endpoint");
+        }
         try {
             return Result.OK(mobileService.bindDevice(currentUserId(), request));
         } catch (IllegalStateException e) {

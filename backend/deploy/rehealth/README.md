@@ -11,7 +11,9 @@ networks; only `edge` publishes a host port. Android continues to use the same
 2. Copy `.env.example` to `.env` and select an explicit runtime mode.
 3. Materialize every file in `secrets/` from the deployment secret manager.
 4. Mount an approved, signed model artifact bundle read-only at `artifacts/`.
-5. Import `gateway/rehealth-routes.json` into the selected Nacos namespace.
+5. Configure the dedicated Nacos namespace and accounts. Mount environment-specific
+   `jeecg.yaml` and `jeecg-<runtime>.yaml` in `.local-runtime/nacos-seed`.
+   Compose's one-shot seed job selects the approved telemetry route.
 
 External images are digest-pinned in `images.lock`. ReHealth application images
 are built from the checked-out release and use `pull_policy: never`; the release
@@ -25,6 +27,14 @@ python backend/qa/rehealth_stack_gate.py topology --compose backend/deploy/rehea
 
 The topology gate is static. Runtime readiness requires the application JARs,
 the hardened PIAS entrypoint, Device Service and real secret/artifact bundles.
+Set `REHEALTH_RUNTIME_MODE` to match the Compose profile. The template defaults
+to production when unset. Staging and production require authenticated Nacos,
+a verified model at `/ready`, and HTTPS URLs for Jeecg's Device Service, model
+and PIAS clients. The Docker-network HTTP URL defaults are for development.
+Kafka Outbox publication is enabled by default. Device readiness requires a
+durable database and the credential-protected Jeecg identity probe and can
+remain ready while Kafka is unavailable. Fixed SMS codes require an explicit
+development opt-in. Production registration and phone binding use Dypnsapi.
 Do not interpret a static pass as a deployed-service health result.
 
 ## Local insurer workflow
@@ -96,12 +106,35 @@ python `
 The exact public paths remain
 `/jeecg-boot/rehealth/mobile/measurements/batch` and
 `/jeecg-boot/rehealth/mobile/measurements/recent`. Their order `-100` route is
-owned only by `rehealth-device-service`; the Jeecg business wildcard stays at
-`-90`, so the legacy MySQL telemetry writer is not externally reachable. The
-route preserves `X-Access-Token`, `X-Tenant-Id`, and the device selector used
-for binding authorization while removing client-supplied ReHealth user and
-tenant identity headers. Device Service returns the existing
+owned only by `rehealth-device-service` after cutover; the Jeecg business wildcard
+stays at `-90`. The route preserves `X-Access-Token` and the optional
+`X-Tenant-Id` selector. Jeecg validates the session and tenant and checks the
+active binding on upload. Recent reads default to the caller's personal
+partition, and do not need a client device selector. The public gateway blocks
+internal paths and strips internal identity and service credential headers.
+Device Service returns the existing
 `success/message/code/result/timestamp` Result-compatible envelope.
+
+Keep the deployment-owned route and audit files together in the mounted
+`gateway/` directory. The checked-in `rehealth-routes.json` routes mobile
+telemetry to Jeecg. The seed job requires an audit to publish a Device Service
+route. During an approved cutover, quiesce telemetry
+writes including vendor callbacks and scheduled pulls before final reconciliation,
+run the signed gate in that directory, then rerun the Nacos seed job and confirm
+route convergence before resuming writes. Keep the generated audit across
+restarts and application rollback. A route/audit mismatch returns 503, and the
+legacy writer is disabled when the cutover audit is applied. Before cutover,
+configure the legacy MySQL hardware datasource separately in the environment's
+Jeecg configuration and set `rehealth.hardware-db.enabled=true` for durable writes.
+
+Viomi callback authentication and IMEI binding remain in Jeecg. Push and pull
+resolve one active owner from the hashed IMEI and use the same normalized records.
+After cutover they write only through the Device Service transaction and Outbox.
+The insurance workbench requests its authorized subject's scoped data from that
+same service. The signed MySQL import should retain user-owned personal history
+under the reserved `legacy` partition (or `0`); historical callbacks owned by the
+former shared vendor account require verified owner mapping or re-collection
+through the vendor pull path before they can be exposed to a patient.
 
 Failure cases are executable and must leave the route and audit bytes unchanged:
 

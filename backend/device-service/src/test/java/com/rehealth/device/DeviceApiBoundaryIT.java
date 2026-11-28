@@ -69,12 +69,15 @@ class DeviceApiBoundaryIT {
 
         mvc.perform(get("/rehealth/mobile/measurements/recent")
                         .header("X-Access-Token", "owner-token")
-                        .header("X-Tenant-Id", "tenant-a")
-                        .header("X-ReHealth-Device-Id", "ring-owner")
+                        .header("X-ReHealth-Device-Id", "ring-other-user")
                         .param("limit", "10"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.userId").value("user-owner"))
                 .andExpect(jsonPath("$.result.measurements.length()").value(1));
+        mvc.perform(get("/rehealth/mobile/measurements/recent")
+                        .header("X-Access-Token", "owner-token")
+                        .header("X-Tenant-Id", "different-tenant"))
+                .andExpect(status().isForbidden());
         assertEquals(1, store.writeCount());
     }
 
@@ -177,10 +180,10 @@ class DeviceApiBoundaryIT {
                 if (!"owner-token".equals(accessToken)) {
                     throw new DeviceRequestException(HttpStatus.UNAUTHORIZED, "USER_TOKEN_REJECTED");
                 }
-                if (!"tenant-a".equals(tenantId)) {
+                if (tenantId != null && !"tenant-a".equals(tenantId)) {
                     throw new DeviceRequestException(HttpStatus.FORBIDDEN, "TENANT_MEMBERSHIP_REJECTED");
                 }
-                if (!"ring-owner".equals(deviceId)) {
+                if (deviceId != null && !"ring-owner".equals(deviceId)) {
                     throw new DeviceRequestException(HttpStatus.FORBIDDEN, "DEVICE_BINDING_REJECTED");
                 }
                 return new DeviceClaims("user-owner", tenantId, deviceId);

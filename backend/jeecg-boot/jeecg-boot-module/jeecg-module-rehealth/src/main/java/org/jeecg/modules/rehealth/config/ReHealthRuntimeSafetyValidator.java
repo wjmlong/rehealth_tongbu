@@ -45,6 +45,12 @@ public final class ReHealthRuntimeSafetyValidator implements InitializingBean {
         }
 
         if (runtimeMode.isProtected()) {
+            if (environment.getProperty("JEECG_SMS_DEV_MODE", Boolean.class, false)) {
+                reject("SMS_DEV_MODE_FORBIDDEN", "fixed SMS codes are allowed only in development");
+            }
+            if (!environment.getProperty("rehealth.viomi.require-auth", Boolean.class, true)) {
+                reject("VIOMI_AUTH_REQUIRED", "Viomi callback authentication is required in production and staging");
+            }
             requireEnabled(environment, "rehealth.software-db.enabled", "SOFTWARE_DB_REQUIRED");
             requireEnabled(environment, "rehealth.device-service.enabled", "DEVICE_SERVICE_REQUIRED");
             requireEnabled(environment, "rehealth.timescale.enabled", "TIMESCALE_REQUIRED");

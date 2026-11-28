@@ -91,6 +91,26 @@ class JdbcHardwareTelemetryWriterTest {
         assertEquals(0, count("hardware_activity"));
     }
 
+    @Test
+    void overlappingViomiBatchesReuseExistingLegacyRowsAndKeepBothReceipts() {
+        var first = fullBatch();
+        first.source = "viomi_cloud";
+        var sample = new LinkedHashMap<>(first.measurements.get(0));
+        sample.put("id", "viomi-existing");
+        first.measurements = java.util.List.of(sample);
+        first.activitySessions.clear();
+        first.sleepSessions.clear();
+        var receipt = writer.write(first);
+        jdbcTemplate.update("UPDATE hardware_measurement SET id = ?", UUID.randomUUID().toString());
+        first.batchId = "overlapping-window";
+        var another = writer.write(first);
+        assertTrue(another.persisted);
+        org.junit.jupiter.api.Assertions.assertNotEquals(receipt.receiptId, another.receiptId);
+        assertEquals(another.receiptId, writer.write(first).receiptId);
+        assertEquals(2, count("hardware_upload_batch"));
+        assertEquals(1, count("hardware_measurement"));
+    }
+
     private TelemetryBatchRequestDto fullBatch() {
         TelemetryBatchRequestDto request = new TelemetryBatchRequestDto();
         request.batchId = "batch-001";

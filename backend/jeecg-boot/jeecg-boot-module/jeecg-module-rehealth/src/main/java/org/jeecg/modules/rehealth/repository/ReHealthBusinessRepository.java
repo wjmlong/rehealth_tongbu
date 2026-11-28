@@ -36,6 +36,10 @@ public interface ReHealthBusinessRepository {
 
     boolean hasActiveDeviceBinding(String userId, String deviceId);
 
+    default List<String> activeViomiOwners(String deviceId) {
+        return List.of();
+    }
+
     void saveRiskResult(String userId, String requestId, RiskEvaluateRequestDto request, RiskEvaluateResponseDto response);
 
     Optional<RiskEvaluateResponseDto> findLatestRiskResult(String userId);

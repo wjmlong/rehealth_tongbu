@@ -9,11 +9,18 @@ and exposes:
 - `GET /rehealth/internal/v1/operations/status`
 - `GET /rehealth/internal/v1/operations/users/{userId}/health`
 - `GET /rehealth/internal/v1/operations/users/{userId}/intervention-context`
+- `GET /rehealth/internal/v1/operations/users/{userId}/insurance-recent`
+- `POST /rehealth/internal/v1/operations/viomi/users/{userId}/batch`
 - `/actuator/health` and `/actuator/health/readiness`
 - `/v3/api-docs`
 
 身份与持久化采用失败关闭：设备授权经 JeecgBoot
 `POST /rehealth/internal/v1/identity/authorize-device`，遥测写入 TimescaleDB。
+近期数据通过 Jeecg `POST /rehealth/internal/v1/identity/authorize-recent` 解析
+会话，按用户与租户读取多个设备的历史并保留 Android 所需的 `deviceId` 字段。
+云米同步和回调由 Jeecg 根据同一绑定授权写入个人分区，按归属、批次和规范化
+记录 ID 处理重试与重叠数据。保险工作台内部读取要求服务凭据，只读取经 Jeecg
+授权的目标用户及其租户和个人历史分区。
 PostgreSQL 17 / TimescaleDB schema 与 Flyway 生命周期由
 `src/main/resources/db/migration/timescale/`（V1–V4，V4 增加
 `hardware_diet_record`）管理；每个被接受的批次、规范化遥测、质量/拒绝记录、
@@ -25,6 +32,8 @@ storage report ready. The HTTP identity adapter requires
 `REHEALTH_IDENTITY_BASE_URL`, `REHEALTH_IDENTITY_READINESS_URL`, an internal
 service credential, and `REHEALTH_IDENTITY_ENABLED=true`. Kafka is deliberately
 not a readiness dependency.
+The Jeecg readiness URL is `/rehealth/internal/v1/identity/ready`. A successful
+probe confirms both services can use the mounted credential.
 
 Set `REHEALTH_HARDWARE_DB_ENABLED=true` with
 `REHEALTH_HARDWARE_DB_URL`, `REHEALTH_HARDWARE_DB_USERNAME`, and either

@@ -32,38 +32,41 @@ public class DeviceTelemetryService {
     }
 
     public TelemetryBatchResponse accept(String accessToken, String tenantId, TelemetryBatchRequest request) {
-        requireAuthenticationContext(accessToken, tenantId);
+        requireAuthenticationContext(accessToken);
+        TelemetryValidationResult validation = validate(request);
+        DeviceClaims claims = identityAuthorization.authorize(accessToken, tenantId, request.deviceId);
+        return telemetryWriter.write(claims, request, validation);
+    }
+
+    public TelemetryBatchResponse acceptViomi(String userId, TelemetryBatchRequest request) {
+        TelemetryValidationResult validation = validate(request);
+        if (!"viomi_cloud".equals(request.source) || !request.deviceId.matches("viomi-[a-f0-9]{24}")) {
+            throw new DeviceRequestException(HttpStatus.BAD_REQUEST, "VIOMI_CONTEXT_INVALID");
+        }
+        return telemetryWriter.writeViomi(new DeviceClaims(userId, "0", request.deviceId), request, validation);
+    }
+
+    private TelemetryValidationResult validate(TelemetryBatchRequest request) {
         TelemetryValidationResult validation = validator.validateClientRequest(request);
         if (!validation.valid()) {
             throw new DeviceRequestException(HttpStatus.BAD_REQUEST, validation.errors().get(0).code());
         }
-        DeviceClaims claims = identityAuthorization.authorize(accessToken, tenantId, request.deviceId);
-        return telemetryWriter.write(claims, request, validation);
+        return validation;
     }
 
     public RecentTelemetryResponse recent(
             String accessToken,
             String tenantId,
-            String deviceId,
             int limit
     ) {
-        requireAuthenticationContext(accessToken, tenantId);
-        if (deviceId == null || deviceId.isBlank()) {
-            throw new DeviceRequestException(HttpStatus.FORBIDDEN, "AUTHORIZATION_CONTEXT_REJECTED");
-        }
-        if (limit < 1 || limit > 500) {
-            throw new DeviceRequestException(HttpStatus.BAD_REQUEST, "LIMIT_INVALID");
-        }
-        DeviceClaims claims = identityAuthorization.authorize(accessToken, tenantId, deviceId);
-        return telemetryReader.recent(claims, limit);
+        requireAuthenticationContext(accessToken);
+        DeviceClaims claims = identityAuthorization.authorizeRecent(accessToken, tenantId);
+        return telemetryReader.recent(claims, Math.max(1, Math.min(limit, 200)));
     }
 
-    private void requireAuthenticationContext(String accessToken, String tenantId) {
+    private void requireAuthenticationContext(String accessToken) {
         if (accessToken == null || accessToken.isBlank()) {
             throw new DeviceRequestException(HttpStatus.UNAUTHORIZED, "USER_TOKEN_REQUIRED");
-        }
-        if (tenantId == null || tenantId.isBlank()) {
-            throw new DeviceRequestException(HttpStatus.FORBIDDEN, "TENANT_CONTEXT_REQUIRED");
         }
     }
 }

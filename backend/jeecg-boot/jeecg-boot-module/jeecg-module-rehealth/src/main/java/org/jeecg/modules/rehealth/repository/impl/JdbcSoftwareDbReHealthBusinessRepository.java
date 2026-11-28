@@ -424,6 +424,21 @@ public class JdbcSoftwareDbReHealthBusinessRepository implements ReHealthBusines
     }
 
     @Override
+    public List<String> activeViomiOwners(String deviceId) {
+        return jdbcTemplate.queryForList("""
+                SELECT DISTINCT binding.user_id
+                FROM rehealth_device_binding binding
+                JOIN sys_user account
+                  ON account.id = CONVERT(binding.user_id USING utf8mb3) COLLATE utf8mb3_general_ci
+                WHERE binding.device_id = ? AND binding.manufacturer = 'VIOMI'
+                  AND CHAR_LENGTH(binding.hardware_address_hash) = 64
+                  AND binding.device_id = CONCAT('viomi-', LEFT(binding.hardware_address_hash, 24))
+                  AND binding.status = 'BOUND' AND account.status = 1 AND account.del_flag = 0
+                LIMIT 2
+                """, String.class, deviceId);
+    }
+
+    @Override
     @Transactional
     public void saveRiskResult(
             String userId,

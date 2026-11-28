@@ -5,13 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jeecg.modules.rehealth.mobile.dto.TelemetryBatchRequestDto;
 import org.springframework.stereotype.Component;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,7 +17,7 @@ import java.util.Map;
  * <p>Mapping summary (Viomi field -> ReHealth metricType):
  * <ul>
  *   <li>heartRate -> HEART_RATE (bpm)</li>
- *   <li>bloodOxygen -> SPO2 (%)</li>
+ *   <li>bloodOxygen -> BLOOD_OXYGEN (%)</li>
  *   <li>bloodPressureMax/bloodPressureMin -> BLOOD_PRESSURE (mmHg, primary=systolic, secondary=diastolic)</li>
  *   <li>steps -> STEPS</li>
  *   <li>distance -> DISTANCE (m)</li>
@@ -39,19 +33,14 @@ import java.util.Map;
 @Component
 public class ViomiTelemetryMapper {
 
-    static final String SOURCE = "viomi";
+    static final String SOURCE = "viomi_cloud";
 
-    private static final DateTimeFormatter VIOMI_TIME_FMT =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-    private static final ZoneId VIOMI_ZONE = ZoneId.of("Asia/Shanghai");
     private static final TypeReference<Map<String, Object>> MAP_TYPE =
             new TypeReference<Map<String, Object>>() {};
 
-    private final ViomiAdapterProperties properties;
     private final ObjectMapper objectMapper;
 
-    public ViomiTelemetryMapper(ViomiAdapterProperties properties, ObjectMapper objectMapper) {
-        this.properties = properties;
+    public ViomiTelemetryMapper(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
 
@@ -60,11 +49,10 @@ public class ViomiTelemetryMapper {
         Map<String, Object> payload = parseResultData(envelope.ResultData);
 
         TelemetryBatchRequestDto dto = new TelemetryBatchRequestDto();
-        dto.userId = properties.getUserId();
-        dto.deviceId = resolveDeviceId(envelope, payload, jwtImei);
-        dto.source = properties.getSource();
-        dto.batchId = buildBatchId(dto.deviceId, dataType, envelope, payload);
-        dto.quality = buildQuality(envelope, payload, dataType);
+        dto.schemaVersion = "telemetry-v2";
+        dto.deviceId = ViomiPullService.deviceId(jwtImei);
+        dto.source = SOURCE;
+        dto.batchId = buildBatchId(dto.deviceId, dataType, envelope);
 
         List<Map<String, Object>> measurements = new ArrayList<>();
         List<Map<String, Object>> sleepSessions = new ArrayList<>();
@@ -88,6 +76,14 @@ public class ViomiTelemetryMapper {
                 break;
         }
 
+        for (Map<String, Object> measurement : measurements) {
+            measurement.put("id", ViomiPullService.recordId(dto.deviceId, (String) measurement.get("metricType"),
+                    (Long) measurement.get("measuredAt"), (Double) measurement.get("primaryValue"),
+                    (Double) measurement.get("secondaryValue")));
+        }
+        for (Map<String, Object> sleep : sleepSessions) {
+            sleep.put("id", "viomi-" + ViomiPullService.sha256(dto.deviceId + "|" + sleep).substring(0, 32));
+        }
         dto.measurements = measurements;
         dto.sleepSessions = sleepSessions;
         dto.activitySessions = new ArrayList<>();
@@ -107,54 +103,28 @@ public class ViomiTelemetryMapper {
         }
     }
 
-    private String resolveDeviceId(ViomiReportEnvelope envelope, Map<String, Object> payload, String jwtImei) {
-        String imei = firstNonBlank(jwtImei, envelope.Imei, asText(payload.get("imei")));
-        return imei == null ? "viomi-unknown" : imei;
-    }
-
-    private String buildBatchId(String deviceId, String dataType, ViomiReportEnvelope envelope,
-                                Map<String, Object> payload) {
+    private String buildBatchId(String deviceId, String dataType, ViomiReportEnvelope envelope) {
         String reqId = envelope.ReqId == null ? "" : envelope.ReqId.trim();
-        String discriminator;
-        if (!reqId.isEmpty()) {
-            discriminator = reqId;
-        } else {
-            String normalized = deviceId + "|" + dataType + "|"
-                    + (envelope.Time == null ? "" : envelope.Time) + "|" + safeString(envelope.ResultData);
-            discriminator = shortHash(normalized);
-        }
-        return "viomi-" + deviceId + "-" + dataType + "-" + discriminator;
-    }
-
-    private Map<String, Object> buildQuality(ViomiReportEnvelope envelope, Map<String, Object> payload,
-                                             String dataType) {
-        Map<String, Object> quality = new LinkedHashMap<>();
-        quality.put("adapter", "viomi");
-        quality.put("dataType", dataType);
-        putIfPresent(quality, "appId", properties.getAppId());
-        putIfPresent(quality, "imei", firstNonBlank(envelope.Imei, asText(payload.get("imei"))));
-        putIfPresent(quality, "reqId", envelope.ReqId);
-        putIfPresent(quality, "commandCode", envelope.CommandCode);
-        return quality;
+        String discriminator = reqId.isEmpty() ? envelope.Time + "|" + envelope.ResultData : reqId;
+        return "viomi-report-" + ViomiPullService.sha256(deviceId + "|" + dataType + "|" + discriminator)
+                .substring(0, 32);
     }
 
     private void mapHealth(Map<String, Object> p, List<Map<String, Object>> measurements,
                            List<Map<String, Object>> sleepSessions, long fallback) {
         addMetric(measurements, "HEART_RATE", "bpm", num(p.get("heartRate")),
                 parseTime(asText(p.get("hrTime")), fallback));
-        addMetric(measurements, "SPO2", "%", num(p.get("bloodOxygen")),
+        addMetric(measurements, "BLOOD_OXYGEN", "%", num(p.get("bloodOxygen")),
                 parseTime(asText(p.get("bloodOxygenTime")), fallback));
 
         Double systolic = num(p.get("bloodPressureMax"));
-        if (systolic != null) {
+        Double diastolic = num(p.get("bloodPressureMin"));
+        if (systolic != null && ViomiPullService.isPhysiologicallyPlausible("BLOOD_PRESSURE", systolic, diastolic)) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("metricType", "BLOOD_PRESSURE");
             m.put("measuredAt", parseTime(asText(p.get("bpTime")), fallback));
             m.put("primaryValue", systolic);
-            Double diastolic = num(p.get("bloodPressureMin"));
-            if (diastolic != null) {
-                m.put("secondaryValue", diastolic);
-            }
+            m.put("secondaryValue", diastolic);
             m.put("unit", "mmHg");
             m.put("source", SOURCE);
             measurements.add(m);
@@ -166,7 +136,7 @@ public class ViomiTelemetryMapper {
 
         String sleepTime = asText(p.get("sleepTime"));
         Double totalSleep = num(p.get("totalSleep"));
-        if (sleepTime != null && !sleepTime.isBlank() && totalSleep != null) {
+        if (sleepTime != null && !sleepTime.isBlank() && totalSleep != null && totalSleep > 0) {
             Long start = parseTime(sleepTime, null);
             if (start != null) {
                 long end = start + (long) (totalSleep * 1000L);
@@ -202,7 +172,9 @@ public class ViomiTelemetryMapper {
 
     private void addMetric(List<Map<String, Object>> measurements, String metricType, String unit,
                            Double value, Long measuredAt) {
-        if (value == null) {
+        if (value == null || !Double.isFinite(value)
+                || (("HEART_RATE".equals(metricType) || "BLOOD_OXYGEN".equals(metricType))
+                && !ViomiPullService.isPhysiologicallyPlausible(metricType, value, null))) {
             return;
         }
         Map<String, Object> m = new LinkedHashMap<>();
@@ -223,15 +195,8 @@ public class ViomiTelemetryMapper {
         if (raw == null || raw.isBlank()) {
             return null;
         }
-        String s = raw.trim();
-        if (s.chars().allMatch(Character::isDigit)) {
-            return s.length() <= 10 ? Long.parseLong(s) * 1000L : Long.parseLong(s);
-        }
-        try {
-            return LocalDateTime.parse(s, VIOMI_TIME_FMT).atZone(VIOMI_ZONE).toInstant().toEpochMilli();
-        } catch (DateTimeParseException e) {
-            return null;
-        }
+        Instant parsed = ViomiPullService.parseTime(raw.trim());
+        return parsed == null ? null : parsed.toEpochMilli();
     }
 
     private static double orZero(Double v) {
@@ -264,41 +229,9 @@ public class ViomiTelemetryMapper {
         return s.isBlank() ? null : s;
     }
 
-    private static String firstNonBlank(String... values) {
-        for (String v : values) {
-            if (v != null && !v.isBlank()) {
-                return v.trim();
-            }
-        }
-        return null;
-    }
-
-    private static void putIfPresent(Map<String, Object> map, String key, String value) {
-        if (value != null && !value.isBlank()) {
-            map.put(key, value);
-        }
-    }
-
     private static long resolveEnvelopeTime(ViomiReportEnvelope envelope) {
         Long t = parseTime(envelope == null ? null : envelope.Time);
         return t == null ? Instant.now().toEpochMilli() : t;
     }
 
-    private static String safeString(String s) {
-        return s == null ? "" : s;
-    }
-
-    private static String shortHash(String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("MD5");
-            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : digest) {
-                sb.append(String.format("%02x", b));
-            }
-            return sb.substring(0, 12);
-        } catch (Exception e) {
-            return String.valueOf(Math.abs((long) input.hashCode()));
-        }
-    }
 }

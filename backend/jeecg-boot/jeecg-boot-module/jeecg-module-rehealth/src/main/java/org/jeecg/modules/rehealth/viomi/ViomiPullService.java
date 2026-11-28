@@ -1,7 +1,6 @@
 package org.jeecg.modules.rehealth.viomi;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import org.jeecg.modules.rehealth.ingest.HardwareIngestionPort;
 import org.jeecg.modules.rehealth.mobile.dto.DeviceBindRequestDto;
 import org.jeecg.modules.rehealth.mobile.dto.DeviceBindResponseDto;
 import org.jeecg.modules.rehealth.mobile.dto.TelemetryBatchRequestDto;
@@ -35,22 +34,25 @@ public class ViomiPullService {
     private static final ZoneId VIOMI_ZONE = ZoneId.of("Asia/Shanghai");
     private final ViomiOpenApiGateway gateway;
     private final ReHealthBusinessRepository businessRepository;
-    private final HardwareIngestionPort hardwareIngestionPort;
+    private final ViomiTelemetryPersistence persistence;
 
     public ViomiPullService(
             ViomiOpenApiGateway gateway,
             ReHealthBusinessRepository businessRepository,
-            HardwareIngestionPort hardwareIngestionPort
+            ViomiTelemetryPersistence persistence
     ) {
         this.gateway = gateway;
         this.businessRepository = businessRepository;
-        this.hardwareIngestionPort = hardwareIngestionPort;
+        this.persistence = persistence;
     }
 
     public ViomiBindResponseDto bind(String userId, ViomiBindRequestDto request) {
         String imei = requireImei(request == null ? null : request.imei);
         if (!gateway.deviceExists(imei)) throw new IllegalArgumentException("IMEI is not available to the configured Viomi account");
         String deviceId = deviceId(imei);
+        if (businessRepository.activeViomiOwners(deviceId).stream().anyMatch(owner -> !owner.equals(userId))) {
+            throw new IllegalArgumentException("Viomi watch is already bound to another account");
+        }
         DeviceBindRequestDto binding = new DeviceBindRequestDto();
         binding.deviceId = deviceId;
         binding.deviceName = "Viomi cloud watch";
@@ -69,7 +71,7 @@ public class ViomiPullService {
     public ViomiSyncResponseDto sync(String userId, ViomiSyncRequestDto request) {
         String imei = requireImei(request == null ? null : request.imei);
         String deviceId = deviceId(imei);
-        if (!businessRepository.hasActiveDeviceBinding(userId, deviceId)) {
+        if (!businessRepository.activeViomiOwners(deviceId).equals(List.of(userId))) {
             throw new SecurityException("Viomi device is not bound to the current user");
         }
         Instant end = request.endAt == null ? Instant.now() : Instant.ofEpochMilli(request.endAt);
@@ -98,8 +100,8 @@ public class ViomiPullService {
 
         TelemetryBatchRequestDto batch = new TelemetryBatchRequestDto();
         batch.schemaVersion = "telemetry-v2";
-        batch.batchId = "viomi-" + sha256(deviceId + "|" + begin + "|" + end + "|" + metrics).substring(0, 32);
-        batch.userId = userId;
+        batch.batchId = "viomi-" + sha256(deviceId + "|" + response.measurements.stream()
+                .map(item -> item.id).sorted().distinct().toList()).substring(0, 32);
         batch.deviceId = deviceId;
         batch.collectedFrom = begin.toEpochMilli();
         batch.collectedTo = end.toEpochMilli();
@@ -115,8 +117,7 @@ public class ViomiPullService {
             record.put("source", item.source);
             batch.measurements.add(record);
         }
-        TelemetryBatchResponseDto receipt = hardwareIngestionPort.acceptBatch(batch);
-        if (!receipt.accepted || !receipt.persisted) throw new IllegalStateException("Viomi telemetry was not durably persisted");
+        TelemetryBatchResponseDto receipt = persistence.write(userId, batch);
         response.status = receipt.status;
         response.persisted = true;
         return response;
@@ -153,7 +154,7 @@ public class ViomiPullService {
         out.secondaryValue = secondary;
         out.unit = unit;
         out.source = "viomi_cloud";
-        out.id = "viomi-" + sha256(deviceId + "|" + metric + "|" + out.measuredAt + "|" + primary + "|" + secondary).substring(0, 32);
+        out.id = recordId(deviceId, metric, out.measuredAt, primary, secondary);
         return out;
     }
 
@@ -170,7 +171,7 @@ public class ViomiPullService {
         }
     }
 
-    private static boolean isPhysiologicallyPlausible(String metric, double primary, Double secondary) {
+    static boolean isPhysiologicallyPlausible(String metric, double primary, Double secondary) {
         return switch (metric) {
             case "HEART_RATE" -> primary >= 20.0 && primary <= 250.0;
             case "BLOOD_OXYGEN" -> primary >= 50.0 && primary <= 100.0;
@@ -192,7 +193,11 @@ public class ViomiPullService {
         return "viomi-" + sha256(imei).substring(0, 24);
     }
 
-    private static String sha256(String value) {
+    static String recordId(String deviceId, String metric, long time, double primary, Double secondary) {
+        return "viomi-" + sha256(deviceId + "|" + metric + "|" + time + "|" + primary + "|" + secondary).substring(0, 32);
+    }
+
+    static String sha256(String value) {
         try {
             byte[] bytes = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
             StringBuilder out = new StringBuilder();

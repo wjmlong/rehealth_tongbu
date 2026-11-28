@@ -86,6 +86,26 @@ class InsuranceRiskServiceTest {
     }
 
     @Test
+    void protectedRuntimeUsesExistingTenantAndAssignmentScopesForDashboardListAndDetail() {
+        InsuranceRiskRepository repository = mock(InsuranceRiskRepository.class);
+        var team = new InsuranceAssignmentScope("manager-1", InsuranceAssignmentScope.MODE_TEAM);
+        when(repository.dashboard(1000, team)).thenReturn(new InsuranceRiskRepository.DashboardSnapshot(
+                2, 1, 0, 1, 1, 0, 0, null));
+        when(repository.subjects(1000, team, 1, 20, null, null))
+                .thenReturn(new InsuranceRiskRepository.SubjectPage(0, List.of()));
+        when(repository.subject(1000, team, SUBJECT_ONE)).thenReturn(java.util.Optional.empty());
+
+        InsuranceRiskService service = new InsuranceRiskService(repository, objectMapper, false, "production");
+        assertEquals(2, service.dashboard(1000, team).totalInsured());
+        service.insureds(1000, team, 1, 20, null, null);
+        InsuranceApiException error = assertThrows(InsuranceApiException.class,
+                () -> service.insured(1000, team, SUBJECT_ONE));
+        assertEquals(HttpStatus.NOT_FOUND, error.status());
+        verify(repository).subjects(1000, team, 1, 20, null, null);
+        verify(repository).subject(1000, team, SUBJECT_ONE);
+    }
+
+    @Test
     void latestMockRiskIsSyntheticAndNeverLeaksItsScoreLevelOrFactors() {
         InsuranceRiskRepository repository = mock(InsuranceRiskRepository.class);
         Timestamp evaluatedAt = Timestamp.from(Instant.parse("2026-08-11T06:00:00Z"));
