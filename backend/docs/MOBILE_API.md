@@ -25,6 +25,8 @@ Android
 
 `POST /rehealth/mobile/features/evaluate` 是唯一的生产型移动风险评估入口。后端 Java 不会调用 `rehealth-algorithms` 的 `/api/pias/predict` 或 `/api/pias/v2/predict` 进行生产评分。
 
+Jeecg 在同一客户端内按固定模型端点分别累计失败。缺少审核制品时，CVD 上游返回 HTTP 503 和 `model_unavailable`，现有移动入口返回 HTTP 200、业务 500。该端点熔断期间，认证的 RHI 预览仍会调用 `/v2/rhi/evaluate`。RHI 上游不可用或 RHI 自身熔断时，移动入口返回 HTTP 200、业务 503，整批无评分。两条路由均沿用三次失败和 30 秒冷却。
+
 ## 基础路径
 
 单体开发环境 URL：

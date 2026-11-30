@@ -418,6 +418,9 @@ git diff --check
      Without verified control-support trend the 20% component remains exactly zero.
    - Confirm Android/backend map snake_case response fields to camelCase DTO properties where needed.
    - Confirm `is_mock=true` is visible and not described as production model output.
+   - In the isolated preview stack, send three valid CVD requests with the reviewed model absent.
+     Immediately replay the same 28 RHI days and compare them with Android. Exercise retry during
+     cooldown and recovery after the model process restarts. Follow the [authenticated replay](docs/archive/acceptance/2026-11-30-rhi-circuit.md).
    - For local `admin` RHI QA, run
      `backend/deploy/rehealth/scripts/seed-admin-rhi-test-data.ps1`. Confirm it
      reports 1,180 measurements, 118 sleep sessions, 118 activities, 118
