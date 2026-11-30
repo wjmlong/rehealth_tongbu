@@ -100,6 +100,8 @@ RHI v2 now has an authenticated, non-authoritative preview path:
 `POST /rehealth/mobile/rhi/evaluate-series`. Android sends a bounded series of
 versioned 32-field daily requests to JeecgBoot; JeecgBoot calls
 `model-service POST /v2/rhi/evaluate` for each day and returns the ordered results.
+CVD scoring failures do not open the RHI circuit. An unavailable RHI evaluator
+returns HTTP 200 with Jeecg business code 503 and no series result.
 Android must never call model-service directly. Local RHI remains the offline
 default and the user must explicitly select the remote preview. This route does
 not persist an authoritative cloud RHI snapshot and does not replace the future
