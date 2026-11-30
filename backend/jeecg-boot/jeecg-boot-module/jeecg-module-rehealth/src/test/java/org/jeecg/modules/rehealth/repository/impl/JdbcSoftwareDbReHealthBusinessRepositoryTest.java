@@ -382,6 +382,7 @@ class JdbcSoftwareDbReHealthBusinessRepositoryTest {
         saveRisk("user-b", "request-user-b", 0.81);
         saveRisk("user-a", "preview", 0.81);
         jdbcTemplate.update("UPDATE rehealth_cvd_risk_result SET is_mock = TRUE WHERE request_id = 'preview'");
+        saveRisk("user-a", "qa-50m-fixture-day", 0.83);
         saveRisk("user-a", "unreviewed", 0.82);
         jdbcTemplate.update("UPDATE rehealth_cvd_risk_result SET scorer_mode = 'local_qa_fixture' WHERE request_id = 'unreviewed'");
 
