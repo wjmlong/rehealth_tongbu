@@ -301,7 +301,7 @@ fun AttributionScreen(
 }
 
 @Composable
-private fun AttributionContent(
+internal fun AttributionContent(
     state: AttributionUiState,
     rhiImprovement: AttributionRhiImprovementUi,
     rhiError: String?,
@@ -335,21 +335,29 @@ private fun AttributionContent(
                         modifier = Modifier.padding(top = Dimensions.PageSubtitleTop),
                     )
                 }
-                IconButton(onClick = onRetry) {
-                    Icon(Icons.Outlined.Refresh, "刷新归因数据", tint = Palette.Accent)
+                val refreshing = state.refreshPhase == AttributionRefreshPhase.LOADING ||
+                    state.refreshPhase == AttributionRefreshPhase.REFRESHING
+                IconButton(onClick = onRetry, enabled = !refreshing) {
+                    if (refreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(Dimensions.BannerSpinner)
+                                .semantics { stateDescription = "正在刷新归因数据" },
+                            color = Palette.Accent,
+                            strokeWidth = Dimensions.BannerSpinnerStroke,
+                        )
+                    } else {
+                        Icon(Icons.Outlined.Refresh, "刷新归因数据", tint = Palette.Accent)
+                    }
                 }
             }
         }
         item {
             AttributionPeriodSelector(state.period, onPeriodSelected)
         }
-        state.refreshMessage?.let { message ->
+        state.refreshMessage?.takeIf { state.refreshPhase == AttributionRefreshPhase.ERROR }?.let { message ->
             item {
                 AttributionRefreshBanner(
                     message = message,
-                    loading = state.refreshPhase == AttributionRefreshPhase.LOADING ||
-                        state.refreshPhase == AttributionRefreshPhase.REFRESHING,
-                    canRetry = state.refreshPhase == AttributionRefreshPhase.ERROR,
                     onRetry = onRetry,
                 )
             }
@@ -442,31 +450,19 @@ private fun AttributionPeriodSelector(
 @Composable
 private fun AttributionRefreshBanner(
     message: String,
-    loading: Boolean,
-    canRetry: Boolean,
     onRetry: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Dimensions.BannerRadius))
-            .background(if (canRetry) Palette.SurfaceWarning else Palette.AccentSoft)
+            .background(Palette.SurfaceWarning)
             .padding(
                 horizontal = Dimensions.BannerHorizontalPadding,
                 vertical = Dimensions.BannerVerticalPadding,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (loading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(Dimensions.BannerSpinner),
-                color = Palette.Accent,
-                strokeWidth = Dimensions.BannerSpinnerStroke,
-            )
-            Spacer(Modifier.width(Dimensions.BannerSpinnerGap))
-        }
         Text(message, color = Palette.TextSecondary, style = Type.Body, modifier = Modifier.weight(1f))
-        if (canRetry) {
-            TextButton(onClick = onRetry) { Text("重试", color = Palette.Accent, style = Type.Body) }
-        }
+        TextButton(onClick = onRetry) { Text("重试", color = Palette.Accent, style = Type.Body) }
     }
 }
 

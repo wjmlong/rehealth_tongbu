@@ -15,4 +15,4 @@ mvn -f backend/contracts/telemetry/pom.xml test -Dfixtures=src/test/resources/le
 mvn -f backend/contracts/telemetry/pom.xml test -Dtest=TelemetryContractRejectionTest
 ```
 
-The V5 Timescale writer checks replay content. A 409 content conflict is terminal. An identical source fact in a new batch is counted in the received batch but stored once; the batch has its own durable receipt and Outbox events. See [Device Service](../../device-service/README.md).
+The V5 Timescale writer checks replay content. A 409 content conflict is terminal. An identical source fact in a new batch is counted in the received batch but stored once; the batch has its own durable receipt and Outbox events. For HBand daily step totals (source `hband_wearable`, activity type `daily_steps`), a later observation in a new batch can advance the same daily row when steps, distance and calories are nondecreasing and duration and average heart rate are unchanged. An older consistent observation leaves the current row intact. Contradictory observations and reused batch IDs with different content still return 409. See [Device Service](../../device-service/README.md).

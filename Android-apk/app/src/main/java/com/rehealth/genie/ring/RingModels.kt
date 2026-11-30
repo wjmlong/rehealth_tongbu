@@ -1,5 +1,7 @@
 package com.rehealth.genie.ring
 
+import com.rehealth.genie.ring.data.RingMeasurementEntity
+
 enum class RingMetricType {
     HEART_RATE,
     HRV,
@@ -80,6 +82,7 @@ data class RingSyncResult(
     val recordsWritten: Int,
     val completedAt: Long,
     val requiresUpload: Boolean = true,
+    val persistedMeasurements: List<RingMeasurementEntity> = emptyList(),
 )
 
 interface RingActiveMeasurementPlanRepository {

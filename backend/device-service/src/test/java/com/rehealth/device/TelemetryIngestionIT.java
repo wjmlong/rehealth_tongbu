@@ -166,6 +166,32 @@ class TelemetryIngestionIT {
     }
 
     @Test
+    void hbandDailyActivityAdvancesOnceWithoutCountingOlderSnapshotsAgain() throws Exception {
+        var store = newStore();
+        var claims = owner("tenant-a", "user-a", "ring-a");
+        var request = mixedBatch("daily-first");
+        var activity = request.activitySessions.get(0);
+        activity.source = "hband_wearable";
+        activity.activityType = "daily_steps";
+        var firstTime = activity.endedAt;
+        store.write(claims, request, validate(request));
+        request.batchId = "daily-next";
+        activity.endedAt += 1000;
+        activity.steps += 10;
+        store.write(claims, request, validate(request));
+        request.batchId = "daily-stale";
+        activity.endedAt = firstTime;
+        activity.steps -= 10;
+        store.write(claims, request, validate(request));
+        assertEquals(1, scalarInt(store.jdbc(), "SELECT count(*) FROM hardware_activity"));
+        assertEquals(activity.steps + 10, scalarInt(store.jdbc(), "SELECT sum(steps) FROM hardware_activity"));
+        request.batchId = "daily-regression";
+        activity.endedAt += 2000;
+        assertEquals("TELEMETRY_SOURCE_CONFLICT", assertThrows(DeviceRequestException.class,
+                () -> store.write(claims, request, validate(request))).errorCode());
+    }
+
+    @Test
     void onlyCurrentOutboxLeaseCanCompleteAndDueQueryUsesPartialIndex() throws Exception {
         var fixture = newStore();
         var req = mixedBatch("outbox-fixture");

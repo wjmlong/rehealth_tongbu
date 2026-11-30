@@ -91,12 +91,41 @@ class RingCloudRepository(
             sleep,
             activity,
             vendor,
-            sessionStore.userId,
+            ownerUserId,
         )
+        enqueueBatch(request, ownerUserId, triggerUpload)
+    }
+
+    suspend fun enqueueManualMeasurements(
+        device: RingDevice,
+        collectedAt: Long,
+        measurements: List<RingMeasurementEntity>,
+    ): Result<String> = runCatching {
+        val owner = sessionStore.userId?.takeIf { sessionStore.isLoggedIn && it.isNotBlank() }
+            ?: error("请重新登录后同步。")
+        val binding = requireNotNull(wearableBindingProvider())
+        require(device.address.equals(binding.address, ignoreCase = true))
+        require(measurements.isNotEmpty() && measurements.all {
+            it.ownerUserId == owner && it.deviceId.equals(device.address, ignoreCase = true) &&
+                it.isLocallyCollectedFor(binding.vendor)
+        })
+        val request = telemetryBatchPayload(
+            device, collectedAt, "manual_measure", measurements, null, null, binding.vendor, owner,
+        )
+        enqueueBatch(request, owner, triggerUpload = true)
+    }
+
+    private suspend fun enqueueBatch(
+        request: TelemetryBatchRequestDto,
+        owner: String,
+        triggerUpload: Boolean,
+    ): String {
+        val batchId = requireNotNull(request.batchId)
         val now = nowProvider()
         syncRepository.enqueue(
             UploadQueueEntity(
-                id = request.batchId ?: error("无法生成遥测批次编号。"),
+                id = batchId,
+                ownerUserId = owner,
                 kind = "telemetry_batch",
                 payloadJson = gson.toJson(request),
                 status = "pending",
@@ -105,7 +134,7 @@ class RingCloudRepository(
             ),
         )
         if (triggerUpload) triggerSync()
-        request.batchId
+        return batchId
     }
 
     suspend fun fetchPatientMvp(): Result<PatientMvpPayload> = runCatching {

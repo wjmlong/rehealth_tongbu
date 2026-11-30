@@ -586,6 +586,24 @@ class RingViewModel(
         }
     }
 
+    fun confirmCloudBinding() {
+        val manager = wearableManager ?: return
+        val client = cloudRepository ?: return
+        val device = repository.connectedDevice.value ?: return
+        val owner = currentUserIdProvider() ?: return
+        if (repository.acquisitionMode != RingAcquisitionMode.BLUETOOTH ||
+            !manager.boundToCurrentUser || manager.activeBinding.value.address != device.address
+        ) return
+        viewModelScope.launch {
+            val result = client.bindDevice(device)
+            if (currentUserIdProvider() == owner && repository.connectedDevice.value?.address == device.address) {
+                mutableUiState.update {
+                    it.copy(message = if (result.isSuccess) "云端绑定已确认" else "云端绑定失败，请检查网络和登录后重试")
+                }
+            }
+        }
+    }
+
     fun disconnect() {
         restoreConnectionJob?.cancel()
         restoreConnectionJob = null
@@ -763,6 +781,7 @@ class RingViewModel(
     fun measure(type: RingMetricType) {
         viewModelScope.launch {
             Log.i(TAG, "measure clicked type=$type")
+            val device = repository.connectedDevice.value
             val action = "测量"
             mutableUiState.update {
                 it.copy(
@@ -781,6 +800,9 @@ class RingViewModel(
             runCatching { repository.measure(type) }
                 .onSuccess { result ->
                     progressJob.cancel()
+                    val upload = if (result.requiresUpload && result.persistedMeasurements.isNotEmpty() && device != null) {
+                        cloudRepository?.enqueueManualMeasurements(device, result.completedAt, result.persistedMeasurements)
+                    } else null
                     mutableUiState.update {
                         it.copy(
                             isSyncing = false,
@@ -788,7 +810,11 @@ class RingViewModel(
                             syncProgress = 100,
                             lastSyncAt = result.completedAt,
                             message = if (result.recordsWritten > 0) {
-                                "${type.displayName()}${action}完成，结果已保存"
+                                "${type.displayName()}${action}完成，结果已保存" + when {
+                                    upload == null -> ""
+                                    upload.isSuccess -> "，已进入上传队列"
+                                    else -> "，未能加入上传队列"
+                                }
                             } else {
                                 "没有读取到${type.displayName()}结果，请保持设备连接后重试"
                             },

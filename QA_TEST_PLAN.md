@@ -293,6 +293,10 @@ git diff --check
    - Turn Bluetooth on.
    - Scan from device binding screen.
    - Confirm the Release page offers exactly “HBand（MT116 蓝牙）” and “云米（IMEI 云端）”.
+   - 在蓝牙已连接、先前离线绑定未上云时，点“确认云端绑定”，核对服务端只确认当前账号和当前设备。再同步一次，核对 Room、队列、后台持久化和 recent 回读。
+   - HBand 同日第二次同步时，应接受更新观测时间的日累计并只保留一条活动。相同批次内容矛盾仍应返回 409。
+   - 已绑定后从数据页点血氧测量，核对本次新样本先落 Room、随即入队和持久化，冷启动 recent 可回读。
+   - 从首页和数据页进入归因，重复点击、刷新、等待加载及按系统返回。确认改善卡片在加载时位置稳定、历史不足可读，返回到进入前的标签。
    - Select HBand and connect the MT116 chosen by the current `productCode`.
    - Confirm a fresh Release install defaults to HBand; an upgraded MRD/RWFit selection migrates
      to HBand, while an existing Viomi binding remains selected.

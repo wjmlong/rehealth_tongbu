@@ -126,16 +126,36 @@ final class TimescaleRecordWriter {
                     record.averageHeartRate, record.source});
         }
         writeRows("""
-                INSERT INTO hardware_activity (
+                INSERT INTO hardware_activity AS current (
                   id, upload_batch_id, tenant_id, user_id, device_id,
                   source_record_id, started_at, ended_at, activity_type,
                   steps, distance_meters, calories_kcal, duration_minutes,
                   average_heart_rate, source
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (tenant_id, user_id, device_id, started_at, activity_type, source_record_id)
-                DO UPDATE SET source = EXCLUDED.source
-                WHERE rehealth_skip_matching_source((hardware_activity.ended_at, hardware_activity.steps, hardware_activity.distance_meters, hardware_activity.calories_kcal, hardware_activity.duration_minutes, hardware_activity.average_heart_rate, hardware_activity.source)
-                  IS NOT DISTINCT FROM (EXCLUDED.ended_at, EXCLUDED.steps, EXCLUDED.distance_meters, EXCLUDED.calories_kcal, EXCLUDED.duration_minutes, EXCLUDED.average_heart_rate, EXCLUDED.source))
+                DO UPDATE SET ended_at = EXCLUDED.ended_at, steps = EXCLUDED.steps,
+                              distance_meters = EXCLUDED.distance_meters, calories_kcal = EXCLUDED.calories_kcal,
+                              upload_batch_id = EXCLUDED.upload_batch_id
+                WHERE CASE
+                    WHEN current.activity_type = 'daily_steps' AND current.source = 'hband_wearable'
+                         AND EXCLUDED.source = current.source AND current.ended_at <> EXCLUDED.ended_at
+                         AND (current.duration_minutes, current.average_heart_rate) IS NOT DISTINCT FROM
+                             (EXCLUDED.duration_minutes, EXCLUDED.average_heart_rate)
+                    THEN CASE WHEN EXCLUDED.ended_at > current.ended_at
+                              THEN CASE WHEN EXCLUDED.steps >= current.steps
+                                             AND EXCLUDED.distance_meters >= current.distance_meters
+                                             AND EXCLUDED.calories_kcal >= current.calories_kcal
+                                        THEN true ELSE rehealth_skip_matching_source(false) END
+                              ELSE rehealth_skip_matching_source(EXCLUDED.steps <= current.steps
+                                     AND EXCLUDED.distance_meters <= current.distance_meters
+                                     AND EXCLUDED.calories_kcal <= current.calories_kcal) END
+                    ELSE rehealth_skip_matching_source(
+                        (current.ended_at, current.steps, current.distance_meters, current.calories_kcal,
+                         current.duration_minutes, current.average_heart_rate, current.source)
+                        IS NOT DISTINCT FROM
+                        (EXCLUDED.ended_at, EXCLUDED.steps, EXCLUDED.distance_meters, EXCLUDED.calories_kcal,
+                         EXCLUDED.duration_minutes, EXCLUDED.average_heart_rate, EXCLUDED.source))
+                END
                 """, rows);
     }
 

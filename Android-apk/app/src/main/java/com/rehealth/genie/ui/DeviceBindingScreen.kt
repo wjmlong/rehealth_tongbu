@@ -40,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,7 @@ internal fun DeviceBindingScreen(
     onScan: () -> Unit,
     onConnect: (RingDevice) -> Unit,
     onDisconnect: () -> Unit,
+    onConfirmCloudBinding: () -> Unit,
     onSync: () -> Unit,
     onStartBackgroundCollection: () -> Unit = {},
     onStopBackgroundCollection: () -> Unit = {},
@@ -223,6 +225,13 @@ internal fun DeviceBindingScreen(
                         "${it.address} · RSSI ${it.rssi ?: "--"}"
                     }
                     Text(identifier, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                }
+                if (state.acquisitionMode == RingAcquisitionMode.BLUETOOTH &&
+                    state.hasBoundBluetoothDevice && state.connectedDevice != null
+                ) {
+                    TextButton(onClick = onConfirmCloudBinding) {
+                        Text("确认云端绑定")
+                    }
                 }
                 if (state.message != null) {
                     Text(state.message, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))

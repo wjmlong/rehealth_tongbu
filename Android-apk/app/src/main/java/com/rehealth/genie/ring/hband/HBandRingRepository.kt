@@ -156,6 +156,7 @@ class HBandRingRepository internal constructor(
         HBandDataMapper.collectedTypes(batch),
         batch.size,
         System.currentTimeMillis(),
+        persistedMeasurements = batch.measurements,
     )
 
     private fun emptyResult() = RingSyncResult(emptySet(), 0, System.currentTimeMillis())

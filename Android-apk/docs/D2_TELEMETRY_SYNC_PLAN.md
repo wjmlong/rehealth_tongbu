@@ -27,6 +27,7 @@ Status: implemented software path; updated 2026-08-21.
   `rdi_daily_snapshot`、`rhi_manual_health_input`（`SyncRepository.kt` 私有 companion
   常量）；批次 `schemaVersion` 为 `telemetry-v2`。干预反馈不走该通用队列，使用独立的
   `intervention_feedback_queue` 实体。
+- A successful foreground HBand manual measurement returns its persisted measurement rows to the ViewModel. It enqueues only this sample set after checking the active device and signed-in owner. Signal waveforms remain local. Manual sync can re-enqueue a latest snapshot after the owner confirms a previously offline cloud binding.
 - WorkManager uploads through the authenticated Jeecg mobile client.
 - `401` pauses the queue for re-login; transient failures retry the same batch.
 - Institution care-plan feedback observes its exact owner-scoped Room queue row after submission.

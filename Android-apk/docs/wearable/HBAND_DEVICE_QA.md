@@ -4,6 +4,8 @@ Status: **HARDWARE_QA_PENDING**. A physical device has entered initial integrati
 but the complete connection, capability, data, and background QA matrix is not accepted.
 Automated tests and APK builds are not evidence of physical compatibility.
 
+For an already connected MT116, confirm the current account's cloud binding in the device page. Trigger a scalar measurement and verify the sequence from a real SDK callback to owner-scoped Room records, one upload batch, durable acceptance and recent readback. Check that a manual sample creates a batch without a separate history sync.
+
 ## Build the dedicated APK
 
 From `Android-apk`:

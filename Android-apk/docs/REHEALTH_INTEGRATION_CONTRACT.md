@@ -16,6 +16,8 @@ BLE collection is independent from network availability. Android must persist a
 health record in Room before it creates an upload item. Backend or model-service
 failure must not stop BLE collection.
 
+When a Bluetooth connection succeeded offline, the device page lets the signed-in owner confirm the current connected device through the existing mobile bind endpoint. A later manual sync enqueues a fresh batch. The same HBand daily activity key can be refreshed by a later nondecreasing cumulative snapshot in a new batch. Previous permanent authorization failures retain their queue status. HBand scalar measurements taken manually enqueue the rows saved by that measurement, with their signed-in owner and active device checked before submission.
+
 Android keeps exactly one active wearable binding in encrypted preferences. The
 Release registry contains only HBand and Viomi Cloud. The user-facing selector exposes
 HBand/MT116 Bluetooth and Viomi IMEI cloud binding; Release defaults to HBand and migrates

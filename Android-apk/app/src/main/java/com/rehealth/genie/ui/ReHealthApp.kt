@@ -29,6 +29,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -228,7 +230,9 @@ private fun MainShell(
     onGoToLogin: () -> Unit,
 ) {
     val application = LocalContext.current.applicationContext as ReHealthApplication
-    var selected by remember { mutableStateOf(Tab.Home) }
+    var selected by rememberSaveable { mutableStateOf(Tab.Home) }
+    var attributionReturnTab by rememberSaveable { mutableStateOf(Tab.Home) }
+    BackHandler(enabled = selected == Tab.Attribution) { selected = attributionReturnTab }
     // D3: observe upload queue state + pending feedback for the status banner
     val queueState by application.syncRepository.queueState.collectAsState()
     val pendingFeedback by application.interventionFeedbackRepository.observePendingFeedback()
@@ -277,6 +281,7 @@ private fun MainShell(
             onScan = onScan,
             onConnect = onConnect,
             onDisconnect = onDisconnect,
+            onConfirmCloudBinding = ringViewModel::confirmCloudBinding,
             onSync = onSync,
             onStartBackgroundCollection = { ringViewModel.startBackgroundCollection(application) },
             onStopBackgroundCollection = { ringViewModel.stopBackgroundCollection(application) },
@@ -312,7 +317,10 @@ private fun MainShell(
             ) {
                 Tab.entries.forEach { tab ->
                     Column(
-                        modifier = Modifier.weight(1f).clickable { selected = tab },
+                        modifier = Modifier.weight(1f).clickable {
+                            if (tab == Tab.Attribution && selected != tab) attributionReturnTab = selected
+                            selected = tab
+                        },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(tab.icon, tab.label, tint = if (selected == tab) Mint else Muted, modifier = Modifier.size(22.dp))

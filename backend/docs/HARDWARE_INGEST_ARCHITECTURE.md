@@ -16,6 +16,8 @@
   -> 持久化 ACCEPTED_PERSISTED / 幂等 ACCEPTED_DUPLICATE
 ```
 
+HBand 的 `hband_wearable/daily_steps` 按自然日使用稳定来源键。新批次可用更晚的观测结束时间推进该行，步数、距离、热量必须不下降，运动时长和平均心率保持一致。更旧且一致的快照幂等跳过；相同时刻矛盾、累计回退和同批次改内容仍返回 409。每日累计在数据库和行为汇总中只计一条。
+
 为向后兼容，`dietRecords` 是可选字段。每条记录都必须包含稳定 ID、`consumedAt`、`breakfast|lunch|dinner|snack` 之一以及有界描述；提供的营养值必须是有限且非负的数值。原始餐食图片不属于该契约。Android 必须先在本地持久化捕获的餐食，再将其加入可重试的遥测批次。
 
 个性化干预生成是独立的读取路径，绝不在接入流程中运行。Jeecg 调用受凭据保护的 Device Service 端点 `/rehealth/internal/v1/operations/users/{userId}/intervention-context`；该端点只读取当前认证租户/用户的当前自然日及有界近期趋势。因此，上传成功不依赖 LLM、`software_db` 或干预服务是否可用。

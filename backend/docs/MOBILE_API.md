@@ -3,6 +3,8 @@
 状态：E1 实现契约。
 模块：`jeecg-boot/jeecg-boot-module/jeecg-module-rehealth`。
 
+设备遥测 `measurements/batch` 对 HBand 日累计步数接受同一来源键的更晚单调快照，按日保留一行；冲突细则见[硬件遥测接入架构](HARDWARE_INGEST_ARCHITECTURE.md)。
+
 ## 边界
 
 ReHealth 生产后端代码位于 `jeecg-module-rehealth`；本仓库运行时不包含上游 Demo 模块。
