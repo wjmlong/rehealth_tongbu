@@ -25,6 +25,8 @@ import com.rehealth.genie.features.HealthMemorySnapshot
 import com.rehealth.genie.features.CvdFeatureVector
 import com.rehealth.genie.rhi.toClinicalBloodPressureValues
 import com.rehealth.genie.rhi.toClinicalLabValues
+import com.rehealth.genie.ring.isDisplayableSource
+import com.rehealth.genie.data.sync.withoutRestoreMirrors
 import com.rehealth.genie.ring.RingUiState
 import com.rehealth.genie.ring.provider.WearableVendor
 import com.rehealth.genie.ui.theme.Ink
@@ -123,9 +125,9 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
             profile = AttributionDataProvenance.trustedProfile(state.patientMvp),
             labs = manualInput?.toClinicalLabValues(),
             clinicalBloodPressure = manualInput?.toClinicalBloodPressureValues(),
-            ringMeasurements = measurements,
-            ringActivities = activities,
-            ringSleepSessions = state.sleep?.let { listOf(it) }.orEmpty(),
+            ringMeasurements = measurements.filter { isDisplayableSource(it.source, allowPreview = false) }.withoutRestoreMirrors(),
+            ringActivities = activities.filter { isDisplayableSource(it.source, allowPreview = false) },
+            ringSleepSessions = state.sleep?.takeIf { isDisplayableSource(it.source, allowPreview = false) }?.let { listOf(it) }.orEmpty(),
         ).let { base ->
             if (base.profile == null && debugMockProfile != null) {
                 base.copy(profile = debugMockProfile)
@@ -138,6 +140,7 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
     )
 
     val outcome = application.remotePhmService.evaluateFeatures(vector)
+    if (ownerUserId != application.sessionStore.userId) return
     val result = outcome.result
     val debugReplayCandidate = DebugMockFactor16Replay.evaluate(
         vector = vector,

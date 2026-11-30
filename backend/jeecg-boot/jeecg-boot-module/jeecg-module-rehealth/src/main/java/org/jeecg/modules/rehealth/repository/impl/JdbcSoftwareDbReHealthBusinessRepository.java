@@ -535,7 +535,8 @@ public class JdbcSoftwareDbReHealthBusinessRepository implements ReHealthBusines
         List<PersistedRiskPoint> risks = jdbcTemplate.query("""
                 SELECT evaluated_at, risk_score
                 FROM rehealth_cvd_risk_result
-                WHERE user_id = ?
+                WHERE user_id = ? AND is_mock = FALSE AND scorer_mode = 'real_available'
+                  AND request_id NOT LIKE 'qa-50m-%'
                 ORDER BY evaluated_at DESC, id DESC
                 LIMIT 90
                 """, (resultSet, rowNum) -> new PersistedRiskPoint(

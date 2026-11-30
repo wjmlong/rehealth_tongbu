@@ -165,7 +165,6 @@ class RemotePhmService(
         forecastDays: Int = 30,
         language: String = "zh",
     ): IndividualAttributionResult {
-        require(history.isNotEmpty()) { "暂无真实风险历史，完成风险评估后再试。" }
         val client = requireNotNull(authenticatedApi) { "归因服务未配置，请联系管理员。" }
         val request = IndividualAttributionRequestDto(
             risk_history = history.map {
@@ -183,6 +182,10 @@ class RemotePhmService(
             is ApiResult.ServiceUnavailable -> throw IllegalStateException("归因服务暂时不可用，请稍后重试。")
             is ApiResult.NetworkError -> throw IllegalStateException("网络连接失败，请稍后重试。")
         }
+        check(response.is_mock == false && response.attribution_mode == "pias") {
+            "服务尚未提供已确认的 PIAS 结果"
+        }
+        check(response.status in setOf("accumulating", "ready")) { "PIAS 服务暂时不可用，请重试" }
         return IndividualAttributionResult(
             status = response.status,
             historyDays = response.history_days,

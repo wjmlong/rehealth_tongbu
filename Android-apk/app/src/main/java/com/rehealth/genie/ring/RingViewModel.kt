@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.rehealth.genie.data.sync.withoutRestoreMirrors
 import com.rehealth.genie.data.sync.RingCloudRepository
 import com.rehealth.genie.data.RiskHistoryRepository
 import com.rehealth.genie.network.PatientMvpPayload
@@ -116,6 +117,9 @@ internal fun RingUiState.clearedForPatientSession(): RingUiState = copy(
  */
 data class PeriodAggregate(
     val windowDays: Int,
+    val latest: Map<RingMetricType, RingMeasurementEntity> = emptyMap(),
+    val latestActivity: RingActivityEntity? = null,
+    val latestSleep: RingSleepSessionEntity? = null,
     val avgHeartRate: Double? = null,
     val avgSpo2: Double? = null,
     val minSpo2: Double? = null,
@@ -843,12 +847,23 @@ class RingViewModel(
         val since = periodStartMillis(windowDays)
         val cloudMode = repository.acquisitionMode == RingAcquisitionMode.CLOUD
         val ownerUserId = activePatientUserId.value ?: return PeriodAggregate(windowDays)
+        val now = System.currentTimeMillis()
+        val allowPreview = previewSourcesEnabled || (com.rehealth.genie.BuildConfig.DEBUG && wearableManager?.activeBinding?.value?.vendor == WearableVendor.MOCK)
         val measurements = dao.getMeasurementsSinceForOwner(since, ownerUserId)
+            .filter { it.measuredAt <= now && isDisplayableSource(it.source, allowPreview) }
+            .withoutRestoreMirrors()
         val activities = if (cloudMode) emptyList() else dao.getActivitiesSinceForOwner(since, ownerUserId)
+            .filter { it.startedAt <= now && isDisplayableSource(it.source, allowPreview) }
         val sleep = if (cloudMode) emptyList() else dao.getSleepSessionsSinceForOwner(since, ownerUserId)
+            .filter { it.endedAt <= now && isDisplayableSource(it.source, allowPreview) }
+        val byType = measurements.groupBy { it.metricType }
+        val latest = RingMetricType.entries.mapNotNull { type ->
+            byType[type.name]?.maxByOrNull { it.measuredAt }?.let { type to it }
+        }.toMap()
 
         fun average(metricType: String, value: (RingMeasurementEntity) -> Double?): Double? {
-            val matching = measurements.filter { it.metricType == metricType }
+            val matching = byType[metricType].orEmpty()
+            if (!cloudMode && windowDays == 0) return matching.firstOrNull()?.let(value)
             val values = if (cloudMode) {
                 matching
                     .groupBy { localDateAt(it.measuredAt) }
@@ -873,6 +888,9 @@ class RingViewModel(
 
         return PeriodAggregate(
             windowDays = windowDays,
+            latest = latest,
+            latestSleep = sleep.maxByOrNull { it.endedAt },
+            latestActivity = activities.maxByOrNull { it.endedAt ?: it.startedAt },
             avgHeartRate = average(RingMetricType.HEART_RATE.name) { it.primaryValue },
             avgSpo2 = average(RingMetricType.BLOOD_OXYGEN.name) { it.primaryValue },
             minSpo2 = spo2Values.minOrNull(),

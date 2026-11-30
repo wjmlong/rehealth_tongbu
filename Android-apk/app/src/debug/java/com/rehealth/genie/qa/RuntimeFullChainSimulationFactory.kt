@@ -18,6 +18,7 @@ import com.rehealth.genie.ring.data.RingActivityEntity
 import com.rehealth.genie.ring.data.RingDataBatch
 import com.rehealth.genie.ring.data.RingMeasurementEntity
 import com.rehealth.genie.ring.data.RingSleepSessionEntity
+import com.rehealth.genie.ring.provider.FULL_CHAIN_SIMULATION_MODEL
 import com.rehealth.genie.ring.provider.DEBUG_MOCK_PRODUCT_CODE
 import com.rehealth.genie.ring.provider.WearableVendor
 import java.time.LocalDate
@@ -62,7 +63,7 @@ private class DebugFullChainSimulationRunner(
             application.activeWearableStore.recordConnectedDevice(
                 vendor = WearableVendor.MOCK,
                 device = SIMULATED_DEVICE,
-                modelCode = "RH-QA-50M",
+                modelCode = FULL_CHAIN_SIMULATION_MODEL,
                 firmwareVersion = "qa-1.0",
                 capabilityJson = """{"source":"synthetic_qa","days":$SIMULATION_DAYS}""",
             )
@@ -83,8 +84,8 @@ private class DebugFullChainSimulationRunner(
                 ),
             )
             application.database.rhiManualHealthInputDao().upsert(manual)
-            application.database.ringDataDao().deleteSourceData(SOURCE)
-            application.database.ringDataDao().insertBatch(
+            application.database.ringDataDao().replaceSourceData(
+                SOURCE, userId,
                 normalWearableBatch(firstDay, today).ownedBy(userId, SIMULATED_DEVICE.address),
             )
         }.fold(
@@ -105,7 +106,7 @@ private class DebugFullChainSimulationRunner(
 
         val rhiStage = runCatching {
             val localSummaries = listOf(7, 30, 90).associateWith { days ->
-                application.rhiRepository.refreshPeriod(days, today, profile)
+                application.rhiRepository.refreshPeriod(days, today, profile, allowPreview = true)
             }
             val localDetails = localSummaries.entries.joinToString("；") { (days, summary) ->
                 val value = summary.score?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
@@ -116,6 +117,7 @@ private class DebugFullChainSimulationRunner(
                 scoredOn = today,
                 profile = profile,
                 calculationSource = RhiCalculationSource.REMOTE,
+                allowPreview = true,
             )
             val remoteValue = remote.score?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
             success(
@@ -127,7 +129,7 @@ private class DebugFullChainSimulationRunner(
         stages += rhiStage
 
         val rdiStage = runCatching {
-            val summary = application.rdiRepository.refreshPeriod(VISIBLE_HISTORY_DAYS, today)
+            val summary = application.rdiRepository.refreshPeriod(VISIBLE_HISTORY_DAYS, today, allowPreview = true)
             val current = summary.history.lastOrNull()?.score
             val detail = buildString {
                 append("本地真实规则逐日计算并落库 ${summary.validDays}/$VISIBLE_HISTORY_DAYS 日")

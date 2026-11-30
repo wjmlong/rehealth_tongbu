@@ -392,6 +392,18 @@ private fun stableCloudRecordId(kind: String, serverId: String?, identity: Strin
         "${serverId?.trim().orEmpty()}|$identity".toByteArray(StandardCharsets.UTF_8),
     )}"
 
+/** recent uses the original source record ID plus the server-side device ID. */
+internal fun List<RingMeasurementEntity>.withoutRestoreMirrors(): List<RingMeasurementEntity> {
+    val originals = filterNot { it.id.startsWith("cloud-") }.groupBy { it.measuredAt }
+    return filterNot { restored ->
+        restored.id.startsWith("cloud-") && originals[restored.measuredAt].orEmpty().any { local ->
+            val identity = "${restored.ownerUserId}|${restored.deviceId}|${restored.metricType}|${restored.measuredAt}|${restored.source}"
+            local.ownerUserId == restored.ownerUserId && local.metricType == restored.metricType &&
+                local.source == restored.source && stableCloudRecordId("measurement", local.id, identity) == restored.id
+        }
+    }
+}
+
 private fun String?.normalizedCloudSource(): String =
     this?.trim()?.takeIf(String::isNotEmpty) ?: "cloud_restore"
 

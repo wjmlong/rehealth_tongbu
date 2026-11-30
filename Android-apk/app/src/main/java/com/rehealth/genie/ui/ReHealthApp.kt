@@ -246,11 +246,11 @@ private fun MainShell(
     val simulationScope = rememberCoroutineScope()
     var simulationRunning by remember { mutableStateOf(false) }
     var simulationReport by remember { mutableStateOf<FullChainSimulationReport?>(null) }
-    val canonicalRiskStatus = remember { mutableStateOf<RemoteFeatureEvaluateStatus?>(null) }
+    val canonicalRiskStatus = remember(application.sessionStore.userId) { mutableStateOf<RemoteFeatureEvaluateStatus?>(null) }
     var featureRefreshKey by remember { mutableIntStateOf(0) }
     LaunchedEffect(
         ringState.lastSyncAt,
-        ringState.collectedMetricCount,
+        ringState.collectedMetricCount, application.sessionStore.userId,
         ringState.patientMvp?.profile?.updatedAt,
         featureRefreshKey,
     ) {

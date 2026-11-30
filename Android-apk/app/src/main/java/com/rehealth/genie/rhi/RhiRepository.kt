@@ -15,6 +15,9 @@ import com.rehealth.genie.network.dto.RhiV2HistoryContextDto
 import com.rehealth.genie.network.dto.RhiV2PersonalBaselineDto
 import com.rehealth.genie.network.dto.RhiV2SeriesEvaluateRequestDto
 import com.rehealth.genie.network.dto.RhiV2SeriesEvaluateResponseDto
+import com.rehealth.genie.ring.isDisplayableSource
+import com.rehealth.genie.ring.previewSourcesEnabled
+import com.rehealth.genie.data.sync.withoutRestoreMirrors
 import com.rehealth.genie.ring.data.RingDataDao
 import com.google.gson.Gson
 import java.time.LocalDate
@@ -41,6 +44,7 @@ class RhiRepository(
         scoredOn: LocalDate = LocalDate.now(zoneId),
         profile: PatientProfilePayload? = null,
         calculationSource: RhiCalculationSource = RhiCalculationSource.LOCAL,
+        allowPreview: Boolean = previewSourcesEnabled,
     ): RhiPeriodSummary {
         require(periodDays in setOf(1, 7, 30, 90)) { "RHI period must be 1, 7, 30, or 90 days" }
         val calculationDays = maxOf(periodDays, PERSONAL_BASELINE_DAYS)
@@ -52,8 +56,11 @@ class RhiRepository(
         val authenticatedUserId = userIdProvider()?.takeIf { it.isNotBlank() }
         val persistenceUserId = authenticatedUserId ?: LOCAL_DEVICE_USER
         val activities = ringDataDao.getActivitiesSinceForOwner(since, persistenceUserId)
+            .filter { isDisplayableSource(it.source, allowPreview) }
         val sleepSessions = ringDataDao.getSleepSessionsSinceForOwner(since, persistenceUserId)
+            .filter { isDisplayableSource(it.source, allowPreview) }
         val measurements = ringDataDao.getMeasurementsSinceForOwner(since, persistenceUserId)
+            .filter { isDisplayableSource(it.source, allowPreview) }.withoutRestoreMirrors()
         val manual = authenticatedUserId?.let { manualInputDao?.get(it) }
         val feedback = authenticatedUserId?.let { owner ->
             interventionFeedbackDao?.completedFeedbackSince(owner, since)
@@ -120,7 +127,7 @@ class RhiRepository(
             daily = daily,
             calculationSource = calculationSource,
             algorithmVersion = summary.algorithmVersion,
-            enqueueForUpload = authenticatedUserId != null,
+            enqueueForUpload = authenticatedUserId != null && !allowPreview,
         )
         return summary
     }

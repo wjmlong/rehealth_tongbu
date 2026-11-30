@@ -4,6 +4,9 @@ import com.rehealth.genie.ring.RingMetricType
 import com.rehealth.genie.ring.data.RingActivityEntity
 import com.rehealth.genie.rhi.RhiManualHealthInputDao
 import com.rehealth.genie.rhi.toClinicalBloodPressureValues
+import com.rehealth.genie.ring.isDisplayableSource
+import com.rehealth.genie.ring.previewSourcesEnabled
+import com.rehealth.genie.data.sync.withoutRestoreMirrors
 import com.rehealth.genie.ring.data.RingDataDao
 import com.rehealth.genie.ring.data.RingMeasurementEntity
 import com.rehealth.genie.ring.data.RingSleepSessionEntity
@@ -53,14 +56,14 @@ class RdiRepository(
     fun observeLatest(): Flow<RdiSnapshotBundle?> = rdiDao.observeLatest(userKey())
 
     fun observeLatestDisplay(): Flow<RdiDisplayData?> = observeLatest().map { bundle ->
-        bundle ?: return@map null
+        if (bundle == null || (bundle.snapshot.isMock && !previewSourcesEnabled)) return@map null
         val sevenDaysAgo = rdiDao.snapshotForDay(
             bundle.snapshot.userId,
             LocalDate.parse(bundle.snapshot.scoredOn).minusDays(7).toString(),
         )
         RdiDisplayData(
             score = bundle.snapshot.displayScore,
-            delta7d = sevenDaysAgo?.let { bundle.snapshot.displayScore - it.displayScore },
+            delta7d = sevenDaysAgo?.takeIf { it.isMock == bundle.snapshot.isMock }?.let { bundle.snapshot.displayScore - it.displayScore },
             confidence = bundle.snapshot.dataConfidence,
             status = bundle.snapshot.status,
             scoredOn = bundle.snapshot.scoredOn,
@@ -68,20 +71,23 @@ class RdiRepository(
         )
     }
 
-    suspend fun refresh(scoredOn: LocalDate = LocalDate.now(zoneId)): RdiDisplayData {
+    suspend fun refresh(scoredOn: LocalDate = LocalDate.now(zoneId), allowPreview: Boolean = previewSourcesEnabled): RdiDisplayData {
         val userId = userKey()
         val since = scoredOn.minusDays(28).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val existing = rdiDao.snapshotForDay(userId, scoredOn.toString())
         val previous = rdiDao.latestBefore(userId, scoredOn.toString())
         val activities = ringDataDao.getActivitiesSinceForOwner(since, userId)
+            .filter { isDisplayableSource(it.source, allowPreview) }
         val sleepSessions = ringDataDao.getSleepSessionsSinceForOwner(since, userId)
+            .filter { isDisplayableSource(it.source, allowPreview) }
         val measurements = ringDataDao.getMeasurementsSinceForOwner(since, userId)
+            .filter { isDisplayableSource(it.source, allowPreview) }.withoutRestoreMirrors()
         val (validDays, staleDays) = computeValidDays(activities, sleepSessions, measurements, scoredOn)
         val anchoredBaselines = loadAnchoredBaselines(userId, scoredOn)
         val bloodPressure = rhiManualHealthInputDao.get(userId)?.toClinicalBloodPressureValues()
         val confirmedLabs = rdiLabMealDao.confirmedLabs(userId)
         val confirmedMeals = rdiLabMealDao.confirmedMeals(userId)
-        val dietRecords = dietRecordsForDay(userId, scoredOn)
+        val dietRecords = dietRecordsForDay(userId, scoredOn).filter { isDisplayableSource(it.source, allowPreview) }
         val isMock = containsMockSource(activities, sleepSessions, measurements)
         val calculation = RdiEngine.calculate(
             RdiCalculationInput(
@@ -90,7 +96,8 @@ class RdiRepository(
                 activities = activities,
                 sleepSessions = sleepSessions,
                 measurements = measurements,
-                previousDisplayScore = previous?.displayScore ?: existing?.displayScore,
+                previousDisplayScore = previous?.takeIf { allowPreview || !it.isMock }?.displayScore
+                    ?: existing?.takeIf { allowPreview || !it.isMock }?.displayScore,
                 validDays = validDays,
                 staleDays = staleDays,
                 anchoredBaselines = anchoredBaselines,
@@ -101,7 +108,7 @@ class RdiRepository(
                 isMock = isMock,
             ),
         )
-        maybeEstablishBaselines(userId, activities, sleepSessions, measurements, scoredOn)
+        if (!isMock) maybeEstablishBaselines(userId, activities, sleepSessions, measurements, scoredOn)
         val now = clock()
         val snapshotId = "$userId:${scoredOn}"
         val snapshot = RdiDailySnapshotEntity(
@@ -148,7 +155,7 @@ class RdiRepository(
         val sevenDaysAgo = rdiDao.snapshotForDay(userId, scoredOn.minusDays(7).toString())
         return RdiDisplayData(
             score = snapshot.displayScore,
-            delta7d = sevenDaysAgo?.let { snapshot.displayScore - it.displayScore },
+            delta7d = sevenDaysAgo?.takeIf { it.isMock == snapshot.isMock }?.let { snapshot.displayScore - it.displayScore },
             confidence = snapshot.dataConfidence,
             status = snapshot.status,
             scoredOn = snapshot.scoredOn,
@@ -207,22 +214,26 @@ class RdiRepository(
         periodDays: Int,
         scoredOn: LocalDate = LocalDate.now(zoneId),
         interventions: List<RdiScenarioIntervention> = emptyList(),
+        allowPreview: Boolean = previewSourcesEnabled,
     ): RdiPeriodSummary {
         require(periodDays in setOf(7, 30, 90)) { "RDI period must be 7, 30, or 90 days" }
-        val current = refresh(scoredOn)
+        val current = refresh(scoredOn, allowPreview)
         val since = scoredOn.minusDays((RDI_HISTORY_DAYS + RDI_WARMUP_DAYS).toLong())
             .atStartOfDay(zoneId)
             .toInstant()
             .toEpochMilli()
         val userId = userKey()
         val activities = ringDataDao.getActivitiesSinceForOwner(since, userId)
+            .filter { isDisplayableSource(it.source, allowPreview) }
         val sleepSessions = ringDataDao.getSleepSessionsSinceForOwner(since, userId)
+            .filter { isDisplayableSource(it.source, allowPreview) }
         val measurements = ringDataDao.getMeasurementsSinceForOwner(since, userId)
+            .filter { isDisplayableSource(it.source, allowPreview) }.withoutRestoreMirrors()
         val anchoredBaselines = loadAnchoredBaselines(userId, scoredOn)
         val bloodPressure = rhiManualHealthInputDao.get(userId)?.toClinicalBloodPressureValues()
         val confirmedLabs = rdiLabMealDao.confirmedLabs(userId)
         val confirmedMeals = rdiLabMealDao.confirmedMeals(userId)
-        val dietRecords = dietRecordsBetween(userId, since)
+        val dietRecords = dietRecordsBetween(userId, since).filter { isDisplayableSource(it.source, allowPreview) }
         val isMock = containsMockSource(activities, sleepSessions, measurements)
         val calculatedDays = withContext(Dispatchers.Default) {
             (RDI_HISTORY_DAYS - 1 downTo 0).map { daysAgo ->
@@ -281,7 +292,7 @@ class RdiRepository(
             periodDays = periodDays,
             currentScore = current.score.takeIf { currentIsValid },
             currentConfidence = current.confidence,
-            dailyScores = dailyScores,
+            dailyScores = dailyScores.filter { !it.date.isBefore(scoredOn.minusDays(periodDays - 1L)) },
         )
         val impact = RdiPeriodImpactAggregator.summarize(
             periodDays = periodDays,

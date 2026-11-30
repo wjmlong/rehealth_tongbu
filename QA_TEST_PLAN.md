@@ -13,6 +13,12 @@
 Last reviewed: 2026-08-04
 Scope: Android MVP, backend services, model-service, contract gates, and release QA. This plan is not final release approval; see `STATUS.md` for current blockers.
 
+## OnePlus tab and history regression
+
+- Record ordinary bottom-tab navigation in both directions, cold start, cached return, slow response, failed request and retry. Compare title bounds frame by frame.
+- Verify the visible blood oxygen card against original Room samples on Today and 7/30/90-day windows. Check source, owner, local day and exact recent mirrors independently.
+- Test the 118-day simulator only in an isolated Debug package/account. Restart the process and verify the existing 7/30/90-day selectors read the stored history.
+
 ## Test Environment
 
 - Run commands from the repository root unless a command explicitly changes directory.

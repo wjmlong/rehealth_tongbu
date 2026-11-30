@@ -64,6 +64,12 @@ class RingCloudRepositoryTest {
 
         val batch = RingCloudRepository.telemetryRestoreBatch(response, "admin-user")
 
+        val mirror = batch.measurements.single()
+        val local = mirror.copy(id = "measurement-1", deviceId = "local-device")
+        val otherSource = local.copy(id = "independent", source = "another-source")
+        assertEquals(listOf(local, otherSource), listOf(mirror, local, otherSource).withoutRestoreMirrors())
+        assertEquals(listOf(mirror, otherSource), listOf(mirror, otherSource).withoutRestoreMirrors())
+
         assertEquals(3, batch.size)
         assertTrue(batch.measurements.single().id.startsWith("cloud-measurement-"))
         assertEquals("admin-user", batch.measurements.single().ownerUserId)

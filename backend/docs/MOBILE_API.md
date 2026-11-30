@@ -82,7 +82,7 @@ http://localhost:8080/jeecg-boot/rehealth/mobile
 | 方法 | 路径 | E1 行为 |
 | --- | --- | --- |
 | `GET` | `/rehealth/mobile/health` | ReHealth 模块的开发健康检查。 |
-| `POST` | `/rehealth/mobile/attribution/events` | 通过认证代理到 PIAS `POST /api/pias/v2/attribute/individual`；`software_db` 启用时，在当前用户下持久化请求和结果。 |
+| `POST` | `/rehealth/mobile/attribution/events` | 通过认证代理到 PIAS `POST /api/pias/v2/attribute/individual`；`software_db` 启用时，在当前用户下持久化请求和结果。归因历史只选择该用户明确标为非 Mock 且 scorer_mode 为 real_available 的风险记录。显式全链路演练的 qa-50m 请求也会排除，使用真实评分器计算的演练数据仍属模拟输入。 |
 | `POST` | `/rehealth/mobile/agent/messages` | 认证的健康助手代理；后端组装已持久化的用户上下文、执行限流，并默认使用 Java LangChain4j。Provider 凭据绝不进入 APK。 |
 | `GET` | `/rehealth/mobile/agent/conversations/latest` | 读取当前用户+租户隔离的最新会话（含消息历史），登录后恢复本机/服务端最新会话。 |
 

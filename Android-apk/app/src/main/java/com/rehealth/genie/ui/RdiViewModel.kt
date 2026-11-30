@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.rehealth.genie.ReHealthApplication
+import com.rehealth.genie.ring.inWearablePreview
 import com.rehealth.genie.rdi.RdiDisplayData
 import com.rehealth.genie.rdi.RdiPeriodSummary
 import com.rehealth.genie.rdi.RdiScenarioIntervention
@@ -38,6 +39,7 @@ class RdiViewModel(
             try {
                 _periodSummary.value = application.rdiRepository.refreshPeriod(
                     periodDays = periodDays,
+                    allowPreview = application.inWearablePreview(),
                     interventions = interventions,
                 )
                 _refreshError.value = null

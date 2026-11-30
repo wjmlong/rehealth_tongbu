@@ -134,7 +134,8 @@ internal fun HomeScreen() {
     )
     val behaviorState by behaviorViewModel.state.collectAsState()
 
-    LaunchedEffect(chatOwnerKey) {
+    val today = currentLocalDay()
+    LaunchedEffect(chatOwnerKey, today) {
         behaviorViewModel.refreshToday()
     }
 
@@ -309,7 +310,7 @@ internal fun HomeScreen() {
                     )
                 }
             }
-            if (behaviorState.records.isNotEmpty() || behaviorState.isLoading || behaviorState.isUploading) {
+            if (behaviorState.hasVisibleCard(today)) {
                 item(key = "today-behavior") {
                     HomeTodayBehaviorCard(behaviorState)
                 }

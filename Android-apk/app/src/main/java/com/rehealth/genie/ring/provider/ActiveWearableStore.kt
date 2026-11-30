@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal const val FULL_CHAIN_SIMULATION_MODEL = "RH-QA-50M"
+
 data class ActiveWearableBinding(
     val productCode: String,
     val vendor: WearableVendor,
@@ -82,6 +84,7 @@ class ActiveWearableStore(
         storedBinding = storedBinding,
         forceDefaultSelection = forceDefaultSelection,
         allowedVendors = allowedVendors,
+        currentOwnerKey = userIdProvider()?.takeIf(String::isNotBlank)?.let(::userKey),
     )
     private val mutableActiveBinding = MutableStateFlow(initialBinding)
 
@@ -305,9 +308,14 @@ internal fun resolveInitialWearableBinding(
     storedBinding: ActiveWearableBinding,
     forceDefaultSelection: Boolean,
     allowedVendors: Set<WearableVendor>? = null,
+    currentOwnerKey: String? = null,
 ): ActiveWearableBinding {
     if (allowedVendors != null && storedBinding.vendor !in allowedVendors) return defaultBinding
     if (!forceDefaultSelection) return storedBinding
+    // The Debug full-chain runner explicitly bound this fixture. Preserve that choice across process death.
+    if (storedBinding.vendor == WearableVendor.MOCK && storedBinding.modelCode == FULL_CHAIN_SIMULATION_MODEL &&
+        currentOwnerKey != null && storedBinding.boundByUserKey == currentOwnerKey
+    ) return storedBinding
     return storedBinding.takeIf { stored ->
         stored.productCode == defaultBinding.productCode && stored.vendor == defaultBinding.vendor
     } ?: defaultBinding

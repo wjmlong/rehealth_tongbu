@@ -236,24 +236,25 @@ interface RingDataDao {
     )
     suspend fun getSleepSessionsSinceForOwner(since: Long, ownerUserId: String): List<RingSleepSessionEntity>
 
-    @Query("DELETE FROM ring_measurements WHERE source = :source")
-    suspend fun deleteMeasurementsBySource(source: String)
+    @Query("DELETE FROM ring_measurements WHERE source = :source AND owner_user_id = :owner")
+    suspend fun deleteMeasurementsBySource(source: String, owner: String)
 
-    @Query("DELETE FROM ring_sleep_sessions WHERE source = :source")
-    suspend fun deleteSleepSessionsBySource(source: String)
+    @Query("DELETE FROM ring_sleep_sessions WHERE source = :source AND owner_user_id = :owner")
+    suspend fun deleteSleepSessionsBySource(source: String, owner: String)
 
-    @Query("DELETE FROM ring_activities WHERE source = :source")
-    suspend fun deleteActivitiesBySource(source: String)
+    @Query("DELETE FROM ring_activities WHERE source = :source AND owner_user_id = :owner")
+    suspend fun deleteActivitiesBySource(source: String, owner: String)
 
-    @Query("DELETE FROM ring_signal_chunks WHERE source = :source")
-    suspend fun deleteSignalChunksBySource(source: String)
+    @Query("DELETE FROM ring_signal_chunks WHERE source = :source AND owner_user_id = :owner")
+    suspend fun deleteSignalChunksBySource(source: String, owner: String)
 
     @Transaction
-    suspend fun deleteSourceData(source: String) {
-        deleteMeasurementsBySource(source)
-        deleteSleepSessionsBySource(source)
-        deleteActivitiesBySource(source)
-        deleteSignalChunksBySource(source)
+    suspend fun replaceSourceData(source: String, owner: String, batch: RingDataBatch) {
+        deleteMeasurementsBySource(source, owner)
+        deleteSleepSessionsBySource(source, owner)
+        deleteActivitiesBySource(source, owner)
+        deleteSignalChunksBySource(source, owner)
+        insertBatch(batch)
     }
 
     @Transaction
