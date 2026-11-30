@@ -1,6 +1,7 @@
 package org.jeecg.modules.rehealth.model.impl;
 
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpExchange;
 import org.jeecg.modules.rehealth.mobile.dto.RiskEvaluateRequestDto;
 import org.jeecg.modules.rehealth.model.ModelServiceErrorCode;
 import org.jeecg.modules.rehealth.model.ModelServiceException;
@@ -10,12 +11,19 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HttpModelServiceClientObservabilityTest {
     private HttpServer server;
@@ -100,6 +108,80 @@ class HttpModelServiceClientObservabilityTest {
 
         assertEquals(ModelServiceErrorCode.TIMEOUT, timeout.code());
         assertEquals(ModelServiceErrorCode.CIRCUIT_OPEN, circuit.code());
+    }
+
+    @Test
+    void overlappingCvdFailuresCannotBlockRhiOrBeClearedByRhiSuccess() throws Exception {
+        AtomicInteger riskCalls = new AtomicInteger();
+        AtomicInteger rhiCalls = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(3);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService workers = Executors.newCachedThreadPool();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(workers);
+        server.createContext("/v1/cvd/risk/evaluate", exchange -> {
+            riskCalls.incrementAndGet();
+            entered.countDown();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            respond(exchange, 503, "{\"detail\":{\"code\":\"model_unavailable\"}}");
+        });
+        server.createContext("/v2/rhi/evaluate", exchange -> {
+            rhiCalls.incrementAndGet();
+            respond(exchange, 200, "{\"model_version\":\"qa-response\"}");
+        });
+        server.start();
+        HttpModelServiceClient client = new HttpModelServiceClient(baseUrl(), baseUrl(), 10);
+        try {
+            List<Future<ModelServiceErrorCode>> failures = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                failures.add(workers.submit(() -> assertThrows(ModelServiceException.class,
+                        () -> client.evaluateRisk(new RiskEvaluateRequestDto())).code()));
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            client.evaluateRhi(null);
+            release.countDown();
+            for (Future<ModelServiceErrorCode> failure : failures) {
+                assertEquals(ModelServiceErrorCode.UNAVAILABLE, failure.get(5, TimeUnit.SECONDS));
+            }
+            client.evaluateRhi(null);
+            assertEquals(ModelServiceErrorCode.CIRCUIT_OPEN, assertThrows(ModelServiceException.class,
+                    () -> client.evaluateRisk(new RiskEvaluateRequestDto())).code());
+            assertEquals(3, riskCalls.get());
+            assertEquals(2, rhiCalls.get());
+        } finally {
+            release.countDown();
+            workers.shutdownNow();
+        }
+    }
+
+    @Test
+    void outageIsReportedAndEachRouteTripsOnItsOwnFailure() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.start();
+        String url = baseUrl();
+        server.stop(0);
+        server = null;
+        HttpModelServiceClient client = new HttpModelServiceClient(url, url, 2, 1, 30);
+        assertEquals(ModelServiceErrorCode.TRANSPORT, assertThrows(ModelServiceException.class,
+                () -> client.evaluateRisk(new RiskEvaluateRequestDto())).code());
+        assertEquals(ModelServiceErrorCode.TRANSPORT, assertThrows(ModelServiceException.class,
+                () -> client.evaluateRhi(null)).code());
+        assertEquals(ModelServiceErrorCode.CIRCUIT_OPEN, assertThrows(ModelServiceException.class,
+                () -> client.evaluateRhi(null)).code());
+        assertEquals(ModelServiceErrorCode.CIRCUIT_OPEN, assertThrows(ModelServiceException.class,
+                () -> client.evaluateRisk(new RiskEvaluateRequestDto())).code());
+    }
+
+    private static void respond(HttpExchange exchange, int status, String json) throws IOException {
+        try (exchange) {
+            byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, bytes.length);
+            exchange.getResponseBody().write(bytes);
+        }
     }
 
     private HttpServer server(com.sun.net.httpserver.HttpHandler handler) throws IOException {
