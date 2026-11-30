@@ -1,6 +1,8 @@
 package com.rehealth.genie.ui
 
 import android.widget.Toast
+import com.rehealth.genie.ReHealthApplication
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -131,7 +133,10 @@ internal fun DataScreen(
     onSync: () -> Unit,
 ) {
     var selectedPeriod by remember { mutableIntStateOf(DEFAULT_DATA_PERIOD_INDEX) }
-    val rhiViewModel: RhiViewModel = viewModel(factory = RhiViewModel.Factory(LocalContext.current))
+    val application = LocalContext.current.applicationContext as ReHealthApplication
+    val owner = application.sessionStore.userId
+    val day = currentLocalDay()
+    val rhiViewModel: RhiViewModel = viewModel(key = "data-rhi-$owner", factory = RhiViewModel.Factory(application))
     val rhiPeriodSummary by rhiViewModel.periodSummary.collectAsState()
     val rhiRefreshError by rhiViewModel.refreshError.collectAsState()
     var showBloodGlucoseCalibration by remember { mutableStateOf(false) }
@@ -152,14 +157,17 @@ internal fun DataScreen(
         return
     }
     // 真实周期聚合：切换 今日/7天/30天/90天 时从本地 Room 历史重新计算
-    var aggregate by remember { mutableStateOf<PeriodAggregate?>(null) }
-    LaunchedEffect(selectedPeriod, state.lastSyncAt, state.activity?.id, state.sleep?.id) {
+    var aggregate by remember(selectedPeriod, owner, day, state.activeProductCode) { mutableStateOf<PeriodAggregate?>(null) }
+    LaunchedEffect(selectedPeriod, owner, day, state.activeProductCode) {
         val windowDays = DATA_PERIOD_OPTIONS[selectedPeriod].second
-        aggregate = ringViewModel.loadPeriodAggregate(windowDays)
+        application.database.invalidationTracker.createFlow("ring_measurements", "ring_activities", "ring_sleep_sessions").collectLatest {
+            aggregate = ringViewModel.loadPeriodAggregate(windowDays)
+        }
     }
+    val windowMeasurements = aggregate?.latest.orEmpty()
     val rhiPeriodDays = dataRhiPeriodDays(DATA_PERIOD_OPTIONS[selectedPeriod].second)
     LaunchedEffect(
-        rhiPeriodDays,
+        rhiPeriodDays, day, aggregate,
         state.lastSyncAt,
         state.activity?.id,
         state.sleep?.id,
@@ -171,7 +179,7 @@ internal fun DataScreen(
     val cloudMode = state.acquisitionMode == RingAcquisitionMode.CLOUD
 
     fun measurement(type: RingMetricType): String {
-        val record = state.measurements[type] ?: return "--"
+        val record = windowMeasurements[type] ?: return "--"
         return if (type == RingMetricType.BLOOD_PRESSURE) {
             "${record.primaryValue.toInt()}/${record.secondaryValue?.toInt() ?: "--"}"
         } else if (type == RingMetricType.TEMPERATURE) {
@@ -194,15 +202,15 @@ internal fun DataScreen(
     } ?: measurement(RingMetricType.BLOOD_PRESSURE)
     val hrvText = measurement(RingMetricType.HRV)
     val sleepValue = aggregate?.avgSleepMinutes?.toInt()?.let { "${it / 60}h${it % 60}m" } ?: run {
-        val m = sleepDurationMinutes(state.sleep)
+        val m = sleepDurationMinutes(aggregate?.latestSleep)
         m?.let { "${it / 60}h${it % 60}m" } ?: "--"
     }
     val stepsText = aggregate?.totalSteps?.let { if (it > 0) it.toString() else null }
-        ?: state.activity?.steps?.takeIf { it > 0 }?.toString()
+        ?: aggregate?.latestActivity?.steps?.takeIf { it > 0 }?.toString()
         ?: measurement(RingMetricType.STEPS)
     val ecgText = measurement(RingMetricType.ECG)
     val ecgStatus = state.signals[RingMetricType.ECG]?.let { "已保存 ${it.sampleCount} 点波形" } ?: periodLabel
-    val activity = state.activity
+    val activity = aggregate?.latestActivity
     val (activityText, activityUnit) = when {
         activity == null -> "--" to "kcal"
         activity.caloriesKcal > 0.0 -> String.format(Locale.getDefault(), "%.0f", activity.caloriesKcal) to "kcal"
@@ -211,11 +219,11 @@ internal fun DataScreen(
         else -> "--" to "kcal"
     }
     fun decimalMeasurement(type: RingMetricType): String {
-        val record = state.measurements[type] ?: return "--"
+        val record = windowMeasurements[type] ?: return "--"
         return String.format(Locale.getDefault(), "%.1f", record.primaryValue)
     }
     fun measurementUnit(type: RingMetricType, fallback: String): String =
-        state.measurements[type]?.unit?.takeIf(String::isNotBlank) ?: fallback
+        windowMeasurements[type]?.unit?.takeIf(String::isNotBlank) ?: fallback
     fun capabilityStatus(type: RingMetricType, fallback: String): String = when {
         state.connectedDevice == null -> if (cloudMode) "绑定云米后同步" else "连接设备后检测能力"
         type !in state.supportedMetrics -> "当前设备不支持"
@@ -223,11 +231,11 @@ internal fun DataScreen(
         else -> fallback
     }
     val allowSyntheticMetrics = BuildConfig.DEBUG && BuildConfig.SEED_FAKE_HEALTH_DATA
-    val hrvRecord = state.measurements[RingMetricType.HRV]
+    val hrvRecord = windowMeasurements[RingMetricType.HRV]
         ?.takeIf { isDisplayableAdvancedMeasurement(RingMetricType.HRV, it, allowSyntheticMetrics) }
-    val stressRecord = state.measurements[RingMetricType.STRESS]
+    val stressRecord = windowMeasurements[RingMetricType.STRESS]
         ?.takeIf { isDisplayableAdvancedMeasurement(RingMetricType.STRESS, it, allowSyntheticMetrics) }
-    val metRecord = state.measurements[RingMetricType.MET]
+    val metRecord = windowMeasurements[RingMetricType.MET]
         ?.takeIf { isDisplayableAdvancedMeasurement(RingMetricType.MET, it, allowSyntheticMetrics) }
     val vitalMetrics = buildList {
         add(RingMetricUi(RingMetricType.HEART_RATE, "心率", hrText, "bpm", capabilityStatus(RingMetricType.HEART_RATE, periodLabel), Icons.Outlined.FavoriteBorder, Color(0xFFFF6078), manualMeasure = RingMetricType.HEART_RATE in state.manuallyMeasurableMetrics, showAction = !cloudMode, showChart = !cloudMode))
@@ -255,7 +263,7 @@ internal fun DataScreen(
         RingMetricType.LDL_CHOLESTEROL,
     )
     val bloodComponentMetrics = listOf(
-        RingMetricUi(RingMetricType.BLOOD_COMPONENT, "血液成分", "${bloodComponentTypes.count(state.measurements::containsKey)}/5", "项", capabilityStatus(RingMetricType.BLOOD_COMPONENT, periodLabel), Icons.Outlined.DataUsage, Color(0xFFC35B90), manualMeasure = RingMetricType.BLOOD_COMPONENT in state.manuallyMeasurableMetrics, showAction = true),
+        RingMetricUi(RingMetricType.BLOOD_COMPONENT, "血液成分", "${bloodComponentTypes.count(windowMeasurements::containsKey)}/5", "项", capabilityStatus(RingMetricType.BLOOD_COMPONENT, periodLabel), Icons.Outlined.DataUsage, Color(0xFFC35B90), manualMeasure = RingMetricType.BLOOD_COMPONENT in state.manuallyMeasurableMetrics, showAction = true),
         RingMetricUi(RingMetricType.URIC_ACID, "尿酸", decimalMeasurement(RingMetricType.URIC_ACID), measurementUnit(RingMetricType.URIC_ACID, "设备单位"), periodLabel, Icons.Outlined.DataUsage, Color(0xFFC35B90)),
         RingMetricUi(RingMetricType.TOTAL_CHOLESTEROL, "总胆固醇", decimalMeasurement(RingMetricType.TOTAL_CHOLESTEROL), measurementUnit(RingMetricType.TOTAL_CHOLESTEROL, "设备单位"), periodLabel, Icons.Outlined.DataUsage, Color(0xFFC35B90)),
         RingMetricUi(RingMetricType.TRIGLYCERIDES, "甘油三酯", decimalMeasurement(RingMetricType.TRIGLYCERIDES), measurementUnit(RingMetricType.TRIGLYCERIDES, "设备单位"), periodLabel, Icons.Outlined.DataUsage, Color(0xFFC35B90)),
@@ -279,7 +287,7 @@ internal fun DataScreen(
         RingMetricType.BASAL_METABOLIC_RATE,
     )
     val bodyComponentMetrics = listOf(
-        RingMetricUi(RingMetricType.BODY_COMPOSITION, "身体成分", "${bodyComponentTypes.count(state.measurements::containsKey)}/14", "项", capabilityStatus(RingMetricType.BODY_COMPOSITION, periodLabel), Icons.Outlined.Assessment, Color(0xFF6A72D8), manualMeasure = RingMetricType.BODY_COMPOSITION in state.manuallyMeasurableMetrics, showAction = true),
+        RingMetricUi(RingMetricType.BODY_COMPOSITION, "身体成分", "${bodyComponentTypes.count(windowMeasurements::containsKey)}/14", "项", capabilityStatus(RingMetricType.BODY_COMPOSITION, periodLabel), Icons.Outlined.Assessment, Color(0xFF6A72D8), manualMeasure = RingMetricType.BODY_COMPOSITION in state.manuallyMeasurableMetrics, showAction = true),
         RingMetricUi(RingMetricType.BMI, "BMI", decimalMeasurement(RingMetricType.BMI), "kg/m²", periodLabel, Icons.Outlined.Assessment, Color(0xFF6A72D8)),
         RingMetricUi(RingMetricType.BODY_FAT_PERCENT, "体脂率", decimalMeasurement(RingMetricType.BODY_FAT_PERCENT), "%", periodLabel, Icons.Outlined.Assessment, Color(0xFF6A72D8)),
         RingMetricUi(RingMetricType.FAT_MASS, "脂肪量", decimalMeasurement(RingMetricType.FAT_MASS), "kg", periodLabel, Icons.Outlined.Assessment, Color(0xFF6A72D8)),

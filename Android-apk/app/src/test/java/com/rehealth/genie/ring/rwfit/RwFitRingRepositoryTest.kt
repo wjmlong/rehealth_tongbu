@@ -253,8 +253,8 @@ private class TrackingRingDataDao : RingDataDao {
     override suspend fun getActivitiesSinceForOwner(since: Long, ownerUserId: String): List<RingActivityEntity> = activities.filter { it.ownerUserId == ownerUserId && it.startedAt >= since }
     override suspend fun getSleepSessionsSince(since: Long): List<RingSleepSessionEntity> = emptyList()
     override suspend fun getSleepSessionsSinceForOwner(since: Long, ownerUserId: String): List<RingSleepSessionEntity> = sleep.filter { it.ownerUserId == ownerUserId && it.endedAt >= since }
-    override suspend fun deleteMeasurementsBySource(source: String) { measurements.removeAll { it.source == source } }
-    override suspend fun deleteSleepSessionsBySource(source: String) { sleep.removeAll { it.source == source } }
-    override suspend fun deleteActivitiesBySource(source: String) { activities.removeAll { it.source == source } }
-    override suspend fun deleteSignalChunksBySource(source: String) { signals.removeAll { it.source == source } }
+    override suspend fun deleteMeasurementsBySource(source: String, owner: String) { measurements.removeAll { it.source == source && it.ownerUserId == owner } }
+    override suspend fun deleteSleepSessionsBySource(source: String, owner: String) { sleep.removeAll { it.source == source && it.ownerUserId == owner } }
+    override suspend fun deleteActivitiesBySource(source: String, owner: String) { activities.removeAll { it.source == source && it.ownerUserId == owner } }
+    override suspend fun deleteSignalChunksBySource(source: String, owner: String) { signals.removeAll { it.source == source && it.ownerUserId == owner } }
 }

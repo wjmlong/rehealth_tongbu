@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AttributionRefreshLayoutTest {
     @Test
-    fun loadingKeepsCardInPlaceAndFailureAllowsRetry() {
+    fun originalLoadingBannerAndRetryArePreserved() {
         val phase = mutableStateOf(AttributionRefreshPhase.READY)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -50,14 +50,17 @@ class AttributionRefreshLayoutTest {
             }
             val top = cardTop()
             scenario.onActivity { phase.value = AttributionRefreshPhase.REFRESHING }
-            assertEquals(top, cardTop())
+            node("正在刷新，当前显示上次成功结果")
+            assertTrue(cardTop() > top)
             scenario.onActivity { phase.value = AttributionRefreshPhase.ERROR }
             node("归因读取失败，请重试")
             var retry: AccessibilityNodeInfo? = node("重试")
             while (retry != null && !retry.isClickable) retry = retry.parent
             assertTrue(retry?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
-            node("本周期暂无有效记录")
+            node("RHI-100 需要至少 2 个有效日建立个人基准")
             assertEquals(AttributionRefreshPhase.READY, phase.value)
+            val deadline = SystemClock.uptimeMillis() + 5_000
+            while (cardTop() != top && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50)
             assertEquals(top, cardTop())
         }
     }

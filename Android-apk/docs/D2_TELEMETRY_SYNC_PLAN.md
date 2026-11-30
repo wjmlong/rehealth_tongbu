@@ -21,6 +21,7 @@ Status: implemented software path; updated 2026-08-21.
   samples for trends, daily-balanced period means, and period-minimum SpO₂; unsupported sections
   and synthetic mini-charts are hidden.
 
+- The Data tab observes Room table invalidations within the selected account and local date window. A restored scalar counts once when its stable identity matches the local original.
 - MRD/RWFit/HBand collection writes to Room before any network operation.
 - Successful manual/automatic sync creates a durable `telemetry_batch` queue item.
   上传队列 `kind` 全集为：`telemetry_batch`、`health_interview`、`rhi_daily_snapshot`、

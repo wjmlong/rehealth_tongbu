@@ -82,6 +82,8 @@ data class AttributionReportsDto(
 
 @JsonClass(generateAdapter = true)
 data class IndividualAttributionResponseDto(
+    val is_mock: Boolean? = null,
+    val attribution_mode: String? = null,
     val status: String? = null,
     val history_days: Int? = null,
     val min_history_days: Int? = null,

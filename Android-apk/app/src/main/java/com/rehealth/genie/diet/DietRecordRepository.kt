@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import com.rehealth.genie.ring.isDisplayableSource
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -28,7 +30,7 @@ class DietRecordRepository(
         val today = Instant.ofEpochMilli(nowProvider()).atZone(zoneId).toLocalDate()
         val from = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
         val to = today.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        return dao.observeBetween(userId, from, to)
+        return dao.observeBetween(userId, from, to).map { rows -> rows.filter { isDisplayableSource(it.record.source) } }
     }
 
     suspend fun save(draft: DietRecordDraft): DietSaveResult {
@@ -107,9 +109,10 @@ class DietRecordRepository(
      * Backfills nutrition-complete FOOD behavior records returned by the server into Room.
      * This covers app restarts and sign-ins where the photo callback is no longer available.
      */
-    suspend fun restoreAnalyzedFoods(records: List<BehaviorRecordDto>): Int {
+    suspend fun restoreAnalyzedFoods(records: List<BehaviorRecordDto>, owner: String? = userIdProvider()): Int {
         var insertedCount = 0
         records.filter { it.category.equals("FOOD", ignoreCase = true) }.forEach { record ->
+            if (owner == null || userIdProvider() != owner) return insertedCount
             if (saveAnalyzedFood(record)?.inserted == true) insertedCount += 1
         }
         return insertedCount

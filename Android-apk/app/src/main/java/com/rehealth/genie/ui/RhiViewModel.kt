@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.rehealth.genie.ReHealthApplication
+import com.rehealth.genie.ring.inWearablePreview
 import com.rehealth.genie.rhi.RhiPeriodSummary
 import com.rehealth.genie.rhi.RhiCalculationSource
 import com.rehealth.genie.network.PatientProfilePayload
@@ -45,6 +46,7 @@ class RhiViewModel(
                 _periodSummary.value = application.rhiRepository.refreshPeriod(
                     periodDays,
                     profile = profile,
+                    allowPreview = application.inWearablePreview(),
                     calculationSource = _calculationSource.value,
                 )
             } catch (cancelled: CancellationException) {

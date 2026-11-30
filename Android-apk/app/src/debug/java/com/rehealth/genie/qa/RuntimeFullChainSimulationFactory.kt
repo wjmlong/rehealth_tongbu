@@ -83,8 +83,8 @@ private class DebugFullChainSimulationRunner(
                 ),
             )
             application.database.rhiManualHealthInputDao().upsert(manual)
-            application.database.ringDataDao().deleteSourceData(SOURCE)
-            application.database.ringDataDao().insertBatch(
+            application.database.ringDataDao().replaceSourceData(
+                SOURCE, userId,
                 normalWearableBatch(firstDay, today).ownedBy(userId, SIMULATED_DEVICE.address),
             )
         }.fold(
@@ -105,7 +105,7 @@ private class DebugFullChainSimulationRunner(
 
         val rhiStage = runCatching {
             val localSummaries = listOf(7, 30, 90).associateWith { days ->
-                application.rhiRepository.refreshPeriod(days, today, profile)
+                application.rhiRepository.refreshPeriod(days, today, profile, allowPreview = true)
             }
             val localDetails = localSummaries.entries.joinToString("；") { (days, summary) ->
                 val value = summary.score?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
@@ -116,6 +116,7 @@ private class DebugFullChainSimulationRunner(
                 scoredOn = today,
                 profile = profile,
                 calculationSource = RhiCalculationSource.REMOTE,
+                allowPreview = true,
             )
             val remoteValue = remote.score?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
             success(
@@ -127,7 +128,7 @@ private class DebugFullChainSimulationRunner(
         stages += rhiStage
 
         val rdiStage = runCatching {
-            val summary = application.rdiRepository.refreshPeriod(VISIBLE_HISTORY_DAYS, today)
+            val summary = application.rdiRepository.refreshPeriod(VISIBLE_HISTORY_DAYS, today, allowPreview = true)
             val current = summary.history.lastOrNull()?.score
             val detail = buildString {
                 append("本地真实规则逐日计算并落库 ${summary.validDays}/$VISIBLE_HISTORY_DAYS 日")

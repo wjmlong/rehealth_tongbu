@@ -557,8 +557,8 @@ private class FakeHBandDao : RingDataDao {
     override suspend fun getActivitiesSinceForOwner(since: Long, ownerUserId: String) = activities.filter { it.ownerUserId == ownerUserId && it.startedAt >= since }.sortedByDescending { it.startedAt }
     override suspend fun getSleepSessionsSince(since: Long) = sleep.filter { it.endedAt >= since }.sortedByDescending { it.startedAt }
     override suspend fun getSleepSessionsSinceForOwner(since: Long, ownerUserId: String) = sleep.filter { it.ownerUserId == ownerUserId && it.endedAt >= since }.sortedByDescending { it.startedAt }
-    override suspend fun deleteMeasurementsBySource(source: String) { measurements.removeAll { it.source == source } }
-    override suspend fun deleteSleepSessionsBySource(source: String) { sleep.removeAll { it.source == source } }
-    override suspend fun deleteActivitiesBySource(source: String) { activities.removeAll { it.source == source } }
-    override suspend fun deleteSignalChunksBySource(source: String) = Unit
+    override suspend fun deleteMeasurementsBySource(source: String, owner: String) { measurements.removeAll { it.source == source && it.ownerUserId == owner } }
+    override suspend fun deleteSleepSessionsBySource(source: String, owner: String) { sleep.removeAll { it.source == source && it.ownerUserId == owner } }
+    override suspend fun deleteActivitiesBySource(source: String, owner: String) { activities.removeAll { it.source == source && it.ownerUserId == owner } }
+    override suspend fun deleteSignalChunksBySource(source: String, owner: String) = Unit
 }

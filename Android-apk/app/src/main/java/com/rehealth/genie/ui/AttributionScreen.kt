@@ -135,9 +135,11 @@ fun AttributionScreen(
     }
 
     var selectedPeriod by remember { mutableStateOf(AttributionPeriod.DAYS_7) }
-    var retryKey by remember { mutableIntStateOf(0) }
-    var requestSequence by remember { mutableLongStateOf(0L) }
-    var refreshState by remember { mutableStateOf(AttributionRefreshState()) }
+    val day = currentLocalDay()
+    val historyViewModel: AttributionHistoryViewModel = viewModel(
+        key = "attribution-history-$behaviorOwnerKey-$day",
+    )
+    val refreshState by historyViewModel.state.collectAsState()
     val rdiScenarioInterventions = remember(ringState.patientMvp?.interventionPlan) {
         ringState.patientMvp?.interventionPlan.orEmpty().map { intervention ->
             RdiScenarioIntervention(
@@ -155,7 +157,7 @@ fun AttributionScreen(
     }
 
     LaunchedEffect(
-        selectedPeriod,
+        selectedPeriod, day, ringState.measurements,
         ringState.lastSyncAt,
         ringState.patientMvp?.profile?.updatedAt,
     ) {
@@ -166,7 +168,7 @@ fun AttributionScreen(
     }
 
     LaunchedEffect(
-        selectedPeriod,
+        selectedPeriod, day, ringState.measurements,
         ringState.lastSyncAt,
         activeWearableBinding.address,
         activeWearableBinding.vendor,
@@ -175,51 +177,10 @@ fun AttributionScreen(
         rdiViewModel.refresh(selectedPeriod.days.toInt(), rdiScenarioInterventions)
     }
 
-    LaunchedEffect(
-        retryKey,
-        ringState.lastSyncAt,
-        ringState.patientMvp?.updatedAt,
-        evaluation?.riskScore,
-        evaluation?.confirmed,
-    ) {
-        requestSequence += 1
-        val requestId = requestSequence
-        val previousData = refreshState.data
-        refreshState = refreshState.reduce(AttributionRefreshEvent.Started(requestId))
-        try {
-            val history = application.riskHistoryRepository.attributionHistory(limit = 90)
-            refreshState = refreshState.reduce(
-                AttributionRefreshEvent.Succeeded(
-                    requestId = requestId,
-                    data = AttributionRemoteData(
-                        history = history,
-                        pias = runtimeAttributionPiasResult(
-                            application.piasAttributionCacheRepository,
-                            history.size,
-                        ),
-                    ),
-                ),
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            val availableData = previousData ?: runCatching {
-                AttributionRemoteData(
-                    history = application.riskHistoryRepository.attributionHistory(limit = 90),
-                    pias = runtimeAttributionPiasResult(
-                        application.piasAttributionCacheRepository,
-                        0,
-                    ),
-                )
-            }.getOrNull()
-            refreshState = refreshState.reduce(
-                AttributionRefreshEvent.Failed(
-                    requestId = requestId,
-                    message = error.message ?: "归因服务暂时不可用，请稍后重试。",
-                    data = availableData,
-                ),
-            )
-        }
+    LaunchedEffect(ringState.lastSyncAt, ringState.patientMvp?.updatedAt, evaluation?.riskScore, evaluation?.confirmed) {
+        historyViewModel.refresh(AttributionHistoryRevision(
+            ringState.lastSyncAt, ringState.patientMvp?.updatedAt, evaluation?.riskScore, evaluation?.confirmed,
+        ))
     }
 
     val remote = refreshState.data ?: AttributionRemoteData(emptyList(), null)
@@ -227,13 +188,13 @@ fun AttributionScreen(
     val uiState = AttributionUiMapper.map(
         AttributionUiInput(
             period = selectedPeriod,
-            today = LocalDate.now(),
+            today = day,
             evaluation = evaluation,
             remote = remote,
             rdiSummary = rdiPeriodSummary,
             refreshPhase = refreshState.phase,
             refreshError = refreshState.errorMessage,
-            activity = ringState.activity?.let { activity ->
+            activity = ringState.activity?.takeIf { com.rehealth.genie.ring.isDisplayableSource(it.source, activeWearableBinding.vendor == com.rehealth.genie.ring.provider.WearableVendor.MOCK && BuildConfig.DEBUG) }?.let { activity ->
                 AttributionActivityInput(
                     startedAt = activity.startedAt,
                     activityType = activity.activityType,
@@ -281,7 +242,7 @@ fun AttributionScreen(
         onGenerateIntervention = onGenerateIntervention,
         onPeriodSelected = { selectedPeriod = it },
         onRetry = {
-            retryKey += 1
+            historyViewModel.retry()
             rhiViewModel.refresh(
                 selectedPeriod.days.toInt(),
                 AttributionDataProvenance.trustedProfile(ringState.patientMvp),
@@ -335,29 +296,21 @@ internal fun AttributionContent(
                         modifier = Modifier.padding(top = Dimensions.PageSubtitleTop),
                     )
                 }
-                val refreshing = state.refreshPhase == AttributionRefreshPhase.LOADING ||
-                    state.refreshPhase == AttributionRefreshPhase.REFRESHING
-                IconButton(onClick = onRetry, enabled = !refreshing) {
-                    if (refreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(Dimensions.BannerSpinner)
-                                .semantics { stateDescription = "正在刷新归因数据" },
-                            color = Palette.Accent,
-                            strokeWidth = Dimensions.BannerSpinnerStroke,
-                        )
-                    } else {
-                        Icon(Icons.Outlined.Refresh, "刷新归因数据", tint = Palette.Accent)
-                    }
+                IconButton(onClick = onRetry) {
+                    Icon(Icons.Outlined.Refresh, "刷新归因数据", tint = Palette.Accent)
                 }
             }
         }
         item {
             AttributionPeriodSelector(state.period, onPeriodSelected)
         }
-        state.refreshMessage?.takeIf { state.refreshPhase == AttributionRefreshPhase.ERROR }?.let { message ->
+        state.refreshMessage?.let { message ->
             item {
                 AttributionRefreshBanner(
                     message = message,
+                    loading = state.refreshPhase == AttributionRefreshPhase.LOADING ||
+                        state.refreshPhase == AttributionRefreshPhase.REFRESHING,
+                    canRetry = state.refreshPhase == AttributionRefreshPhase.ERROR,
                     onRetry = onRetry,
                 )
             }
@@ -450,19 +403,31 @@ private fun AttributionPeriodSelector(
 @Composable
 private fun AttributionRefreshBanner(
     message: String,
+    loading: Boolean,
+    canRetry: Boolean,
     onRetry: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Dimensions.BannerRadius))
-            .background(Palette.SurfaceWarning)
+            .background(if (canRetry) Palette.SurfaceWarning else Palette.AccentSoft)
             .padding(
                 horizontal = Dimensions.BannerHorizontalPadding,
                 vertical = Dimensions.BannerVerticalPadding,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(Dimensions.BannerSpinner),
+                color = Palette.Accent,
+                strokeWidth = Dimensions.BannerSpinnerStroke,
+            )
+            Spacer(Modifier.width(Dimensions.BannerSpinnerGap))
+        }
         Text(message, color = Palette.TextSecondary, style = Type.Body, modifier = Modifier.weight(1f))
-        TextButton(onClick = onRetry) { Text("重试", color = Palette.Accent, style = Type.Body) }
+        if (canRetry) {
+            TextButton(onClick = onRetry) { Text("重试", color = Palette.Accent, style = Type.Body) }
+        }
     }
 }
 

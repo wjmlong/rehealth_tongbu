@@ -380,6 +380,10 @@ class JdbcSoftwareDbReHealthBusinessRepositoryTest {
         repository.saveInterventionPlan("user-a", plan);
         saveRisk("user-a", "request-after-plan", 0.27);
         saveRisk("user-b", "request-user-b", 0.81);
+        saveRisk("user-a", "preview", 0.81);
+        jdbcTemplate.update("UPDATE rehealth_cvd_risk_result SET is_mock = TRUE WHERE request_id = 'preview'");
+        saveRisk("user-a", "unreviewed", 0.82);
+        jdbcTemplate.update("UPDATE rehealth_cvd_risk_result SET scorer_mode = 'local_qa_fixture' WHERE request_id = 'unreviewed'");
 
         List<AttributionEventsRequestDto.AttributionHistoryPointDto> history =
                 repository.findAttributionHistory("user-a");
@@ -425,6 +429,9 @@ class JdbcSoftwareDbReHealthBusinessRepositoryTest {
         response.riskScore = score;
         response.riskLevel = "moderate";
         response.modelVersion = "test-v1";
+        response.isMock = false;
+        response.modelTrace = new org.jeecg.modules.rehealth.mobile.dto.ModelTraceDto();
+        response.modelTrace.scorerMode = "real_available";
         repository.saveRiskResult(userId, requestId, request, response);
     }
 
