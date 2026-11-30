@@ -18,6 +18,7 @@ import com.rehealth.genie.ring.data.RingActivityEntity
 import com.rehealth.genie.ring.data.RingDataBatch
 import com.rehealth.genie.ring.data.RingMeasurementEntity
 import com.rehealth.genie.ring.data.RingSleepSessionEntity
+import com.rehealth.genie.ring.provider.FULL_CHAIN_SIMULATION_MODEL
 import com.rehealth.genie.ring.provider.DEBUG_MOCK_PRODUCT_CODE
 import com.rehealth.genie.ring.provider.WearableVendor
 import java.time.LocalDate
@@ -62,7 +63,7 @@ private class DebugFullChainSimulationRunner(
             application.activeWearableStore.recordConnectedDevice(
                 vendor = WearableVendor.MOCK,
                 device = SIMULATED_DEVICE,
-                modelCode = "RH-QA-50M",
+                modelCode = FULL_CHAIN_SIMULATION_MODEL,
                 firmwareVersion = "qa-1.0",
                 capabilityJson = """{"source":"synthetic_qa","days":$SIMULATION_DAYS}""",
             )

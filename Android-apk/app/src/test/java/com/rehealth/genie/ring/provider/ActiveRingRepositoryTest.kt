@@ -31,6 +31,17 @@ class ActiveRingRepositoryTest {
     }
 
     @Test
+    fun rememberedSimulationOnlySurvivesForItsOwnerAndAnAllowedProvider() {
+        val real = profile(HBAND_PRODUCT_CODE, WearableVendor.HBAND).toBinding()
+        val mock = profile("fixture", WearableVendor.MOCK).toBinding()
+            .copy(boundByUserKey = "owner", modelCode = FULL_CHAIN_SIMULATION_MODEL)
+        val debug = WearableVendor.entries.toSet()
+        assertEquals(mock, resolveInitialWearableBinding(real, mock, true, debug, "owner"))
+        assertEquals(real, resolveInitialWearableBinding(real, mock, true, debug, "other"))
+        assertEquals(real, resolveInitialWearableBinding(real, mock, true, setOf(WearableVendor.HBAND), "owner"))
+    }
+
+    @Test
     fun releaseMigratesLegacyProviderSelectionToHBandDefault() {
         val hband = profile(HBAND_PRODUCT_CODE, WearableVendor.HBAND).toBinding()
         val oldMrd = profile(DEFAULT_MRD_PRODUCT_CODE, WearableVendor.MRD).toBinding()

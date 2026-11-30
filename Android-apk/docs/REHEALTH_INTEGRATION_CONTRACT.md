@@ -2,7 +2,7 @@
 
 Status: canonical Android contract, updated 2026-08-21.
 
-In real-device mode, period aggregates use owner-scoped Room records and exclude synthetic sources. Debug simulation replacement is transactional and scoped to its owner and source. Individual PIAS reads require an authenticated, non-mock response.
+In real-device mode, period aggregates use owner-scoped Room records and exclude synthetic sources. Debug simulation replacement is transactional and scoped to its owner and source. An explicitly bound full-chain Debug simulator is restored only for the same signed-in owner and an allowed provider. Individual PIAS reads require an authenticated, non-mock response.
 
 ## Runtime Boundary
 
