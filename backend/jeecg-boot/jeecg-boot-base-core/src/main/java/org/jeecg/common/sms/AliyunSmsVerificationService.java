@@ -45,6 +45,9 @@ public class AliyunSmsVerificationService implements SmsVerificationService {
 
     @Override
     public SendReceipt sendRegistrationCode(String phoneNumber, String outId) {
+        if (!hasText(phoneNumber)) {
+            throw new SmsVerificationException("Phone number is required for SMS verification");
+        }
         AliyunSmsVerificationProperties.Resolved config = resolveConfiguration();
         SendSmsVerifyCodeRequest request = new SendSmsVerifyCodeRequest()
                 .setPhoneNumber(phoneNumber)
@@ -109,6 +112,9 @@ public class AliyunSmsVerificationService implements SmsVerificationService {
 
     @Override
     public boolean checkRegistrationCode(String phoneNumber, String verifyCode, String outId) {
+        if (!hasText(phoneNumber) || !hasText(verifyCode)) {
+            throw new SmsVerificationException("Phone number and verify code are required");
+        }
         AliyunSmsVerificationProperties.Resolved config = resolveConfiguration();
         CheckSmsVerifyCodeRequest request = new CheckSmsVerifyCodeRequest()
                 .setPhoneNumber(phoneNumber)
@@ -140,6 +146,7 @@ public class AliyunSmsVerificationService implements SmsVerificationService {
         } catch (TeaException exception) {
             throw providerFailure("Aliyun SMS verification check request failed", exception);
         } catch (Exception exception) {
+            logClientFailure("check-call", exception);
             throw new SmsVerificationException("Aliyun SMS verification check request failed", exception);
         }
     }

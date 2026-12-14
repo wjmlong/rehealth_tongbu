@@ -127,6 +127,28 @@ class TelemetryContractRejectionTest {
                 .anyMatch(error -> error.code().equals("schema.feature_requires_v2")));
     }
 
+    @Test
+    void validatesOptionalTotalSleepMinutesNonNegativeAndSnakeCaseAlias() throws Exception {
+        String validJson = "{" +
+                "\"batchId\":\"batch-sleep\",\"deviceId\":\"ring-1\",\"source\":\"android-hband\"," +
+                "\"sleepSessions\":[{" +
+                "\"startedAt\":1720000000000,\"endedAt\":1720028800000," +
+                "\"deepMinutes\":80,\"lightMinutes\":300,\"awakeMinutes\":20," +
+                "\"remMinutes\":80,\"interruptionMinutes\":10,\"total_sleep_minutes\":460" +
+                "}]}";
+        TelemetryBatchRequest validRequest = mapper.readValue(validJson, TelemetryBatchRequest.class);
+        assertEquals(460, validRequest.sleepSessions.get(0).totalSleepMinutes);
+        assertTrue(validator.validateClientRequest(validRequest).valid());
+
+        String invalidJson = validJson.replace("\"total_sleep_minutes\":460", "\"total_sleep_minutes\":-1");
+        TelemetryBatchRequest invalidRequest = mapper.readValue(invalidJson, TelemetryBatchRequest.class);
+        TelemetryValidationResult invalidResult = validator.validateClientRequest(invalidRequest);
+        assertFalse(invalidResult.valid());
+        assertTrue(invalidResult.errors().stream()
+                .anyMatch(error -> error.path().equals("sleepSessions[0].totalSleepMinutes")
+                        && error.code().equals("number.negative")));
+    }
+
     private String validJson(String prefix) {
         return "{" + prefix + "\"batchId\":\"batch-1\",\"deviceId\":\"ring-1\"," +
                 "\"collectedFrom\":1720000000000,\"collectedTo\":1720000020000," +

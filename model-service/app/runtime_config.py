@@ -3,8 +3,22 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import StrEnum
-from typing import assert_never
+try:
+    from enum import StrEnum
+except ImportError:  # pragma: no cover - Python < 3.11 fallback
+    from enum import Enum
+
+    class StrEnum(str, Enum):
+        def __str__(self) -> str:
+            return str(self.value)
+
+try:
+    from typing import assert_never
+except ImportError:  # pragma: no cover - Python < 3.11 fallback
+    from typing import NoReturn
+
+    def assert_never(value: NoReturn) -> NoReturn:
+        raise AssertionError(f"Unhandled value: {value!r}")
 from urllib.parse import urlparse
 from pathlib import Path
 import re

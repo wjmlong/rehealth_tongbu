@@ -57,8 +57,15 @@ Historical aliases remain supported:
 ```text
 models/rehealth_v2_final.pkl
 models/feature_cols_v2.pkl
+models/cat_cols_v2.pkl
 models/cvd_features.json
 models/model_metadata.json
+```
+
+Local sync helper (SHA-256 verified copy from `RehealthCore_website/backend/models` into gitignored `model-service/models/`):
+
+```powershell
+python scripts/sync_local_artifacts.py
 ```
 
 Environment overrides remain constrained to the local artifact root:
@@ -88,6 +95,6 @@ A valid CVD-16 request, including nullable lab values, returns a finite score an
 
 ## Contributions And Safety
 
-SHAP is not included in this candidate. Real prediction is active, while `feature_contributions` remains the existing deterministic zero fallback with `contribution_method=deterministic_zero_fallback`. This limitation is explicit and must not be described as an explanation of individual clinical risk.
+`RealCatBoostRiskScorer` supports both calibrated sklearn pipelines (`CalibratedClassifierCV`) and direct `CatBoostClassifier` models with categorical features (`cat_cols*.pkl`, `model_meta_v2.json`, or `model.get_cat_feature_indices()`, encoding missing categorical values as `"missing"` in `catboost.Pool`). When native CatBoost `ShapValues` calculation succeeds, `feature_contributions` reports `contribution_method=shap_via_catboost`; otherwise (or for candidates without a supported CatBoost explainer) it falls back to `contribution_method=deterministic_zero_fallback`. This limitation must remain explicit and must not be described as a clinical diagnosis.
 
 The model uses self-reported prevalent CVD outcomes from NHANES and has not been clinically validated for diagnosis or for transfer to Chinese populations. Android continues to call backend, and backend calls model-service; the model is not packaged into the APK.

@@ -105,13 +105,13 @@ class Factor16ContributionEngine:
         )
 
         measured = {
-            field: round(points * 0.8, 4)
+            field: self._round4(points * 0.8)
             for field, points in raw.items()
             if field in CLINICAL_80_20_FIELDS
         }
         support = {field: 0.0 for field in measured}
         displayed = {
-            field: round(measured.get(field, points) + support.get(field, 0.0), 4)
+            field: self._round4(measured.get(field, points) + support.get(field, 0.0))
             for field, points in raw.items()
         }
         return Factor16ContributionResult(
@@ -119,6 +119,11 @@ class Factor16ContributionEngine:
             measured_components=measured,
             control_support_components=support,
         )
+
+    @staticmethod
+    def _round4(value: float) -> float:
+        rounded = round(value, 4)
+        return 0.0 if abs(rounded) < 0.00005 else rounded
 
     def _put(
         self,

@@ -94,7 +94,13 @@ public class RdiDailySnapshotService {
         if (contributions == null || contributions.size() > MAX_CONTRIBUTIONS) {
             throw new IllegalArgumentException("contributions must contain between 0 and 64 items");
         }
-        for (RdiDailySnapshotBatchDto.Contribution contribution : contributions) validate(contribution);
+        java.util.Set<String> seenFactors = new java.util.HashSet<>();
+        for (RdiDailySnapshotBatchDto.Contribution contribution : contributions) {
+            validate(contribution);
+            if (!seenFactors.add(contribution.factorCode.trim())) {
+                throw new IllegalArgumentException("duplicate contribution factor_code: " + contribution.factorCode.trim());
+            }
+        }
     }
 
     private void validate(RdiDailySnapshotBatchDto.Contribution value) {

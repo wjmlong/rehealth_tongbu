@@ -300,10 +300,21 @@ internal fun RhiLiteCalculationInput.toRemoteRequest(
     fun value(name: String): Double? = calculation.features[name]?.value
     val sex = context.biologicalSex.toRemoteBiologicalSex().takeIf { calculation.features.containsKey("biological_sex") }
     val snapshotObservedAt = scoredOn.atStartOfDay(zoneId).toInstant().toEpochMilli()
+    val profileAvailable = context.profileObservedAt?.let {
+        it < scoredOn.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+    } == true
     val qualities = RhiV2FeatureFields.ALL.associateWith { field ->
         val feature = calculation.features[field]
-        val available = if (field == "biological_sex") sex != null else feature != null
-        val confidence = feature?.confidence ?: 0.0
+        val available = if (field == "biological_sex") {
+            sex != null && (feature?.confidence?.let { it > 0.0 } ?: profileAvailable)
+        } else {
+            feature != null
+        }
+        val confidence = if (field == "biological_sex") {
+            if (!available) 0.0 else feature?.confidence ?: 0.60
+        } else {
+            feature?.confidence ?: 0.0
+        }
         FeatureQualityDto(
             status = when {
                 !available || confidence <= 0 -> "MISSING"

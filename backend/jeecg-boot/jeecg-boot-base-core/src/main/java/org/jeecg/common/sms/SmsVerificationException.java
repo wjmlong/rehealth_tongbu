@@ -6,6 +6,10 @@ public class SmsVerificationException extends RuntimeException {
     private final String providerCode;
     private final String requestId;
 
+    public SmsVerificationException(String message) {
+        this(message, null);
+    }
+
     public SmsVerificationException(String message, String providerCode, String requestId) {
         super(message);
         this.providerCode = providerCode;

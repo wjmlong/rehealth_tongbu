@@ -5,6 +5,7 @@
 > 2026-08-26 修订：迁移口径更新至 `software-V20260825.4`；自快照后累计新增 7 张 MySQL 表
 > （`rehealth_user_password_state`、`rehealth_viomi_measurement_plan`、4 张服务关系表与 `rehealth_insurance_plan_catalog`），
 > 运行库合计 235 张基础表、software_db 201 张（按迁移脚本口径；附录重新生成前以第 2 节口径为准）。
+> 2026-11-27 修订：MySQL 迁移更新至 `software-V20260827.1`（为上述 5 张保险表补齐 `PRIMARY KEY (id)`、统一 `insured_subject_ref`/`subject_ref` 为 `CHAR(64) CHARACTER SET ascii COLLATE ascii_bin`、新增 3 个查询索引并幂等预置 `sys_role('third_role')`，无新增表）；TimescaleDB 迁移更新至 `V5__add_sleep_total_minutes.sql`（旧 MySQL 硬件兼容表同步新增 `V2__add_sleep_total_minutes.sql`），为 `hardware_sleep_session` 增加可空非负 `total_sleep_minutes`。
 > 结构基线来自当前运行中的本地开发数据库 catalog、Room v19 导出 schema、SQL 迁移和业务代码。
 > 本文档不包含账号、密码、业务数据明细、原始健康值或直接身份信息。
 
@@ -41,7 +42,7 @@ ReHealth 不是单库系统，而是三个相互隔离的关系型存储域：
 | 迁移元数据表 | 3 | Room 使用 schema JSON；MySQL 2 张、TimescaleDB 1 张迁移表 |
 | 历史/备份/年/月分表 | 0 | 未发现 `*_history` 之外的物理历史/备份或按年月命名分表；`cvd_risk_history` 是业务历史表，不是备份表 |
 
-MySQL `flyway_schema_history` 当前存在 `3.9.2.0 all upgrade` 失败记录；ReHealth 自定义迁移已到 `software-V20260825.4`。
+MySQL `flyway_schema_history` 当前存在 `3.9.2.0 all upgrade` 失败记录；ReHealth 自定义迁移已到 `software-V20260827.1`。
 
 ## 3. 数据库表清单与模块划分
 
@@ -285,7 +286,7 @@ MySQL 大量 `status/type/source` 字段没有 CHECK，且部分依赖 Jeecg 字
 ## 15. 资源置备与迁移
 
 - MySQL ReHealth 基础与追加迁移位于 `backend/jeecg-boot/jeecg-boot-module/jeecg-module-rehealth/src/main/resources/db/software/mysql`。
-- TimescaleDB 使用 `backend/device-service/src/main/resources/db/migration/timescale` 下的 Flyway V1–V4；缺少 Timescale 扩展时必须失败关闭。
+- TimescaleDB 使用 `backend/device-service/src/main/resources/db/migration/timescale` 下的 Flyway V1–V5；缺少 Timescale 扩展时必须失败关闭。
 - Room 使用显式 1→16 迁移并导出 schema；升级不得用破坏性迁移替代正式迁移。
 - 旧 MySQL `DATETIME(3)` 迁移到 `TIMESTAMPTZ` 前按 UTC 解释，调用方不得重复应用会话时区。
 - 任何跨 `software_db`/`hardware_db` 一致性均通过状态、事件和重试实现，不使用分布式事务。

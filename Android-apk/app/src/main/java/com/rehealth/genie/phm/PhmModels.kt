@@ -21,6 +21,7 @@ enum class ModelInputStage {
     READY,
     FEATURE_EXTRACTED,
     LEARNING,
+    AWAITING_DATA,
 }
 
 data class ModelInputStatus(

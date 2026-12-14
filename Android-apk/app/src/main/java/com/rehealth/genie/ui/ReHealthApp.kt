@@ -122,7 +122,7 @@ fun ReHealthApp() {
         MeasurementSyncWorker.cancel(application)
         TelemetryUploadWorker.cancel(application)
         application.authenticatedApiClient.onLogout()
-        application.syncRepository.pauseQueue()
+        application.syncRepository.resetQueueState()
         ringViewModel.stopBackgroundCollection(application, disableServerPlan = false)
         ringViewModel.disconnect()
         ringViewModel.clearPatientSession()
@@ -157,6 +157,10 @@ fun ReHealthApp() {
                             application.sessionStore.username,
                         ),
                     )
+                },
+                onGuestBrowse = {
+                    application.syncRepository.resetQueueState()
+                    stage = AppStage.Main
                 },
                 onGoToRegister = { stage = AppStage.Register },
                 onBindPhoneRequired = { stage = AppStage.BindPhone },
@@ -230,25 +234,35 @@ private fun MainShell(
     onGoToLogin: () -> Unit,
 ) {
     val application = LocalContext.current.applicationContext as ReHealthApplication
-    var selected by rememberSaveable { mutableStateOf(Tab.Home) }
-    var attributionReturnTab by rememberSaveable { mutableStateOf(Tab.Home) }
+    val ownerKey = remember(application.sessionStore.userId, application.sessionStore.username) {
+        accountOwnerKey(application.sessionStore.userId, application.sessionStore.username)
+    }
+    var selected by rememberSaveable(ownerKey) { mutableStateOf(Tab.Home) }
+    var attributionReturnTab by rememberSaveable(ownerKey) { mutableStateOf(Tab.Home) }
     BackHandler(enabled = selected == Tab.Attribution) { selected = attributionReturnTab }
-    // D3: observe upload queue state + pending feedback for the status banner
+    // D3: observe upload queue state + pending feedback + sync upload queue for the status banner
     val queueState by application.syncRepository.queueState.collectAsState()
-    val pendingFeedback by application.interventionFeedbackRepository.observePendingFeedback()
-        .collectAsState(initial = emptyList())
+    val pendingFeedback by remember(application, ownerKey) {
+        application.interventionFeedbackRepository.observePendingFeedback()
+    }.collectAsState(initial = emptyList())
+    val outstandingUploads by remember(application, ownerKey) {
+        application.syncRepository.observeOutstanding()
+    }.collectAsState(initial = emptyList())
     val syncingFeedbackCount = pendingFeedback.count {
         it.uploadStatus == "pending" || it.uploadStatus == "retry" || it.uploadStatus == "failed"
     }
+    val activeUploadCount = outstandingUploads.count { it.status == "uploading" }
     val failedFeedbackCount = pendingFeedback.count { it.uploadStatus == "dead_letter" }
-    var showDeviceBinding by remember { mutableStateOf(false) }
-    var showInterview by remember { mutableStateOf(false) }
+    val failedUploadCount = outstandingUploads.count { it.status == "dead_letter" }
+    var showDeviceBinding by remember(ownerKey) { mutableStateOf(false) }
+    var showInterview by remember(ownerKey) { mutableStateOf(false) }
     val simulationScope = rememberCoroutineScope()
-    var simulationRunning by remember { mutableStateOf(false) }
-    var simulationReport by remember { mutableStateOf<FullChainSimulationReport?>(null) }
-    val canonicalRiskStatus = remember(application.sessionStore.userId) { mutableStateOf<RemoteFeatureEvaluateStatus?>(null) }
-    var featureRefreshKey by remember { mutableIntStateOf(0) }
+    var simulationRunning by remember(ownerKey) { mutableStateOf(false) }
+    var simulationReport by remember(ownerKey) { mutableStateOf<FullChainSimulationReport?>(null) }
+    val canonicalRiskStatus = remember(ownerKey) { mutableStateOf<RemoteFeatureEvaluateStatus?>(null) }
+    var featureRefreshKey by remember(ownerKey) { mutableIntStateOf(0) }
     LaunchedEffect(
+        ownerKey,
         ringState.lastSyncAt,
         ringState.collectedMetricCount, application.sessionStore.userId,
         ringState.patientMvp?.profile?.updatedAt,
@@ -335,9 +349,10 @@ private fun MainShell(
                 // D3: queue status banner (sync progress / session expired)
                 QueueStatusBanner(
                     queueState = queueState,
-                    pendingCount = syncingFeedbackCount,
-                    failedCount = failedFeedbackCount,
+                    pendingCount = syncingFeedbackCount + activeUploadCount,
+                    failedCount = failedFeedbackCount + failedUploadCount,
                     onLoginClick = onGoToLogin,
+                    isLoggedIn = application.sessionStore.isLoggedIn,
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (selected) {

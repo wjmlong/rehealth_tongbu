@@ -70,6 +70,8 @@ object RdiScenarioForecaster {
         interventions: List<RdiScenarioIntervention>,
         isMock: Boolean,
     ): RdiScenarioForecast? {
+        if (!currentScore.isFinite()) return null
+        val boundedCurrentScore = currentScore.coerceIn(0.0, 100.0)
         val plan = ScenarioPlan.from(interventions) ?: return null
         val profile = RecentProfile.from(
             scoredOn = scoredOn,
@@ -85,7 +87,7 @@ object RdiScenarioForecaster {
             historicalActivities = activities.filter { it.startedAt.toDate(zoneId) <= scoredOn },
             historicalSleep = sleepSessions.filter { it.endedAt.toDate(zoneId) <= scoredOn },
             historicalMeasurements = measurements.filter { it.measuredAt.toDate(zoneId) <= scoredOn },
-            currentScore = currentScore,
+            currentScore = boundedCurrentScore,
             anchoredBaselines = anchoredBaselines,
             bloodPressure = bloodPressure,
             confirmedLabs = confirmedLabs,
@@ -103,12 +105,12 @@ object RdiScenarioForecaster {
         // Both counterfactual arms still run through RdiEngine; their native
         // pointwise difference is applied to this stable reference so that
         // "maintain current habits" is a horizontal comparison baseline.
-        val noAction = List(noActionEngine.size) { currentScore.round2() }
-        val withPlan = anchorEffects(currentScore, noActionEngine, withPlanEngine)
-        val optimistic = anchorEffects(currentScore, noActionEngine, optimisticEngine)
-        val conservative = anchorEffects(currentScore, noActionEngine, conservativeEngine)
-        val lower = optimistic.zip(conservative).map { (a, b) -> minOf(a, b) }
-        val upper = optimistic.zip(conservative).map { (a, b) -> maxOf(a, b) }
+        val noAction = List(noActionEngine.size) { boundedCurrentScore.round2() }
+        val withPlan = anchorEffects(boundedCurrentScore, noActionEngine, withPlanEngine)
+        val optimistic = anchorEffects(boundedCurrentScore, noActionEngine, optimisticEngine)
+        val conservative = anchorEffects(boundedCurrentScore, noActionEngine, conservativeEngine)
+        val lower = withPlan.indices.map { i -> minOf(optimistic[i], conservative[i], withPlan[i]) }
+        val upper = withPlan.indices.map { i -> maxOf(optimistic[i], conservative[i], withPlan[i]) }
         val reduction = (noAction.last() - withPlan.last()).round1()
         return RdiScenarioForecast(
             noAction = noAction,
@@ -319,7 +321,9 @@ object RdiScenarioForecaster {
                         ).toDouble(),
                         exerciseMinutes = sessions.filter { it.activityType.isExerciseSession() }
                             .sumOf { it.durationMinutes.coerceAtLeast(0) }.toDouble(),
-                        averageHeartRate = records.mapNotNull { it.averageHeartRate }.median(),
+                        averageHeartRate = records.mapNotNull {
+                            it.averageHeartRate?.takeIf { hr -> hr.isFinite() && hr in 25.0..220.0 }
+                        }.median(),
                     )
                 }.sortedBy { it.date }
                 val sleepDays = sleepSessions.filter {
@@ -341,11 +345,19 @@ object RdiScenarioForecaster {
                 ) return null
                 val hrvDays = measurements.filter {
                     it.metricType.equals(RingMetricType.HRV.name, true) &&
-                        it.measuredAt.toDate(zoneId) in cutoff..scoredOn
+                        it.measuredAt.toDate(zoneId) in cutoff..scoredOn &&
+                        it.primaryValue.isFinite() &&
+                        it.primaryValue > 0.0
                 }.groupBy { it.measuredAt.toDate(zoneId) }
                     .values.mapNotNull { records -> records.map { it.primaryValue }.median() }
                 if (hrvDays.size < MIN_HISTORY_DAYS) return null
                 val heartRates = activityDays.mapNotNull { it.averageHeartRate }
+                val scopedActivities = activities.filter { it.startedAt.toDate(zoneId) in cutoff..scoredOn }
+                val scopedSleep = sleepSessions.filter { it.endedAt.toDate(zoneId) in cutoff..scoredOn }
+                val scopedHrv = measurements.filter {
+                    it.metricType.equals(RingMetricType.HRV.name, true) &&
+                        it.measuredAt.toDate(zoneId) in cutoff..scoredOn
+                }
                 return RecentProfile(
                     activityByWeekday = activityDays.groupBy { it.date.dayOfWeek.value }.mapValues { (_, values) ->
                         ActivityPrototype(
@@ -376,10 +388,9 @@ object RdiScenarioForecaster {
                         efficiency = sleepDays.map { it.efficiency }.median() ?: return null,
                     ),
                     hrvMedian = hrvDays.median() ?: return null,
-                    activitySource = activities.maxByOrNull { it.startedAt }?.source ?: return null,
-                    sleepSource = sleepSessions.maxByOrNull { it.endedAt }?.source ?: return null,
-                    measurementSource = measurements.filter { it.metricType.equals(RingMetricType.HRV.name, true) }
-                        .maxByOrNull { it.measuredAt }?.source ?: return null,
+                    activitySource = scopedActivities.maxByOrNull { it.startedAt }?.source ?: return null,
+                    sleepSource = scopedSleep.maxByOrNull { it.endedAt }?.source ?: return null,
+                    measurementSource = scopedHrv.maxByOrNull { it.measuredAt }?.source ?: return null,
                     stepsSd = activityDays.map { it.steps }.standardDeviation().coerceAtLeast(350.0),
                     minutesSd = activityDays.map { it.exerciseMinutes }.standardDeviation().coerceAtLeast(4.0),
                     sleepDurationSd = sleepDays.map { it.durationMinutes }.standardDeviation().coerceAtLeast(15.0),

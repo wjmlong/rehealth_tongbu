@@ -1,6 +1,6 @@
 # ReHealth 当前状态
 
-> 最后核对：2026-11-30。本文档是仓库唯一的当前状态入口；历史验收记录只保存在
+> 最后核对：2026-12-14。本文档是仓库唯一的当前状态入口；历史验收记录只保存在
 > `docs/archive/acceptance/`，不得作为当前实现或发布状态的依据。
 
 ## 2026-11-30 OnePlus 10T 与 HBand MT116
@@ -21,6 +21,11 @@ Jeecg 模型客户端按固定上游端点独立熔断。本地以缺少审核�
 - 云米拉取和回调共用绑定授权。签名切流后两条写入路径及保险工作台遥测读取使用 Device Service。
 - 正式保险风险查询使用保单和授权关系，并保留机构、团队和个人负责范围。
 - 生产模板使用文件型凭据、认证的持久化 Nacos、Outbox 发布器和模型 `/ready`。部署、历史数据和切流步骤见 [部署说明](backend/deploy/rehealth/README.md)。
+
+## 2026-11-27 全栈静态审计、OnePlus 10T 真机迁移与 Mac 接力套件
+
+- **全栈审计与加固**：涵盖 BLE 前台恢复、注册/登录/401 统一清会话、`total_sleep_minutes` 跨库贯通（TimescaleDB `V5` / MySQL `V2` / `V20260827_1` 保险表主键与字符集加固）、`model-service` 直连 CatBoost `cat_cols` 原生 SHAP 与 `sync_local_artifacts.py`、Android 账号隔离与游客浏览模式拦截、以及 OnePlus 10T（Android 15）Room `17→20` 迁移与浅色状态栏修复。
+- **跨机接力套件**：提供 Mac 原生 `.sh` 启动/建库脚本（`bootstrap-mac-env.sh`、`init-mac-databases.sh`、`start-local-apps.sh`、`start_tunnel.sh`）及山子看板配置，详见 [跨机接力与山子看板协作指南.md](docs/跨机接力与山子看板协作指南.md)。
 
 ## 2026-08-27/28 保险侧二期、App 微信登录与文档治理
 

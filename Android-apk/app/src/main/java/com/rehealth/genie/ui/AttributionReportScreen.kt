@@ -41,9 +41,12 @@ import kotlinx.coroutines.launch
 @Composable
 fun AttributionReportScreen(onBack: () -> Unit = {}) {
     val app = LocalContext.current.applicationContext as ReHealthApplication
+    val ownerKey = remember(app.sessionStore.userId, app.sessionStore.username) {
+        accountOwnerKey(app.sessionStore.userId, app.sessionStore.username)
+    }
     val scope = rememberCoroutineScope()
-    var state by remember { mutableStateOf<AttrUiState>(AttrUiState.Loading) }
-    var history by remember { mutableStateOf(emptyList<AttributionHistoryPoint>()) }
+    var state by remember(ownerKey) { mutableStateOf<AttrUiState>(AttrUiState.Loading) }
+    var history by remember(ownerKey) { mutableStateOf(emptyList<AttributionHistoryPoint>()) }
 
     fun load() {
         state = AttrUiState.Loading
@@ -60,7 +63,7 @@ fun AttributionReportScreen(onBack: () -> Unit = {}) {
         }
     }
 
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(ownerKey) { load() }
 
     Column(
         modifier = Modifier
@@ -273,10 +276,12 @@ private fun AttributionTrendChart(noAction: List<Double>, withPlan: List<Double>
         val h = size.height
         val step = w / (n - 1)
         fun draw(series: List<Double>, color: Color) {
-            if (series.isEmpty()) return
+            val valid = series.filter { it.isFinite() }
+            if (valid.size < 2) return
+            val seriesStep = w / (valid.size - 1)
             val path = Path()
-            series.forEachIndexed { i, v ->
-                val x = i * step
+            valid.forEachIndexed { i, v ->
+                val x = i * seriesStep
                 val y = h * (1f - v.toFloat().coerceIn(0f, 1f))
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }

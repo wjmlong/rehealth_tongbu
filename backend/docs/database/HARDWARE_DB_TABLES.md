@@ -2,6 +2,7 @@
 
 > 本文件由 `tools/generate_database_schema_docs.py` 根据只读结构元数据生成。
 > 不包含数据库账号、密码、业务行内容或原始健康数据。
+> 2026-11-27 增量注记：Flyway V5（`V5__add_sleep_total_minutes.sql`）已向 `hardware_sleep_session` 新增可空 `total_sleep_minutes integer` 及约束 `ck_hardware_sleep_total_minutes`（`>= 0`）；待连接迁移后运行库重新执行 `tools/generate_database_schema_docs.py` 刷新本附录。
 
 结构来自运行中的 `rehealth_hardware`（PostgreSQL 17.5 / TimescaleDB 2.21.1），共 11 张基础表。
 

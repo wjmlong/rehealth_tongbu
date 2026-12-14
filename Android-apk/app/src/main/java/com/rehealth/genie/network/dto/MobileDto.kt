@@ -163,6 +163,7 @@ data class RecentSleepSessionDto(
     val awakeMinutes: Int? = null,
     val remMinutes: Int? = null,
     val interruptionMinutes: Int? = null,
+    val totalSleepMinutes: Int? = null,
     val source: String? = null,
 )
 

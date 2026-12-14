@@ -42,7 +42,9 @@ class MeasurementSyncWorker(
 
         // Check if we can upload
         if (!syncRepo.canUpload()) {
-            syncRepo.pauseQueue()
+            if (app.authenticatedApiClient.sessionExpired.value) {
+                syncRepo.pauseQueue()
+            }
             Log.w(TAG, "Queue paused or unauthorized, skipping sync")
             return@withContext Result.success()
         }

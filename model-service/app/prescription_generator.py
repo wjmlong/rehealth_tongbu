@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+try:
+    from datetime import UTC, datetime
+except ImportError:  # pragma: no cover - Python < 3.11 fallback
+    from datetime import datetime, timezone
+
+    UTC = timezone.utc
 from uuid import NAMESPACE_URL, uuid5
 
 from app.schemas import InterventionGenerateRequest, InterventionGenerateResponse

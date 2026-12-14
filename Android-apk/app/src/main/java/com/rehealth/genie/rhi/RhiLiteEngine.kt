@@ -378,9 +378,13 @@ object RhiLiteEngine {
         }
         val applicable = domainWeights.filterKeys { domains[it] != null }
         val weightTotal = applicable.values.sum()
-        val rawScore = applicable.entries.sumOf { (domain, weight) ->
-            domains.getValue(domain)!! * weight
-        } / weightTotal
+        val rawScore = if (weightTotal > 0.0) {
+            applicable.entries.sumOf { (domain, weight) ->
+                domains.getValue(domain)!! * weight
+            } / weightTotal
+        } else {
+            50.0
+        }
         val smoothedDisplay = input.previousDisplayScore?.let { previous ->
             DISPLAY_ALPHA * rawScore + (1.0 - DISPLAY_ALPHA) * previous
         } ?: rawScore
@@ -526,7 +530,7 @@ object RhiLiteEngine {
         val manual = input.context.manual?.takeIf {
             it.isAvailableOn(input.scoredOn, input.zoneId)
         }
-        manual?.egfrMlMin173m2?.takeIf { it in 0.0..250.0 }?.let {
+        manual?.egfrMlMin173m2?.takeIf { it.isFinite() && it in 0.0..250.0 }?.let {
             result["egfr"] = FeatureValue(
                 value = it,
                 confidence = manual.manualConfidence(input.scoredOn, input.zoneId),
@@ -555,54 +559,56 @@ object RhiLiteEngine {
         days: Map<LocalDate, ActivityDay>,
         context: RhiContextInput,
     ): Map<String, FeatureValue> {
-        val current = (0L..6L).mapNotNull { days[scoredOn.minusDays(it)] }
-        if (current.isEmpty()) return emptyMap()
-        val currentSources = current.map { it.source }.distinct()
-        val sourceFactor = if (currentSources.size == 1) 0.95 else 0.60
-        val coverage = current.size / 7.0
         val result = mutableMapOf<String, FeatureValue>()
-        // Non-worn days are genuine zero-exposure days for cumulative behaviour
-        // metrics. Averaging only over worn days would let a single 10k-step day
-        // score as a perfect week, so the 7-day window is always divided by 7.
-        result["steps_7d_mean"] = FeatureValue(
-            value = current.sumOf { it.steps.toDouble() } / 7.0,
-            confidence = coverage * sourceFactor,
-            baselineSamples = days.rollingWindowSums(
-                scoredOn = scoredOn,
-                windowDays = 7,
-                offsets = BASELINE_OFFSETS,
-            ) { it.steps.toDouble() / 7.0 },
-        )
-        if (current.any { it.exerciseMinutes > 0 }) {
-            // Current value is a 7-day total, so the baseline must also be a
-            // distribution of 7-day totals. Using single-day values scaled by 7
-            // inflates the MAD and suppresses the personal improvement score.
-            result["mvpa_minutes_7d"] = FeatureValue(
-                value = current.sumOf { it.exerciseMinutes }.toDouble(),
+        val current = (0L..6L).mapNotNull { days[scoredOn.minusDays(it)] }
+        if (current.isNotEmpty()) {
+            val currentSources = current.map { it.source }.distinct()
+            val sourceFactor = if (currentSources.size == 1) 0.95 else 0.60
+            val coverage = current.size / 7.0
+            // Non-worn days are genuine zero-exposure days for cumulative behaviour
+            // metrics. Averaging only over worn days would let a single 10k-step day
+            // score as a perfect week, so the 7-day window is always divided by 7.
+            result["steps_7d_mean"] = FeatureValue(
+                value = current.sumOf { it.steps.toDouble() } / 7.0,
                 confidence = coverage * sourceFactor,
                 baselineSamples = days.rollingWindowSums(
                     scoredOn = scoredOn,
                     windowDays = 7,
                     offsets = BASELINE_OFFSETS,
-                ) { it.exerciseMinutes.toDouble() },
+                ) { it.steps.toDouble() / 7.0 },
             )
+            if (current.any { it.exerciseMinutes > 0 }) {
+                // Current value is a 7-day total, so the baseline must also be a
+                // distribution of 7-day totals. Using single-day values scaled by 7
+                // inflates the MAD and suppresses the personal improvement score.
+                result["mvpa_minutes_7d"] = FeatureValue(
+                    value = current.sumOf { it.exerciseMinutes }.toDouble(),
+                    confidence = coverage * sourceFactor,
+                    baselineSamples = days.rollingWindowSums(
+                        scoredOn = scoredOn,
+                        windowDays = 7,
+                        offsets = BASELINE_OFFSETS,
+                    ) { it.exerciseMinutes.toDouble() },
+                )
+            }
         }
         val current14 = (0L..13L).mapNotNull { days[scoredOn.minusDays(it)] }
         if (current14.isNotEmpty()) {
+            val sourceFactor14 = if (current14.map { it.source }.distinct().size == 1) 0.95 else 0.60
             result["active_day_regularity_14d_pct"] = FeatureValue(
                 value = current14.count { it.steps >= 6_000 || it.exerciseMinutes >= 30 } /
                     14.0 * 100.0,
-                confidence = (current14.size / 14.0 * sourceFactor).coerceIn(0.0, 1.0),
+                confidence = (current14.size / 14.0 * sourceFactor14).coerceIn(0.0, 1.0),
             )
         }
         context.manual?.takeIf { it.isAvailableOn(scoredOn, zoneId) }?.let { manual ->
-            manual.sedentaryHoursPerDay?.let {
+            manual.sedentaryHoursPerDay?.takeIf { it.isFinite() && it in 0.0..24.0 }?.let {
                 result["sedentary_hours_7d_mean"] = FeatureValue(
                     value = it,
                     confidence = manual.manualConfidence(scoredOn, zoneId),
                 )
             }
-            manual.vo2MaxMlKgMin?.let {
+            manual.vo2MaxMlKgMin?.takeIf { it.isFinite() && it in 5.0..100.0 }?.let {
                 result["cardiorespiratory_fitness_score"] = FeatureValue(
                     value = vo2MaxToFitnessScore(it),
                     confidence = manual.manualConfidence(scoredOn, zoneId),
@@ -725,7 +731,7 @@ object RhiLiteEngine {
     private fun metabolicFeatures(input: RhiLiteCalculationInput): Map<String, FeatureValue> {
         val result = mutableMapOf<String, FeatureValue>()
         val manual = input.context.manual?.takeIf { it.isAvailableOn(input.scoredOn, input.zoneId) }
-        manual?.waistCircumferenceCm?.let {
+        manual?.waistCircumferenceCm?.takeIf { it.isFinite() && it in 40.0..200.0 }?.let {
             result["waist_circumference_cm"] = FeatureValue(
                 value = it,
                 confidence = manual.manualConfidence(input.scoredOn, input.zoneId),
@@ -748,7 +754,7 @@ object RhiLiteEngine {
             ?.takeIf { it.labConfirmed }
             ?.verifiedLabConfidence(input.scoredOn, input.zoneId)
             ?.takeIf { it > 0.0 }
-        val hba1c = manual?.hba1cPercent
+        val hba1c = manual?.hba1cPercent?.takeIf { it.isFinite() && it in 2.0..25.0 }
         if (hba1c != null) {
             result["glycemia_value"] = FeatureValue(
                 value = hba1c,
@@ -758,7 +764,7 @@ object RhiLiteEngine {
                     points(4 to 100, 5.6 to 95, 6.4 to 65, 8 to 25, 12 to 0),
                 ),
             )
-        } else if (confirmedLabConfidence != null && manual.fastingGlucoseMmolL != null) {
+        } else if (confirmedLabConfidence != null && manual.fastingGlucoseMmolL?.let { it.isFinite() && it in 1.0..40.0 } == true) {
             val value = manual.fastingGlucoseMmolL
             result["glycemia_value"] = FeatureValue(
                 value = value,

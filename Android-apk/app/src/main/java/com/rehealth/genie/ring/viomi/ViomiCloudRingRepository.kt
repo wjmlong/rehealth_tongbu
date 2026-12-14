@@ -79,9 +79,10 @@ class ViomiCloudRingRepository(
 
     override suspend fun sync(metrics: Set<RingMetricType>, onProgress: (Int) -> Unit): RingSyncResult {
         val imei = device.value?.address ?: error("请先绑定云米手表")
+        val ownerUserId = userIdProvider()?.takeIf(String::isNotBlank) ?: error("请先登录后同步云米数据")
+        check(bindingStore.boundToCurrentUser()) { "当前云米设备不属于当前登录账号" }
         val selected = metrics.intersect(supportedMetrics).ifEmpty { supportedMetrics }
         val end = System.currentTimeMillis()
-        val ownerUserId = userIdProvider()?.takeIf(String::isNotBlank) ?: error("请先登录后同步云米数据")
         val deviceId = bindingStore.activeBinding.value.modelCode
             ?: viomiDeviceId(imei)
         val latestMeasuredAt = dao.getLatestMeasuredAtForBinding(ownerUserId, deviceId, VIOMI_SOURCE)
@@ -118,6 +119,7 @@ class ViomiCloudRingRepository(
 
     override suspend fun configureActiveMeasurement(intervalMinutes: Int, enabled: Boolean) {
         val imei = device.value?.address ?: error("请先绑定云米手表")
+        check(bindingStore.boundToCurrentUser()) { "当前云米设备不属于当前登录账号" }
         val response = api.saveViomiMeasurementPlan(
             ViomiMeasurementPlanRequestDto(
                 imei = imei,

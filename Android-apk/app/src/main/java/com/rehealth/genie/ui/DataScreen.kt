@@ -1,7 +1,6 @@
 package com.rehealth.genie.ui
 
 import android.widget.Toast
-import com.rehealth.genie.ReHealthApplication
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -73,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rehealth.genie.BuildConfig
 import com.rehealth.genie.R
+import com.rehealth.genie.ReHealthApplication
 import com.rehealth.genie.rhi.RhiPeriodAggregation
 import com.rehealth.genie.rhi.RhiPeriodSummary
 import com.rehealth.genie.ring.RingAcquisitionMode
@@ -132,18 +132,25 @@ internal fun DataScreen(
     onMeasure: (RingMetricType) -> Unit,
     onSync: () -> Unit,
 ) {
-    var selectedPeriod by remember { mutableIntStateOf(DEFAULT_DATA_PERIOD_INDEX) }
-    val application = LocalContext.current.applicationContext as ReHealthApplication
+    val context = LocalContext.current
+    val application = context.applicationContext as ReHealthApplication
     val owner = application.sessionStore.userId
+    val ownerKey = remember(application.sessionStore.userId, application.sessionStore.username) {
+        accountOwnerKey(application.sessionStore.userId, application.sessionStore.username)
+    }
     val day = currentLocalDay()
-    val rhiViewModel: RhiViewModel = viewModel(key = "data-rhi-$owner", factory = RhiViewModel.Factory(application))
+    var selectedPeriod by remember(ownerKey) { mutableIntStateOf(DEFAULT_DATA_PERIOD_INDEX) }
+    val rhiViewModel: RhiViewModel = viewModel(
+        key = scopedViewModelKey("data-rhi", ownerKey),
+        factory = RhiViewModel.Factory(context),
+    )
     val rhiPeriodSummary by rhiViewModel.periodSummary.collectAsState()
     val rhiRefreshError by rhiViewModel.refreshError.collectAsState()
-    var showBloodGlucoseCalibration by remember { mutableStateOf(false) }
-    var showWomensHealthSetting by remember { mutableStateOf(false) }
-    var showEcgDetail by remember { mutableStateOf(false) }
-    var showEcgInstructionsOnOpen by remember { mutableStateOf(false) }
-    var pendingMeasurementInstruction by remember { mutableStateOf<RingMetricType?>(null) }
+    var showBloodGlucoseCalibration by remember(ownerKey) { mutableStateOf(false) }
+    var showWomensHealthSetting by remember(ownerKey) { mutableStateOf(false) }
+    var showEcgDetail by remember(ownerKey) { mutableStateOf(false) }
+    var showEcgInstructionsOnOpen by remember(ownerKey) { mutableStateOf(false) }
+    var pendingMeasurementInstruction by remember(ownerKey) { mutableStateOf<RingMetricType?>(null) }
     if (showEcgDetail) {
         EcgDetailScreen(
             state = state,
@@ -157,17 +164,22 @@ internal fun DataScreen(
         return
     }
     // 真实周期聚合：切换 今日/7天/30天/90天 时从本地 Room 历史重新计算
-    var aggregate by remember(selectedPeriod, owner, day, state.activeProductCode) { mutableStateOf<PeriodAggregate?>(null) }
-    LaunchedEffect(selectedPeriod, owner, day, state.activeProductCode) {
+    val periodDays = DATA_PERIOD_OPTIONS[selectedPeriod].second
+    var aggregate by remember(ownerKey, selectedPeriod, day, state.activeProductCode) { mutableStateOf<PeriodAggregate?>(null) }
+    LaunchedEffect(ownerKey, selectedPeriod, day, state.activeProductCode) {
         val windowDays = DATA_PERIOD_OPTIONS[selectedPeriod].second
         application.database.invalidationTracker.createFlow("ring_measurements", "ring_activities", "ring_sleep_sessions").collectLatest {
             aggregate = ringViewModel.loadPeriodAggregate(windowDays)
         }
     }
-    val windowMeasurements = aggregate?.latest.orEmpty()
-    val rhiPeriodDays = dataRhiPeriodDays(DATA_PERIOD_OPTIONS[selectedPeriod].second)
+    val currentAggregate = aggregate?.takeIf { it.windowDays == periodDays }
+    val windowMeasurements = currentAggregate?.latest.orEmpty()
+    val rhiPeriodDays = dataRhiPeriodDays(periodDays)
     LaunchedEffect(
-        rhiPeriodDays, day, aggregate,
+        ownerKey,
+        rhiPeriodDays,
+        day,
+        currentAggregate,
         state.lastSyncAt,
         state.activity?.id,
         state.sleep?.id,
@@ -188,25 +200,24 @@ internal fun DataScreen(
             record.primaryValue.toInt().toString()
         }
     }
-    val periodDays = DATA_PERIOD_OPTIONS[selectedPeriod].second
     val periodLabel = if (periodDays == 0) "今日" else "近 $periodDays 天"
-    val hrText = aggregate?.avgHeartRate?.let { String.format(Locale.getDefault(), "%.0f", it) } ?: measurement(RingMetricType.HEART_RATE)
-    val spo2Text = aggregate?.avgSpo2?.let { String.format(Locale.getDefault(), "%.0f", it) } ?: measurement(RingMetricType.BLOOD_OXYGEN)
-    val spo2PeriodStatus = aggregate?.minSpo2?.takeIf { cloudMode }?.let {
+    val hrText = currentAggregate?.avgHeartRate?.let { String.format(Locale.getDefault(), "%.0f", it) } ?: measurement(RingMetricType.HEART_RATE)
+    val spo2Text = currentAggregate?.avgSpo2?.let { String.format(Locale.getDefault(), "%.0f", it) } ?: measurement(RingMetricType.BLOOD_OXYGEN)
+    val spo2PeriodStatus = currentAggregate?.minSpo2?.takeIf { cloudMode }?.let {
         "最低 ${String.format(Locale.getDefault(), "%.0f", it)}% · $periodLabel"
     } ?: periodLabel
-    val bpText = aggregate?.let { agg ->
+    val bpText = currentAggregate?.let { agg ->
         val s = agg.avgSbp?.toInt()
         val d = agg.avgDbp?.toInt()
         if (s != null && d != null) "$s/$d" else null
     } ?: measurement(RingMetricType.BLOOD_PRESSURE)
     val hrvText = measurement(RingMetricType.HRV)
-    val sleepValue = aggregate?.avgSleepMinutes?.toInt()?.let { "${it / 60}h${it % 60}m" } ?: run {
-        val m = sleepDurationMinutes(aggregate?.latestSleep)
+    val sleepValue = currentAggregate?.avgSleepMinutes?.toInt()?.let { "${it / 60}h${it % 60}m" } ?: run {
+        val m = sleepDurationMinutes(currentAggregate?.latestSleep)
         m?.let { "${it / 60}h${it % 60}m" } ?: "--"
     }
-    val stepsText = aggregate?.totalSteps?.let { if (it > 0) it.toString() else null }
-        ?: aggregate?.latestActivity?.steps?.takeIf { it > 0 }?.toString()
+    val stepsText = currentAggregate?.totalSteps?.let { if (it > 0) it.toString() else null }
+        ?: currentAggregate?.latestActivity?.steps?.takeIf { it > 0 }?.toString()
         ?: measurement(RingMetricType.STEPS)
     val ecgText = measurement(RingMetricType.ECG)
     val ecgStatus = state.signals[RingMetricType.ECG]?.let { "已保存 ${it.sampleCount} 点波形" } ?: periodLabel
@@ -358,7 +369,7 @@ internal fun DataScreen(
         }
         item {
             Row(
-                modifier = Modifier.fillMaxWidth().height(178.dp),
+                modifier = Modifier.fillMaxWidth().height(188.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 HealthScoreCard(
@@ -368,6 +379,9 @@ internal fun DataScreen(
                 )
                 SmartRingOverviewCard(state, Modifier.weight(1f))
             }
+        }
+        item {
+            DataRiskCard(canonicalRiskStatus.value)
         }
         item {
             DeviceDataNoticeCard(cloudMode)
@@ -729,17 +743,68 @@ private fun DataStatusCard(
         }
         val risk = canonicalRiskStatus.value
         if (risk != null) {
+            val presentation = dataRiskPresentation(risk)
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Shield, null, tint = Mint, modifier = Modifier.size(16.dp))
                 Text(
-                    "规范风险 ${risk.riskLevel.riskLevelLabel()} · ${risk.riskScore.riskScoreLabel()} · ${risk.modeLabel}",
+                    "CVD-16 风险 ${presentation.riskLevelText} · ${presentation.scoreText} · ${presentation.sourceText}",
                     color = Muted,
                     fontSize = 10.sp,
                     modifier = Modifier.padding(start = 6.dp),
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DataRiskCard(status: RemoteFeatureEvaluateStatus?) {
+    val presentation = dataRiskPresentation(status)
+    val confirmed = status?.confirmedRiskScore != null
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.94f))
+            .border(1.dp, Color(0xFFD7E5E1), RoundedCornerShape(18.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("CVD-16 / RDI-16 心血管风险", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "${presentation.sourceText} · 仅供健康参考，非医疗诊断",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        presentation.scoreText,
+                        color = if (confirmed) Mint else Ink,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        presentation.riskLevelText,
+                        color = if (confirmed) Mint else Muted,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(start = 6.dp, bottom = 3.dp)
+                            .clip(CircleShape)
+                            .background(if (confirmed) MintSoft else Color(0xFFF1F4F3))
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+        Text(
+            presentation.summary,
+            color = Muted,
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+            modifier = Modifier.padding(top = 6.dp),
+        )
     }
 }
 
@@ -775,8 +840,13 @@ private fun HealthScoreCard(
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("健康指数", color = Muted, fontSize = 10.sp)
-                Text(presentation.scoreText, color = Ink, fontSize = 38.sp, fontWeight = FontWeight.Bold)
+                Text("RHI-100 健康指数", color = Muted, fontSize = 9.sp)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(presentation.scoreText, color = Ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                    if (presentation.scoreText != "--") {
+                        Text("分", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 2.dp, bottom = 5.dp))
+                    }
+                }
                 Text(
                     presentation.statusText,
                     color = Mint,
@@ -791,7 +861,14 @@ private fun HealthScoreCard(
             color = Muted,
             fontSize = 9.sp,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 4.dp),
+        )
+        Text(
+            "0–100 分 · 越高越健康",
+            color = Muted,
+            fontSize = 8.sp,
+            maxLines = 1,
         )
     }
 }
@@ -804,9 +881,15 @@ internal data class DataRiskPresentation(
 )
 
 internal fun dataRiskPresentation(status: RemoteFeatureEvaluateStatus?): DataRiskPresentation {
-    val confirmedScore = status?.riskScore?.takeIf {
-        status.reachable && status.isMock == false && it.isFinite() && it in 0.0..1.0
+    if (status?.isGuest == true) {
+        return DataRiskPresentation(
+            scoreText = "--",
+            riskLevelText = "需登录",
+            sourceText = "游客浏览",
+            summary = status.summary,
+        )
     }
+    val confirmedScore = status?.confirmedRiskScore
     val confirmed = confirmedScore != null
     return DataRiskPresentation(
         scoreText = confirmedScore?.let { String.format(Locale.US, "%.1f%%", it * 100.0) } ?: "--",
@@ -821,9 +904,16 @@ internal fun dataRiskPresentation(status: RemoteFeatureEvaluateStatus?): DataRis
             "评估中"
         },
         summary = when {
-            confirmed -> status?.summary ?: "RDI-16 风险评估已完成"
-            status?.isMock == true -> "当前结果未通过真实性校验，未作为风险分展示"
-            status != null -> status.summary
+            confirmed -> remoteFeatureConservativeHint(status)
+            status?.isMock == true -> {
+                val missingHint = missingClinicalInputHint(status.missingFields)
+                if (missingHint != null) {
+                    "当前结果未通过真实性校验，未作为风险分展示；$missingHint"
+                } else {
+                    "当前结果未通过真实性校验，未作为风险分展示"
+                }
+            }
+            status != null -> remoteFeatureConservativeHint(status)
             else -> "正在请求 RDI-16 风险评估"
         },
     )
@@ -1034,7 +1124,7 @@ private fun DashboardMetricCard(
                     }
                 }
             }
-            if (!metric.showAction && metric.showChart) {
+            if (!metric.showAction && metric.showChart && metric.value != "--") {
                 MiniChart(
                     points = if (metric.type == RingMetricType.SLEEP || metric.type == RingMetricType.STEPS) {
                         listOf(.25f, .72f, .38f, .82f, .52f, .75f)

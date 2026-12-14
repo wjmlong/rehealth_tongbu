@@ -34,7 +34,7 @@ class ScanLinkViewModel(context: Context) : ViewModel() {
 
     fun updateCode(value: String) {
         val normalized = value.trim().uppercase().take(16)
-        _uiState.value = _uiState.value.copy(codeInput = normalized)
+        _uiState.value = _uiState.value.copy(codeInput = normalized, message = null)
     }
 
     fun scan() {

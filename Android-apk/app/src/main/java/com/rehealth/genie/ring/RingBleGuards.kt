@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import com.rehealth.genie.ring.provider.WearableVendor
 
 object RingBleGuards {
     fun hasCollectionPermission(context: Context): Boolean {
@@ -25,6 +26,9 @@ object RingBleGuards {
             ) == PackageManager.PERMISSION_GRANTED
         }
     }
+
+    fun isBleCollectionVendor(vendor: WearableVendor?): Boolean =
+        vendor != null && vendor != WearableVendor.VIOMI_CLOUD
 
     fun isBluetoothAvailable(context: Context): Boolean =
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter != null

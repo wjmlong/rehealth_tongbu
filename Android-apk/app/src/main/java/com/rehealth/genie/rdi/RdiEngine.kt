@@ -189,7 +189,10 @@ object RdiEngine {
 
         val currentMinutes = currentDays.sumOf { it.exerciseMinutes }.toDouble()
         val baselineMinutes = input.anchoredBaselines["verified_activity_minutes"]
-            ?: baselineDays.chunked(7).map { week -> week.sumOf { it.exerciseMinutes }.toDouble() }.medianOrNull()
+            ?: baselineDays.chunked(7)
+                .filter { it.size == 7 }
+                .map { week -> week.sumOf { it.exerciseMinutes }.toDouble() }
+                .medianOrNull()
         if (currentDays.any { it.exerciseMinutes > 0 }) {
             var rawMinutes = baselineMinutes?.let { -0.50 * (currentMinutes - it) / 30.0 } ?: 0.0
             // 绝对状态修正（设计 6.4）：MVPA 不足独立累加惩罚/达标独立累加奖励。
@@ -323,12 +326,16 @@ object RdiEngine {
 
     private fun recoveryContributions(input: RdiCalculationInput): List<RdiContribution> {
         val result = mutableListOf<RdiContribution>()
-        val hrv = input.measurements.filter { it.metricType.equals(RingMetricType.HRV.name, true) }
+        val hrv = input.measurements.filter {
+            it.metricType.equals(RingMetricType.HRV.name, true) &&
+                it.primaryValue.isFinite() &&
+                it.primaryValue > 0.0
+        }
         val daily = hrv.groupBy { it.measuredAt.toDate(input.zoneId) }.mapValues { (_, values) ->
             MeasurementDay(
                 value = values.map { it.primaryValue }.medianOrNull() ?: return@mapValues null,
                 source = values.maxBy { it.measuredAt }.source,
-                quality = values.mapNotNull { it.quality?.toDouble() }.averageOrNull()?.let {
+                quality = values.mapNotNull { it.quality?.toDouble()?.takeIf(Double::isFinite) }.averageOrNull()?.let {
                     if (it > 1.0) it / 100.0 else it
                 } ?: 0.75,
             )
@@ -365,7 +372,9 @@ object RdiEngine {
         }
 
         // 静息/日均心率因子（设计 6.6）：P_restingHr = +0.80 × Δ/5bpm，同样遵循同设备门槛。
-        val hrByDay = input.activities.filter { it.averageHeartRate != null }
+        val hrByDay = input.activities.filter {
+            it.averageHeartRate?.let { hr -> hr.isFinite() && hr in 25.0..220.0 } == true
+        }
             .groupBy { it.startedAt.toDate(input.zoneId) }
             .mapValues { (_, recs) -> recs.mapNotNull { it.averageHeartRate }.medianOrNull() }
             .mapNotNull { (date, value) -> value?.let { date to it } }.toMap()
@@ -407,16 +416,16 @@ object RdiEngine {
         if (bp != null && bp.confirmedUpperArmCuff && (bp.validDays ?: 0) >= 3) {
             val sbp = bp.sbp7dMean ?: 0.0
             val dbp = bp.dbp7dMean ?: 0.0
-            if (sbp > 0.0 && dbp > 0.0) {
-                val baselineSbp = input.anchoredBaselines["bp_sbp"]
-                val baselineDbp = input.anchoredBaselines["bp_dbp"]
-                val sbpTarget = input.bpTargetSbp ?: baselineSbp
-                val dbpTarget = input.bpTargetDbp ?: baselineDbp
+            if (sbp.isFinite() && dbp.isFinite() && sbp in 70.0..250.0 && dbp in 40.0..150.0 && sbp > dbp) {
+                val baselineSbp = input.anchoredBaselines["bp_sbp"]?.takeIf { it.isFinite() && it > 0.0 }
+                val baselineDbp = input.anchoredBaselines["bp_dbp"]?.takeIf { it.isFinite() && it > 0.0 }
+                val sbpTarget = input.bpTargetSbp?.takeIf { it.isFinite() && it > 0.0 } ?: baselineSbp
+                val dbpTarget = input.bpTargetDbp?.takeIf { it.isFinite() && it > 0.0 } ?: baselineDbp
                 val sbpRaw = if (sbpTarget != null) 0.60 * (sbp - sbpTarget) / 5.0 else 0.0
                 val dbpRaw = if (dbpTarget != null) 0.30 * (dbp - dbpTarget) / 5.0 else 0.0
                 val raw = sbpRaw + dbpRaw
-                val confidence = if (input.bpTargetSbp != null || baselineSbp != null) 0.85 else 0.0
-                val label = if (input.bpTargetSbp != null) {
+                val confidence = if (sbpTarget != null || dbpTarget != null) 0.85 else 0.0
+                val label = if (input.bpTargetSbp?.isFinite() == true) {
                     "血压相对个人目标"
                 } else if (baselineSbp != null) {
                     "血压相对个人基线（不代表达标判断）"
@@ -441,12 +450,13 @@ object RdiEngine {
         }
 
         // 体重（设计 6.7）：仅在有目标方向时计分。
-        if (input.weights.size >= 14) {
-            val recent = input.weights.sortedBy { it.date }.takeLast(14)
+        val validWeights = input.weights.filter { it.kg.isFinite() && it.kg in 20.0..350.0 }
+        if (validWeights.size >= 14) {
+            val recent = validWeights.sortedBy { it.date }.takeLast(14)
             val earliest = recent.first()
             val latest = recent.last()
             val days = java.time.temporal.ChronoUnit.DAYS.between(earliest.date, latest.date).toDouble().coerceAtLeast(1.0)
-            if (days >= 14) {
+            if (days >= 14 && earliest.kg > 0.0) {
                 val changePct = (latest.kg - earliest.kg) / earliest.kg * 100.0
                 val per28ChangePct = changePct * (28.0 / days)
                 val weightRaw = when {
@@ -484,10 +494,11 @@ object RdiEngine {
         if (input.confirmedLabs.isEmpty()) return emptyList()
         // 保持显式实现：一旦输入携带标准化点（-10~+10 且有限），才允许计分。
         return input.confirmedLabs.mapNotNull { lab ->
-            if (lab.confidence <= 0.0) return@mapNotNull null
+            if (!lab.confidence.isFinite() || lab.confidence <= 0.0) return@mapNotNull null
+            if (!lab.measuredValue.isFinite() || !lab.controlTrend.isFinite()) return@mapNotNull null
             val normalized = lab.normalizedPoint ?: return@mapNotNull null
             if (!normalized.isFinite() || normalized !in -10.0..10.0) return@mapNotNull null
-            val finalPoints = 0.8 * normalized + 0.2 * lab.controlTrend.coerceIn(-10.0, 10.0)
+            val finalPoints = (0.8 * normalized + 0.2 * lab.controlTrend.coerceIn(-10.0, 10.0)).round3()
             contribution(
                 factorCode = lab.markerCode,
                 domain = "lab",
@@ -511,20 +522,23 @@ object RdiEngine {
      */
     private fun dietContributions(input: RdiCalculationInput): List<RdiContribution> {
         val fromBackend = input.confirmedMeals.mapNotNull { meal ->
-            if (meal.confidence <= 0.0) return@mapNotNull null
+            if (!meal.confidence.isFinite() || meal.confidence <= 0.0) return@mapNotNull null
+            if (!meal.mealImpact.isFinite()) return@mapNotNull null
+            val kcalHigh = meal.kcalHigh.takeIf(Double::isFinite) ?: 0.0
+            val kcalLow = meal.kcalLow.takeIf(Double::isFinite) ?: 0.0
             val impact = meal.mealImpact.coerceIn(-2.0, 2.0)
             contribution(
                 factorCode = "diet_${meal.mealType.lowercase()}",
                 domain = "diet",
                 source = "ROOM_MEAL_CONFIRMED",
-                currentValue = meal.kcalHigh,
-                baselineValue = meal.kcalLow,
+                currentValue = kcalHigh,
+                baselineValue = kcalLow,
                 unit = "kcal",
                 rawPoints = impact,
                 confidence = meal.confidence,
                 evidence = "${meal.mealType} ${meal.reasonText}（影响 ${impact.round2()} 分）",
                 sourceFactorId = "meal:${meal.mealType}:${meal.recordedAt}",
-            ).copy(finalPoints = impact)
+            ).copy(finalPoints = impact.round3())
         }
         if (fromBackend.isNotEmpty()) return fromBackend
         return localDietContributions(input.dietRecords)
@@ -535,11 +549,12 @@ object RdiEngine {
      * 仅使用用户已录入的数据，不依赖网络或模型服务；属知情估算，非医学诊断。
      */
     private fun localDietContributions(records: List<DietRecordEntity>): List<RdiContribution> {
-        if (records.isEmpty()) return emptyList()
-        val totalKcal = records.sumOf { it.caloriesKcal }
-        val totalSodium = records.sumOf { it.sodiumMilligrams ?: 0.0 }
-        val totalProtein = records.sumOf { it.proteinGrams ?: 0.0 }
-        val totalFat = records.sumOf { it.fatGrams ?: 0.0 }
+        val validRecords = records.filter { it.caloriesKcal.isFinite() && it.caloriesKcal >= 0.0 }
+        if (validRecords.isEmpty()) return emptyList()
+        val totalKcal = validRecords.sumOf { it.caloriesKcal }
+        val totalSodium = validRecords.sumOf { it.sodiumMilligrams?.takeIf { v -> v.isFinite() && v >= 0.0 } ?: 0.0 }
+        val totalProtein = validRecords.sumOf { it.proteinGrams?.takeIf { v -> v.isFinite() && v >= 0.0 } ?: 0.0 }
+        val totalFat = validRecords.sumOf { it.fatGrams?.takeIf { v -> v.isFinite() && v >= 0.0 } ?: 0.0 }
 
         // 当日总影响（保守，正向仅在接近推荐区间时给小正分）。
         var dayImpact = 0.0
@@ -566,8 +581,8 @@ object RdiEngine {
         dayImpact = dayImpact.coerceIn(-5.0, 5.0)
 
         // 按每餐热量占比分摊当日影响，单餐限制在 ±2。
-        return records.mapNotNull { record ->
-            val share = if (totalKcal > 0.0) record.caloriesKcal / totalKcal else 1.0 / records.size
+        return validRecords.mapNotNull { record ->
+            val share = if (totalKcal > 0.0) record.caloriesKcal / totalKcal else 1.0 / validRecords.size
             val impact = (dayImpact * share).coerceIn(-2.0, 2.0)
             contribution(
                 factorCode = "diet_${record.mealType.lowercase()}",
@@ -579,18 +594,19 @@ object RdiEngine {
                 rawPoints = impact,
                 confidence = 0.6,
                 evidence = "${record.mealType} ${record.caloriesKcal.round0()}kcal" +
-                    (record.sodiumMilligrams?.let { "/钠${it.round0()}mg" } ?: "") +
+                    (record.sodiumMilligrams?.takeIf(Double::isFinite)?.let { "/钠${it.round0()}mg" } ?: "") +
                     "（本地估算影响 ${impact.round2()} 分）",
                 sourceFactorId = "diet:${record.id}",
-            ).copy(finalPoints = impact)
+            ).copy(finalPoints = impact.round3())
         }
     }
 
     private fun clampDomain(items: List<RdiContribution>, cap: Double): List<RdiContribution> {
-        val total = items.sumOf { it.finalPoints }
-        if (abs(total) <= cap || total == 0.0) return items
+        val finiteItems = items.filter { it.finalPoints.isFinite() }
+        val total = finiteItems.sumOf { it.finalPoints }
+        if (!total.isFinite() || abs(total) <= cap || total == 0.0) return finiteItems
         val scale = cap / abs(total)
-        return items.map { it.copy(finalPoints = (it.finalPoints * scale).round3()) }
+        return finiteItems.map { it.copy(finalPoints = (it.finalPoints * scale).round3()) }
     }
 
     private fun contribution(

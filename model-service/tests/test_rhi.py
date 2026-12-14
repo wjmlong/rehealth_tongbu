@@ -245,3 +245,38 @@ def test_rhi_preview_fails_closed_in_production():
 
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "rhi_preview_disabled"
+
+
+def test_standard_tier_includes_standard_clinical_context_fields_in_confidence():
+    request = payload()
+    request["productTier"] = "standard"
+    request["featureVector"]["age"] = None
+    request["featureQuality"]["age"] = {
+        "status": "MISSING",
+        "source": "UNKNOWN",
+        "reason": "missing age",
+    }
+
+    response = client.post("/v2/rhi/evaluate", json=request)
+
+    assert response.status_code == 200
+    assert "age" in response.json()["data_confidence"]["missing_fields"]
+
+
+def test_previous_confidence_allows_improvement_when_confidence_is_non_decreasing():
+    request = payload()
+    request["productTier"] = "lite"
+    # Keep one lite field missing, like wearable-only users without manual sedentary hours
+    request["featureVector"]["sedentary_hours_7d_mean"] = None
+    request["featureQuality"]["sedentary_hours_7d_mean"] = {
+        "status": "MISSING",
+        "source": "UNKNOWN",
+        "reason": "not supplied",
+    }
+    request["history"]["previous_display_score"] = 40.0
+    request["history"]["previous_confidence"] = 0.50
+
+    response = client.post("/v2/rhi/evaluate", json=request)
+
+    assert response.status_code == 200
+    assert response.json()["dynamic_health_index"]["score"] > 40.0

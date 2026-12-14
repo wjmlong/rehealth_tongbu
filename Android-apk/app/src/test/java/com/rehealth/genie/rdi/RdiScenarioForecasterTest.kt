@@ -71,6 +71,11 @@ class RdiScenarioForecasterTest {
         )
     }
 
+    @Test
+    fun `returns null when current score is non finite`() {
+        assertNull(forecast(interventions = supportedPlan(), currentScore = Double.NaN))
+    }
+
     private fun supportedPlan() = listOf(
         RdiScenarioIntervention(id = "walking_zone2", status = "active"),
         RdiScenarioIntervention(id = "sleep_baseline", status = "active"),

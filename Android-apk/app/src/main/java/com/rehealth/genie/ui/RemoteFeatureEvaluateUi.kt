@@ -33,6 +33,7 @@ import com.rehealth.genie.ui.theme.Ink
 import com.rehealth.genie.ui.theme.Mint
 import com.rehealth.genie.ui.theme.MintSoft
 import com.rehealth.genie.ui.theme.Muted
+import java.util.Locale
 
 internal fun String?.riskLevelLabel(): String = when (this?.lowercase()) {
     "low" -> "低"
@@ -45,7 +46,54 @@ internal fun String?.riskLevelLabel(): String = when (this?.lowercase()) {
 }
 
 internal fun Double?.riskScoreLabel(): String =
-    this?.let { "${(it * 100).toInt()}分" } ?: "--"
+    this?.takeIf { it.isFinite() && it in 0.0..1.0 }
+        ?.let { String.format(Locale.US, "%.1f%%", it * 100.0) }
+        ?: "--"
+
+private val CUFF_BP_FIELDS = setOf("sbp", "dbp")
+private val HOSPITAL_LAB_FIELDS = setOf(
+    "fasting_glucose",
+    "total_cholesterol",
+    "ldl",
+    "hdl",
+    "triglycerides",
+)
+
+internal fun missingClinicalInputHint(missingFields: List<String>): String? {
+    if (missingFields.isEmpty()) return null
+    val normalized = missingFields.map { it.trim().lowercase(Locale.US) }.toSet()
+    val missingCuff = CUFF_BP_FIELDS.any(normalized::contains)
+    val missingLabs = HOSPITAL_LAB_FIELDS.any(normalized::contains)
+    return when {
+        missingCuff && missingLabs -> "缺少经核对的上臂袖带血压与医院血检，暂按保守口径评估；请在“我的 → 健康档案”补全"
+        missingCuff -> "缺少经核对的上臂袖带血压，暂按保守口径评估；请在“我的 → 健康档案”补全"
+        missingLabs -> "缺少经核对的医院血检，暂按保守口径评估；请在“我的 → 健康档案”补全"
+        else -> null
+    }
+}
+
+internal fun remoteFeatureConservativeHint(status: RemoteFeatureEvaluateStatus?): String {
+    if (status == null) {
+        return "正在提取本机 16 维特征并请求云端 CVD-16 模型评估（仅供参考，非医疗诊断）…"
+    }
+    val missingHint = missingClinicalInputHint(status.missingFields)
+    return when {
+        status.isMock == true -> buildString {
+            append("云端当前返回模拟评估（未接入真实临床模型），暂不展示风险百分比")
+            if (missingHint != null) append("；$missingHint")
+        }
+        !status.reachable -> buildString {
+            append(status.summary)
+            if (missingHint != null) append("；$missingHint")
+        }
+        status.confirmedRiskScore == null -> buildString {
+            append("云端 CVD-16 风险结果待确认，暂不展示风险百分比")
+            if (missingHint != null) append("；$missingHint")
+        }
+        missingHint != null -> "${status.summary}（$missingHint）"
+        else -> status.summary
+    }
+}
 
 /**
  * Minimal remote feature-evaluate UI status. Holds only display strings, not raw health data.
@@ -54,6 +102,7 @@ internal fun Double?.riskScoreLabel(): String =
  */
 internal data class RemoteFeatureEvaluateStatus(
     val reachable: Boolean,
+    val isGuest: Boolean = false,
     val modelVersion: String?,
     val isMock: Boolean?,
     val riskLevel: String?,
@@ -70,10 +119,18 @@ internal data class RemoteFeatureEvaluateStatus(
     val qualityWarnings: List<String> = emptyList(),
     val summary: String,
 ) {
+    val confirmedRiskScore: Double?
+        get() = riskScore?.takeIf { reachable && isMock == false && it.isFinite() && it in 0.0..1.0 }
+
+    val riskPercentageLabel: String
+        get() = confirmedRiskScore.riskScoreLabel()
+
     val modeLabel: String
         get() = when {
-            isMock == true -> "结果未确认"
-            reachable -> "云端"
+            isGuest -> "需登录"
+            isMock == true -> "模拟未确认"
+            reachable && confirmedRiskScore != null -> "云端模型"
+            reachable -> "结果待确认"
             else -> "不可用"
         }
 }
@@ -93,6 +150,10 @@ internal fun RemoteFeatureEvaluateStatus.toAttributionRiskEvaluation(): Attribut
         contributionRuleVersion = factorContributionVersion,
         measuredComponents = factorMeasuredComponents,
         controlSupportComponents = factorControlSupportComponents,
+        isMock = isMock,
+        reachable = reachable,
+        isGuest = isGuest,
+        missingFields = missingFields,
     )
 
 internal suspend fun refreshRemoteFeatureEvaluateStatus(
@@ -139,6 +200,22 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
         snapshot,
     )
 
+    if (!application.sessionStore.isLoggedIn) {
+        target.value = RemoteFeatureEvaluateStatus(
+            reachable = false,
+            isGuest = true,
+            modelVersion = null,
+            isMock = null,
+            riskLevel = null,
+            riskScore = null,
+            missingFields = vector.missingFields,
+            factorValues = vector.toAttributionFactorValues(),
+            fallbackReason = "guest_mode",
+            summary = "当前为游客浏览模式，登录并完善健康档案后可获取云端 CVD-16 风险评估",
+        )
+        return
+    }
+
     val outcome = application.remotePhmService.evaluateFeatures(vector)
     if (ownerUserId != application.sessionStore.userId) return
     val result = outcome.result
@@ -174,7 +251,11 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
             requestId = result.normalizedRequestId ?: outcome.requestId,
             missingFields = result.normalizedMissingFields,
             qualityWarnings = result.normalizedQualityWarnings,
-            summary = result.summary ?: "后端已基于本机特征完成风险评估。",
+            summary = result.summary ?: if (result.normalizedIsMock == true) {
+                "云端当前返回模拟评估，未作为真实心血管风险展示。"
+            } else {
+                "后端已基于本机 16 维特征完成 CVD-16 风险评估。"
+            },
         )
     } else {
         target.value = RemoteFeatureEvaluateStatus(
@@ -192,11 +273,25 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
             fallbackReason = outcome.failureReason,
             missingFields = vector.missingFields,
             factorValues = vector.toAttributionFactorValues(),
-            summary = "暂时无法完成风险评估，请检查网络和登录状态后重试。" +
-                "（${outcome.error?.eventName ?: "unavailable"}）",
+            summary = "暂时无法完成风险评估，请检查网络和登录状态后重试" +
+                "（${remoteFeatureErrorReason(outcome.error)}）",
         )
     }
 }
+
+internal fun remoteFeatureErrorReason(error: com.rehealth.genie.network.RemotePhmError?): String =
+    when (error) {
+        is com.rehealth.genie.network.RemotePhmError.BackendUnavailable -> "服务暂不可达"
+        is com.rehealth.genie.network.RemotePhmError.Timeout -> "请求超时"
+        is com.rehealth.genie.network.RemotePhmError.HttpStatusError -> when (error.code) {
+            401, 403 -> "登录已失效"
+            else -> "服务异常 ${error.code}"
+        }
+        is com.rehealth.genie.network.RemotePhmError.ModelServiceUnavailable -> "模型服务暂不可用"
+        is com.rehealth.genie.network.RemotePhmError.InvalidDto -> "响应格式异常"
+        is com.rehealth.genie.network.RemotePhmError.MissingFeatureFields -> "特征字段不足"
+        is com.rehealth.genie.network.RemotePhmError.Unknown, null -> "服务暂不可用"
+    }
 
 private fun CvdFeatureVector.toAttributionFactorValues(): Map<String, String> = buildMap {
     age?.let { put("age", "$it 岁") }
@@ -222,34 +317,42 @@ private const val RISK_FEATURE_LOOKBACK_MILLIS = 7L * 24L * 60L * 60L * 1000L
 @Composable
 internal fun RemoteFeatureEvaluateRow(status: androidx.compose.runtime.State<RemoteFeatureEvaluateStatus?>) {
     val current = status.value
+    val isConfirmed = current?.confirmedRiskScore != null
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(if (current?.reachable == true) MintSoft else Color(0xFFFFF2D8)),
+                .background(if (isConfirmed) MintSoft else Color(0xFFFFF2D8)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 Icons.Outlined.SmartToy,
-                "云端特征评估",
-                tint = if (current?.reachable == true) Mint else Color(0xFFD38B18),
+                "CVD-16 云端心血管风险",
+                tint = if (isConfirmed) Mint else Color(0xFFD38B18),
                 modifier = Modifier.size(20.dp),
             )
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text("云端特征评估", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text("CVD-16 / RDI-16 心血管风险", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             Text(
-                current?.summary ?: "正在提取本机特征并请求后端评估…",
+                remoteFeatureConservativeHint(current),
                 color = Muted,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
             )
         }
-        val riskLabel = current?.riskScore?.let { "${(it * 100).toInt()}分" } ?: "--"
         Column(horizontalAlignment = Alignment.End) {
             Text(current?.modeLabel ?: "检查中", color = Muted, fontSize = 11.sp)
-            Text(riskLabel, color = Mint, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(
+                current?.riskPercentageLabel ?: "--",
+                color = if (isConfirmed) Mint else Muted,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+            )
+            if (isConfirmed && !current?.riskLevel.isNullOrBlank()) {
+                Text("${current?.riskLevel.riskLevelLabel()}风险", color = Muted, fontSize = 10.sp)
+            }
         }
     }
 }

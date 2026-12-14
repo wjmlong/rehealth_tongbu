@@ -141,7 +141,7 @@ public class LoginController {
 		// step.7 记录用户登录日志
 		LoginUser loginUser = new LoginUser();
 		BeanUtils.copyProperties(sysUser, loginUser);
-		baseCommonService.addLog("用户名: " + username + ",登录成功！", CommonConstant.LOG_TYPE_1, null,loginUser);
+		baseCommonService.addLog("用户名: " + maskIdentifier(username) + ",登录成功！", CommonConstant.LOG_TYPE_1, null,loginUser);
 		return result;
 	}
 
@@ -235,8 +235,8 @@ public class LoginController {
 
 			// 清空用户的默认首页缓存
 			redisUtil.del(DefIndexConst.CACHE_TYPE + sysUser.getUsername());
-			baseCommonService.addLog("用户名: "+sysUser.getRealname()+",退出成功！", CommonConstant.LOG_TYPE_1, null, sysUser);
-			log.debug("【退出成功操作】异步处理，退出后，清理用户缓存： "+sysUser.getRealname());
+			baseCommonService.addLog("用户名: "+maskIdentifier(sysUser.getUsername())+",退出成功！", CommonConstant.LOG_TYPE_1, null, sysUser);
+			log.debug("【退出成功操作】异步处理，退出后，清理用户缓存：userId={}", sysUser.getId());
 		});
 	}
 	
@@ -335,20 +335,26 @@ public class LoginController {
 	 * Provider verification, Redis cooldowns, phone/IP quotas, and the registration lock remain.
 	 */
 	@PostMapping(value = "/registerSms")
-	public Result<String> registerSms(@RequestBody JSONObject jsonObject, HttpServletRequest request) {
-		jsonObject.put("smsmode", CommonConstant.SMS_TPL_TYPE_1);
-		return sms(jsonObject, request);
+	public Result<String> registerSms(@RequestBody(required = false) JSONObject jsonObject, HttpServletRequest request) {
+		JSONObject payload = jsonObject == null ? new JSONObject() : new JSONObject(jsonObject);
+		payload.put("smsmode", CommonConstant.SMS_TPL_TYPE_1);
+		return sms(payload, request);
 	}
 
 	@PostMapping(value = "/sms")
-	public Result<String> sms(@RequestBody JSONObject jsonObject,HttpServletRequest request) {
+	public Result<String> sms(@RequestBody(required = false) JSONObject jsonObject,HttpServletRequest request) {
 		Result<String> result = new Result<String>();
+		if (jsonObject == null) {
+			result.setMessage("请求参数不能为空！");
+			result.setSuccess(false);
+			return result;
+		}
 		String clientIp = IpUtils.getIpAddr(request);
 		String mobile = jsonObject.getString("mobile");
 		//手机号模式 登录模式: "2"  注册模式: "1"
 		String smsmode = jsonObject.getString("smsmode");
 		
-		if(oConvertUtils.isEmpty(mobile) || !mobile.matches("^1\\d{10}$")){
+		if(oConvertUtils.isEmpty(mobile) || !mobile.matches("^1[3-9]\\d{9}$")){
 			result.setMessage("请输入正确的手机号！");
 			result.setSuccess(false);
 			return result;
@@ -498,6 +504,16 @@ public class LoginController {
 		}
 		return mobile.substring(0, 3) + "****" + mobile.substring(mobile.length() - 4);
 	}
+
+	private static String maskIdentifier(String identifier) {
+		if (identifier == null || identifier.isBlank()) {
+			return "***";
+		}
+		if (identifier.matches("^1\\d{10}$")) {
+			return maskMobile(identifier);
+		}
+		return identifier;
+	}
 	
 
 	/**
@@ -508,9 +524,15 @@ public class LoginController {
 	 */
 	@Operation(summary="手机号登录接口")
 	@PostMapping("/phoneLogin")
-	public Result<JSONObject> phoneLogin(@RequestBody JSONObject jsonObject, HttpServletRequest request) {
+	public Result<JSONObject> phoneLogin(@RequestBody(required = false) JSONObject jsonObject, HttpServletRequest request) {
 		Result<JSONObject> result = new Result<JSONObject>();
+		if (jsonObject == null) {
+			return result.error500("请求参数不能为空");
+		}
 		String phone = jsonObject.getString("mobile");
+		if (oConvertUtils.isEmpty(phone)) {
+			return result.error500("请输入正确的手机号");
+		}
 		// 平台用户登录失败锁定用户
 		if(isLoginFailOvertimes(phone)){
 			return result.error500("该用户登录失败次数过多，请于10分钟后再次登录！");
@@ -529,7 +551,7 @@ public class LoginController {
 		String redisKey = CommonConstant.PHONE_REDIS_KEY_PRE+phone;
 		Object code = redisUtil.get(redisKey);
 
-		if (!smscode.equals(code)) {
+		if (oConvertUtils.isEmpty(smscode) || !smscode.equals(code)) {
 			addLoginFailOvertimes(phone);
 			return Result.error("手机验证码错误");
 		}
@@ -538,7 +560,7 @@ public class LoginController {
 		sysUser.setLoginOrgCode(loginOrgCode);
 		userInfo(sysUser, result, request, CommonConstant.CLIENT_TYPE_PHONE);
 		//添加日志
-		baseCommonService.addLog("用户名: " + sysUser.getUsername() + ",登录成功！", CommonConstant.LOG_TYPE_1, null);
+		baseCommonService.addLog("用户名: " + maskIdentifier(sysUser.getUsername()) + ",登录成功！", CommonConstant.LOG_TYPE_1, null);
         redisUtil.removeAll(redisKey);
 		return result;
 	}
@@ -655,7 +677,7 @@ public class LoginController {
 			String realKey = keyPrefix + lowerCaseCode;
 			redisUtil.removeAll(keyPrefix);
 			redisUtil.set(realKey, lowerCaseCode, 60);
-			log.debug("获取验证码，Redis key = {}，checkCode = {}", realKey, code);
+			log.debug("获取验证码，Redis key = {}", realKey);
 			String base64 = RandImageUtil.generate(code);
 			res.setSuccess(true);
 			res.setResult(base64);
@@ -700,6 +722,9 @@ public class LoginController {
 
 	private Result<JSONObject> clientLogin(SysLoginModel sysLoginModel, String clientType, String clientLabel) {
 		Result<JSONObject> result = new Result<JSONObject>();
+		if (sysLoginModel == null) {
+			return result.error500("用户名或密码错误");
+		}
 		String loginIdentifier = oConvertUtils.getString(sysLoginModel.getUsername()).trim();
 		if (oConvertUtils.isEmpty(loginIdentifier)) {
 			return result.error500("用户名或密码错误");
@@ -794,7 +819,7 @@ public class LoginController {
 		// 8.登录成功记录日志
 		redisUtil.del(CommonConstant.LOGIN_FAIL + loginIdentifier);
 		redisUtil.del(CommonConstant.LOGIN_FAIL + username);
-		baseCommonService.addLog("用户名: " + username + ",登录成功[" + clientLabel + "]！", CommonConstant.LOG_TYPE_1, null);
+		baseCommonService.addLog("用户名: " + maskIdentifier(username) + ",登录成功[" + clientLabel + "]！", CommonConstant.LOG_TYPE_1, null);
 		return result;
 	}
 
@@ -911,9 +936,9 @@ public class LoginController {
 	 * @return
 	 */
 	@PostMapping(value = "/sendChangePwdSms")
-	public Result<String> sendSms(@RequestBody JSONObject jsonObject) {
+	public Result<String> sendSms(@RequestBody(required = false) JSONObject jsonObject) {
 		Result<String> result = new Result<>();
-		String mobile = jsonObject.get("mobile").toString();
+		String mobile = jsonObject == null ? null : jsonObject.getString("mobile");
 		if (oConvertUtils.isEmpty(mobile)) {
 			result.setMessage("手机号不允许为空！");
 			result.setSuccess(false);
@@ -1014,7 +1039,7 @@ public class LoginController {
         String realKey = keyPrefix + lowerCaseCaptcha;
         Object checkCode = redisUtil.get(realKey);
         if (checkCode == null || !checkCode.toString().equals(lowerCaseCaptcha)) {
-            log.warn("验证码错误，key= {} , Ui checkCode= {}, Redis checkCode = {}", sysLoginModel.getCheckKey(), lowerCaseCaptcha, checkCode);
+            log.warn("验证码错误，key = {}", sysLoginModel.getCheckKey());
             result.error500("验证码错误");
             result.setCode(HttpStatus.PRECONDITION_FAILED.value());
             return null;

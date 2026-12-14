@@ -335,4 +335,21 @@ class InsuranceSchemaMigrationTest {
         assertFalse(sql.contains("DROP TABLE"));
         assertTrue(sql.contains("software-V20260825.2"));
     }
+
+    @Test
+    void schemaHardeningAddsMissingPrimaryKeysAsciiBinCollationsIndexesAndThirdRoleSeed() throws Exception {
+        String sql = read("db/software/mysql/V20260827_1__schema_hardening_collations_pks_and_third_role.sql");
+        assertTrue(sql.contains("rehealth_insurance_project"));
+        assertTrue(sql.contains("rehealth_insurance_enrollment"));
+        assertTrue(sql.contains("rehealth_insurance_user_assignment"));
+        assertTrue(sql.contains("rehealth_insurance_assignment_change_log"));
+        assertTrue(sql.contains("rehealth_insurance_plan_catalog"));
+        assertTrue(sql.contains("ADD PRIMARY KEY (`id`)"));
+        assertTrue(sql.contains("CHAR(64) CHARACTER SET ascii COLLATE ascii_bin"));
+        assertTrue(sql.contains("idx_insurance_enrollment_tenant_user"));
+        assertTrue(sql.contains("idx_scan_session_user_created"));
+        assertTrue(sql.contains("idx_policy_link_tenant_status"));
+        assertTrue(sql.contains("third_role"));
+        assertTrue(sql.contains("software-V20260827.1"));
+    }
 }

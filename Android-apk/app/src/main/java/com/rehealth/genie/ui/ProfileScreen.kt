@@ -124,18 +124,23 @@ internal fun ProfileScreen(
     onHealthMetricsUpdated: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    var showLogoutDialog by remember { mutableStateOf(false) }
-    var showEditDialog by remember { mutableStateOf(false) }
-    var showRhiInputDialog by remember { mutableStateOf(false) }
-    var showScanLinkDialog by remember { mutableStateOf(false) }
-    var showScanner by remember { mutableStateOf(false) }
     val profile = AttributionDataProvenance.trustedProfile(state.patientMvp)
     val latestInterview = state.patientMvp?.latestHealthInterview
     val session = (context.applicationContext as? ReHealthApplication)?.sessionStore
-    val avatarIdentity = session?.userId ?: session?.username ?: "signed-out"
-    val avatarStorageKey = remember(avatarIdentity) { profileAvatarStorageKey(avatarIdentity) }
+    val isLoggedIn = session?.isLoggedIn == true
+    val avatarIdentity = session?.userId?.takeIf(String::isNotBlank)
+        ?: session?.username?.takeIf(String::isNotBlank)
+        ?: "signed-out"
+    val avatarStorageKey = remember(session?.userId, session?.username) {
+        accountOwnerKey(session?.userId, session?.username)
+    }
+    var showLogoutDialog by remember(avatarStorageKey) { mutableStateOf(false) }
+    var showEditDialog by remember(avatarStorageKey) { mutableStateOf(false) }
+    var showRhiInputDialog by remember(avatarStorageKey) { mutableStateOf(false) }
+    var showScanLinkDialog by remember(avatarStorageKey) { mutableStateOf(false) }
+    var showScanner by remember(avatarStorageKey) { mutableStateOf(false) }
     val avatarViewModel: ProfileAvatarViewModel = viewModel(
-        key = "profile-avatar-$avatarStorageKey",
+        key = scopedViewModelKey("profile-avatar", avatarStorageKey),
         factory = remember(context, avatarIdentity) {
             ProfileAvatarViewModel.Factory(context.applicationContext, avatarIdentity)
         },
@@ -146,27 +151,34 @@ internal fun ProfileScreen(
     ) { uri ->
         uri?.let(avatarViewModel::save)
     }
-    val editViewModel: ProfileEditViewModel = viewModel(factory = ProfileEditViewModel.Factory(context))
+    val editViewModel: ProfileEditViewModel = viewModel(
+        key = scopedViewModelKey("profile-edit", avatarStorageKey),
+        factory = ProfileEditViewModel.Factory(context),
+    )
     val editState by editViewModel.uiState.collectAsState()
     val rhiInputViewModel: RhiManualInputViewModel = viewModel(
+        key = scopedViewModelKey("rhi-manual-input", avatarStorageKey),
         factory = RhiManualInputViewModel.Factory(context),
     )
     val rhiInputState by rhiInputViewModel.uiState.collectAsState()
     val serviceContactViewModel: ServiceContactViewModel = viewModel(
+        key = scopedViewModelKey("service-contact", avatarStorageKey),
         factory = ServiceContactViewModel.Factory(context),
     )
     val serviceContactState by serviceContactViewModel.uiState.collectAsState()
     val scanLinkViewModel: ScanLinkViewModel = viewModel(
+        key = scopedViewModelKey("scan-link", avatarStorageKey),
         factory = ScanLinkViewModel.Factory(context),
     )
     val scanLinkState by scanLinkViewModel.uiState.collectAsState()
     val planBindingViewModel: InsurancePlanBindingViewModel = viewModel(
+        key = scopedViewModelKey("insurance-plan-binding", avatarStorageKey),
         factory = InsurancePlanBindingViewModel.Factory(context),
     )
     val planBindingState by planBindingViewModel.uiState.collectAsState()
     // 机构侧可能随时变更（取消保单关联/换专员等），页面每次回到前台强制刷新保险数据。
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, avatarStorageKey) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 serviceContactViewModel.loadForCurrentUser(force = true)
@@ -176,7 +188,7 @@ internal fun ProfileScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(avatarStorageKey) {
         onRefreshProfile()
         rhiInputViewModel.observeCurrentUser()
         serviceContactViewModel.loadForCurrentUser()
@@ -234,8 +246,25 @@ internal fun ProfileScreen(
                         }
                     }
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(profile?.name ?: session?.username ?: "未命名用户", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Text("${profile?.age ?: "--"}岁 · BMI ${profile?.bmi ?: "--"} · 已陪伴 ${session?.firstUseDays() ?: 0} 天", color = Muted, fontSize = 11.sp)
+                        if (!isLoggedIn) {
+                            Text("游客浏览", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "登录后可开启云端同步、健康档案与风险评估 · 已陪伴 ${session?.firstUseDays() ?: 0} 天",
+                                color = Muted,
+                                fontSize = 11.sp,
+                            )
+                        } else {
+                            val displayName = profile?.name?.takeIf(String::isNotBlank)
+                                ?: session?.realname?.takeIf(String::isNotBlank)
+                                ?: session?.username?.takeIf(String::isNotBlank)
+                                ?: "睿禾用户"
+                            Text(displayName, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${profile?.age ?: "--"}岁 · BMI ${profile?.bmi ?: "--"} · 已陪伴 ${session?.firstUseDays() ?: 0} 天",
+                                color = Muted,
+                                fontSize = 11.sp,
+                            )
+                        }
                         Text(
                             "点击头像从系统相册选择 · 仅保存在本机",
                             color = Muted,
@@ -243,7 +272,31 @@ internal fun ProfileScreen(
                             modifier = Modifier.padding(top = 3.dp),
                         )
                     }
-                    Text("Pro 会员", color = Color(0xFFB47A13), fontSize = 11.sp, modifier = Modifier.clip(CircleShape).background(Color(0xFFFFF1CD)).padding(horizontal = 10.dp, vertical = 5.dp))
+                    if (!isLoggedIn) {
+                        Text(
+                            "去登录",
+                            color = Mint,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(MintSoft)
+                                .clickable(onClick = onGoToLogin)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    } else {
+                        val hasActivePlan = planBindingState.bindings.any { it.status == "ACTIVE" }
+                        Text(
+                            if (hasActivePlan) "机构计划生效" else "已登录",
+                            color = Mint,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(MintSoft)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
                 }
                 avatarState.errorMessage?.let { error ->
                     Text(
@@ -269,44 +322,76 @@ internal fun ProfileScreen(
                         }
                     }
                 }
-                val contact = serviceContactState.contact
-                if (contact == null) {
+                if (!isLoggedIn) {
                     Text(
-                        if (serviceContactState.loading) "正在获取服务关系…" else "暂无专属服务专员",
+                        "登录后可查看或扫码关联专属服务专员",
                         color = Muted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 8.dp),
                     )
-                } else {
-                    StatusRow("服务专员", contact.employeeName ?: "未命名员工")
-                    StatusRow("所属项目", contact.projectName ?: "默认服务项目")
-                    StatusRow(
-                        "服务角色",
-                        when (contact.roleType) {
-                            "PRIMARY" -> "主负责人"
-                            "BACKUP" -> "协作者"
-                            "TEMPORARY" -> "临时代理"
-                            "SUPERVISOR" -> "主管"
-                            else -> contact.roleType ?: "—"
-                        },
+                    Text(
+                        "服务关系由保险机构管理，如需变更负责人请联系您的保险服务人员",
+                        color = Muted,
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(top = 6.dp),
                     )
-                    contact.startTime?.let { StatusRow("开始服务", it.take(10)) }
+                    Text(
+                        "去登录关联服务专员",
+                        color = Mint,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .padding(top = 10.dp)
+                            .clickable(onClick = onGoToLogin),
+                    )
+                } else {
+                    val contact = serviceContactState.contact
+                    if (contact == null) {
+                        Text(
+                            when {
+                                serviceContactState.loading -> "正在获取服务关系…"
+                                serviceContactState.errorMessage != null -> serviceContactState.errorMessage!!
+                                else -> "暂无专属服务专员"
+                            },
+                            color = if (serviceContactState.errorMessage != null && !serviceContactState.loading) {
+                                Color(0xFFD94C4C)
+                            } else {
+                                Muted
+                            },
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    } else {
+                        StatusRow("服务专员", contact.employeeName ?: "未命名员工")
+                        StatusRow("所属项目", contact.projectName ?: "默认服务项目")
+                        StatusRow(
+                            "服务角色",
+                            when (contact.roleType) {
+                                "PRIMARY" -> "主负责人"
+                                "BACKUP" -> "协作者"
+                                "TEMPORARY" -> "临时代理"
+                                "SUPERVISOR" -> "主管"
+                                else -> contact.roleType ?: "—"
+                            },
+                        )
+                        contact.startTime?.let { StatusRow("开始服务", it.take(10)) }
+                    }
+                    Text(
+                        "服务关系由保险机构管理，如需变更负责人请联系您的保险服务人员",
+                        color = Muted,
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    Text(
+                        if (contact == null) "扫码关联服务专员" else "扫码更换服务专员",
+                        color = Mint,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .padding(top = 10.dp)
+                            .clickable { showScanLinkDialog = true },
+                    )
                 }
-                Text(
-                    "服务关系由保险机构管理，如需变更负责人请联系您的保险服务人员",
-                    color = Muted,
-                    fontSize = 9.sp,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                Text(
-                    if (contact == null) "扫码关联服务专员" else "扫码更换服务专员",
-                    color = Mint,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .clickable { showScanLinkDialog = true },
-                )
             }
             ReHealthCardBlock {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -359,7 +444,7 @@ internal fun ProfileScreen(
                 if (unboundCandidates.isEmpty() && planBindingState.bindings.isEmpty() && !planBindingState.loading) {
                     Text(
                         planBindingState.message ?: "未发现可绑定的保单",
-                        color = Muted,
+                        color = if (planBindingState.isError) Color(0xFFD94C4C) else Muted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 8.dp),
                     )
@@ -414,8 +499,15 @@ internal fun ProfileScreen(
                         Text("我已阅读并同意《健康数据授权协议》", color = Muted, fontSize = 11.sp)
                     }
                 }
-                planBindingState.message?.takeIf { planBindingState.bindings.isNotEmpty() }?.let { message ->
-                    Text(message, color = Mint, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                if (unboundCandidates.isNotEmpty() || planBindingState.bindings.isNotEmpty()) {
+                    planBindingState.message?.let { message ->
+                        Text(
+                            message,
+                            color = if (planBindingState.isError) Color(0xFFD94C4C) else Mint,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
                 }
             }
             ReHealthCardBlock {
@@ -499,7 +591,11 @@ internal fun ProfileScreen(
                 MenuRow(Icons.Outlined.NotificationsNone, "通知设置")
                 MenuRow(Icons.Outlined.Settings, "关于睿禾精灵")
                 MenuRow(Icons.Outlined.Timeline, "重新体验首次使用流程", onRestartOnboarding)
-                MenuRow(Icons.Outlined.ExitToApp, "退出登录") { showLogoutDialog = true }
+                if (isLoggedIn) {
+                    MenuRow(Icons.Outlined.ExitToApp, "退出登录") { showLogoutDialog = true }
+                } else {
+                    MenuRow(Icons.Outlined.ExitToApp, "登录 / 注册账号", onGoToLogin)
+                }
             }
         }
     }
@@ -1036,7 +1132,7 @@ private fun ScanLinkDialog(
                         )
                     }
                 }
-                state.message?.takeIf { state.phase == ScanLinkUiState.Phase.INPUT }?.let { error ->
+                state.message?.takeIf { state.phase != ScanLinkUiState.Phase.DONE }?.let { error ->
                     Text(error, color = Color(0xFFE5484D), fontSize = 12.sp)
                 }
                 if (state.busy) {

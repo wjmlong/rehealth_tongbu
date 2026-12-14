@@ -3,6 +3,8 @@ package com.rehealth.genie.features
 import com.rehealth.genie.ring.RingMetricType
 import com.rehealth.genie.ring.data.RingActivityEntity
 import com.rehealth.genie.ring.data.RingMeasurementEntity
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -167,6 +169,64 @@ class HealthFeatureExtractorTest {
         assertEquals(FeatureQualityStatus.MISSING, vector.featureQuality.getValue(CvdFeatureFields.LDL).status)
         assertEquals(FeatureQualityStatus.MISSING, vector.featureQuality.getValue(CvdFeatureFields.HDL).status)
         assertEquals(FeatureQualityStatus.MISSING, vector.featureQuality.getValue(CvdFeatureFields.TRIGLYCERIDES).status)
+    }
+
+    @Test
+    fun earlyMorningBeijingActivityUsesLocalCalendarDayInsteadOfUtcPreviousDay() {
+        val shanghai = ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.of(2026, 8, 10)
+        // 07:30 Beijing time on Aug 10 == 23:30 UTC on Aug 9
+        val nowMs = today.atTime(7, 30).atZone(shanghai).toInstant().toEpochMilli()
+        val sixDaysAgoMorningMs = today.minusDays(6).atTime(6, 0).atZone(shanghai).toInstant().toEpochMilli()
+        // 7 days ago 06:00 Beijing == 8 days ago 22:00 UTC; outside [today-6..today] in local time
+        val sevenDaysAgoMorningMs = today.minusDays(7).atTime(6, 0).atZone(shanghai).toInstant().toEpochMilli()
+        // 00:30 Beijing on Aug 10 == 16:30 UTC on Aug 9
+        val todayEarlyMorningMs = today.atTime(0, 30).atZone(shanghai).toInstant().toEpochMilli()
+
+        val shanghaiExtractor = HealthFeatureExtractor(
+            nowProvider = { nowMs },
+            zoneId = shanghai,
+        )
+        val vector = shanghaiExtractor.extract(
+            HealthMemorySnapshot(
+                ringActivities = listOf(
+                    activity("day-0-early", todayEarlyMorningMs, steps = 4_000, durationMinutes = 35),
+                    activity("day-6-early", sixDaysAgoMorningMs, steps = 4_000, durationMinutes = 35),
+                    activity("day-7-out", sevenDaysAgoMorningMs, steps = 4_000, durationMinutes = 35),
+                ),
+            ),
+        )
+
+        assertEquals(2, vector.exerciseDays)
+    }
+
+    @Test
+    fun hbandDailyStepsAggregateQualifiesAt6000StepsEvenWithZeroDuration() {
+        val shanghai = ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.of(2026, 8, 10)
+        val nowMs = today.atTime(21, 0).atZone(shanghai).toInstant().toEpochMilli()
+        val shanghaiExtractor = HealthFeatureExtractor(nowProvider = { nowMs }, zoneId = shanghai)
+
+        val vector = shanghaiExtractor.extract(
+            HealthMemorySnapshot(
+                ringActivities = listOf(
+                    // Day 0: HBand daily_steps >= 6000 with durationMinutes = 0 -> qualifies
+                    activity("hband-0", today.atStartOfDay(shanghai).toInstant().toEpochMilli(), steps = 6_000, durationMinutes = 0, activityType = "daily_steps"),
+                    // Day 1: two HBand cumulative snapshots on the same day, max is 5999 -> does NOT qualify (must not sum 3500+5999)
+                    activity("hband-1a", today.minusDays(1).atTime(12, 0).atZone(shanghai).toInstant().toEpochMilli(), steps = 3_500, durationMinutes = 0, activityType = "daily_steps"),
+                    activity("hband-1b", today.minusDays(1).atTime(20, 0).atZone(shanghai).toInstant().toEpochMilli(), steps = 5_999, durationMinutes = 0, activityType = "daily_steps"),
+                    // Day 2: two short walking sessions summing to 30 min -> qualifies
+                    activity("walk-2a", today.minusDays(2).atTime(8, 0).atZone(shanghai).toInstant().toEpochMilli(), steps = 1_500, durationMinutes = 15, activityType = "walking"),
+                    activity("walk-2b", today.minusDays(2).atTime(18, 0).atZone(shanghai).toInstant().toEpochMilli(), steps = 1_500, durationMinutes = 15, activityType = "walking"),
+                    // Day 3: two sessions summing to 6200 steps even with short duration -> qualifies
+                    activity("walk-3a", today.minusDays(3).atTime(9, 0).atZone(shanghai).toInstant().toEpochMilli(), steps = 3_200, durationMinutes = 10, activityType = "walking"),
+                    activity("walk-3b", today.minusDays(3).atTime(19, 0).atZone(shanghai).toInstant().toEpochMilli(), steps = 3_000, durationMinutes = 10, activityType = "walking"),
+                ),
+            ),
+        )
+
+        assertEquals(3, vector.exerciseDays)
+        assertEquals(FeatureQualityStatus.VALID, vector.featureQuality.getValue(CvdFeatureFields.EXERCISE_DAYS).status)
     }
 
     private fun bp(id: String, measuredAt: Long, sbp: Double, dbp: Double) =

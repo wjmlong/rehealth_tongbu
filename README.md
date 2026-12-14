@@ -496,7 +496,7 @@ python backend/qa/rehealth_stack_gate.py topology `
 - Android 已有 MRD/RWFit/HBand 单一有效 Provider 路由；RWFit 的具体型号、固件、HRV
   单位和长时间采集仍待真机确认；HBand 的扫描、认证、画像同步、数据准确性和后台
   稳定性仍待完整真机验证；不支持多设备同时连接或数据融合。
-- 本地遥测与上传队列仍需进一步按用户和设备隔离，并改成完整增量同步。
+- 本地遥测、上传队列、RHI/RDI 与登录/个人/数据页面已按登录用户与设备隔离，`RingCloudRepository` 已实现 30 天增量分批上传与 `totalSleepMinutes` 回填保留；仍待完成物理设备长时间稳定性和端到端真机 QA。
 - Kafka 当前主要承载持久化/质量事件和运营投影，云端连续 Feature Pipeline 尚未实现。
 - 独立 IoT 设备直连所需的 MQTT、mTLS、设备证书、激活和吊销体系尚未实现。
 - 生产容量、故障转移、备份恢复和长时间硬件压力测试仍需专项验收。
@@ -514,6 +514,7 @@ python backend/qa/rehealth_stack_gate.py topology `
 | `docs/本地凭据与密钥配置清单.md` | 本地密码/API Key 填写位置、现状与注意事项（跨两仓库） | 凭据位置、secret 文件清单或生产差异变化时 |
 | `docs/Android_App微信登录设计方案.md` | App 微信登录技术方案与开放平台申请清单 | 微信授权、绑定手机流程或开放平台配置变化时 |
 | `docs/项目文档总览.md` | 按架构/接口/数据库/部署/测试分类的文档导航 | 新增/移除规范文档或模块边界变化时 |
+| `docs/跨机接力与山子看板协作指南.md` | 跨机交棒基线、4 份不入库本地资产核对、山子看板（`tools/shanzi-kanban/`）增量同步与 AI 接力口令 | 交棒基线、部署前置清单或看板同步脚本变化时 |
 | `ENGINEERING.md` | MVP 原则、范围和工程路线 | 目标、边界、里程碑变化时 |
 | `Android-apk/docs/REHEALTH_INTEGRATION_CONTRACT.md` | Android/Backend 正式接口契约 | 路径、认证、DTO、完成语义变化时 |
 | `Android-apk/docs/D2_TELEMETRY_SYNC_PLAN.md` | 遥测同步状态和剩余 QA | 队列、重试、持久化确认、硬件 QA 变化时 |

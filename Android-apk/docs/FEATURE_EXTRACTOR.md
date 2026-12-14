@@ -1,11 +1,13 @@
 # CVD Feature Extractor
 
+> 状态更新（2026-11-27）：`HealthFeatureExtractor` 与 `HealthMemorySnapshot` 现使用可注入本地时区
+> `zoneId: ZoneId = ZoneId.systemDefault()` 划分自然日（修复 00:00–07:59 本地时间被偏移到 UTC 前一日的问题）；
+> `exercise_days` 改为按本地自然日聚合历史活动，满足单日总步数 `>= 6,000`（`maxOf(日汇总最大步数, 分段累加步数)`）
+> 或等效中强度时长 `>= 30` 分钟（高强度类型按 2 倍折算）即计入有效运动日。
+>
 > 状态更新（2026-08-21）：本文的数值守卫经代码复核仍准确（年龄 18–120、BMI 10–80、
 > 血压 70–250/40–150 且收缩压>舒张压、步数 0–100,000、活动时长 0–1,440 分钟、
-> 化验有限正值 ≤1,000）。两处与现状不同：①“Current Scope”中 C1 未接线 UI/风险/上传的
-> 描述已过时，特征提取现已接入 `features/evaluate` 链路；②`exercise_days` 判定已从
-> “≥7,000 步或 ≥20 活动分钟”改为“单日存在时长 ≥30 分钟（高强度类型 ≥15 分钟）的有效
-> 活动会话”，以 `HealthFeatureExtractor.qualifiesAsExerciseDay()` 为准。
+> 化验有限正值 ≤1,000）。“Current Scope”中 C1 未接线 UI/风险/上传的描述已过时，特征提取现已接入 `features/evaluate` 链路。
 > RHI v2 草稿映射器仍不接 Retrofit/Room/UI（该条不变）。
 
 This document defines the Android-local CVD feature extraction contract for the MVP.
@@ -59,7 +61,7 @@ Implausible values are rejected as `null` with `FeatureQualityStatus.LOW_CONFIDE
 
 - Blood pressure uses the most recent plausible `ring_measurements` row where `metric_type == BLOOD_PRESSURE`.
 - Duplicate blood pressure rows with the same timestamp and values are ignored for selection.
-- `exercise_days` counts distinct UTC dates in the last 7 days with at least one plausible activity session whose duration is ≥ 30 minutes（高强度类型 `running/run/hiit/vigorous/high_intensity` 为 ≥ 15 分钟）。
+- `exercise_days` counts distinct local calendar dates (`ZoneId`, default `ZoneId.systemDefault()`) in the last 7 days where daily aggregate/session steps reach `>= 6,000` OR `moderateEquivalentMinutes >= 30` (with vigorous activity types `running/run/hiit/vigorous/high_intensity` counted as `2x` minutes).
 - Sleep sessions are summarized on `HealthMemorySnapshot.sleepSummary` for local memory/context. Sleep is not included in the CVD 16-feature vector.
 
 ## Current Scope

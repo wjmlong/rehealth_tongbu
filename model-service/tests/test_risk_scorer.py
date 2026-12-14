@@ -1,5 +1,7 @@
-import pytest
+import math
+from pathlib import Path
 import pickle
+import pytest
 from pydantic import ValidationError
 
 from app.risk_scorer import (
@@ -65,6 +67,10 @@ def artifact_alias_config(artifact_root):
         metadata_paths=(
             artifact_root / "model_meta_v2.json",
             artifact_root / "model_metadata.json",
+        ),
+        cat_cols_paths=(
+            artifact_root / "cat_cols.pkl",
+            artifact_root / "cat_cols_v2.pkl",
         ),
     )
 
@@ -312,3 +318,96 @@ def test_real_scorer_rejects_bad_feature_order_directly():
             feature_order=["age", "gender"],
             model_version="bad-order",
         )
+
+
+def _external_v2_model_dir() -> Path | None:
+    candidate = (
+        Path(__file__).resolve().parents[3]
+        / "Rehealth_AI"
+        / "RehealthCore_website"
+        / "backend"
+        / "models"
+    )
+    if (candidate / "rehealth_v2_final.pkl").is_file():
+        return candidate
+    return None
+
+
+def test_real_v2_catboost_artifact_scores_and_computes_shap_without_crashing(tmp_path):
+    source_dir = _external_v2_model_dir()
+    if source_dir is None:
+        pytest.skip("RehealthCore_website/backend/models/rehealth_v2_final.pkl not present")
+
+    from scripts.sync_local_artifacts import sync_artifacts
+
+    artifact_root = tmp_path / "models"
+    sync_artifacts(source_dir, artifact_root)
+
+    scorer = load_risk_scorer(artifact_alias_config(artifact_root))
+    assert isinstance(scorer, RealCatBoostRiskScorer)
+    assert scorer.is_mock is False
+    assert scorer.model_version == "v2.0"
+    assert scorer.model_auc == pytest.approx(0.8467)
+    assert scorer.cat_cols == [
+        "gender",
+        "smoking",
+        "drinking",
+        "diabetes_history",
+        "hypertension_history",
+        "family_history",
+    ]
+
+    complete = scorer.evaluate(complete_vector())
+    assert complete.is_mock is False
+    assert 0.0 <= complete.risk_score <= 1.0
+    assert complete.contribution_method == "shap_via_catboost"
+    assert complete.base_value is not None
+    assert set(complete.feature_contributions) == set(FEATURE_FIELDS)
+    assert any(v != 0.0 for v in complete.feature_contributions.values())
+
+    # Verify SHAP sum + base_log_odds matches predict_proba log-odds
+    base_log_odds = math.log(complete.base_value / (1.0 - complete.base_value))
+    total_log_odds = base_log_odds + sum(complete.feature_contributions.values())
+    shap_prob = 1.0 / (1.0 + math.exp(-total_log_odds))
+    assert shap_prob == pytest.approx(complete.risk_score, abs=0.002)
+
+
+def test_real_v2_catboost_handles_missing_categorical_and_numeric_values(tmp_path):
+    source_dir = _external_v2_model_dir()
+    if source_dir is None:
+        pytest.skip("RehealthCore_website/backend/models/rehealth_v2_final.pkl not present")
+
+    from scripts.sync_local_artifacts import sync_artifacts
+
+    artifact_root = tmp_path / "models"
+    sync_artifacts(source_dir, artifact_root)
+    scorer = load_risk_scorer(artifact_alias_config(artifact_root))
+    assert isinstance(scorer, RealCatBoostRiskScorer)
+
+    partial = complete_vector(
+        gender=None,
+        smoking=None,
+        drinking=None,
+        diabetes_history=None,
+        hypertension_history=None,
+        family_history=None,
+        sbp=None,
+        dbp=None,
+        ldl=None,
+        exercise_days=None,
+    )
+    partial.feature_quality["sbp"] = quality(FeatureQualityStatus.LOW_CONFIDENCE, FeatureSource.REAL_DEVICE)
+    result = scorer.evaluate(partial)
+
+    assert result.is_mock is False
+    assert 0.0 <= result.risk_score <= 1.0
+    assert math.isfinite(result.risk_score)
+    assert result.contribution_method == "shap_via_catboost"
+    assert "sbp:LOW_CONFIDENCE" in result.quality_warnings
+    assert "gender" in result.missing_fields
+
+    all_missing = complete_vector(**{field: None for field in FEATURE_FIELDS})
+    empty_result = scorer.evaluate(all_missing)
+    assert empty_result.is_mock is False
+    assert 0.0 <= empty_result.risk_score <= 1.0
+    assert math.isfinite(empty_result.risk_score)

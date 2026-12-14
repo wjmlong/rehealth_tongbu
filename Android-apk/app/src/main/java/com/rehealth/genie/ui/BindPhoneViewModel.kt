@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.rehealth.genie.ReHealthApplication
 import com.rehealth.genie.network.ApiResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -28,23 +27,25 @@ data class BindPhoneUiState(
  * 复用注册短信链路：发送走 /rehealth/mobile/account/bind-phone/sms（需登录），
  * 校验走 /rehealth/mobile/account/bind-phone，绑定成功后写 SessionStore.phone 并放行。
  */
-class BindPhoneViewModel(private val context: Context) : ViewModel() {
-    private val app = context.applicationContext as ReHealthApplication
+class BindPhoneViewModel internal constructor(
+    private val gateway: AuthGateway,
+) : ViewModel() {
+    constructor(context: Context) : this(ReHealthAuthGateway(context))
+
     private val _uiState = MutableStateFlow(BindPhoneUiState())
     val uiState: StateFlow<BindPhoneUiState> = _uiState.asStateFlow()
     private var countdownJob: Job? = null
 
-    fun isPhoneValid(phone: String): Boolean =
-        phone.length == 11 && phone.all { it.isDigit() }
+    fun isPhoneValid(phone: String): Boolean = isValidChinaMobile(phone)
 
     fun sendCode(phone: String) {
         if (!isPhoneValid(phone) || _uiState.value.countdown > 0 || _uiState.value.isLoading) return
         viewModelScope.launch {
-            _uiState.value = BindPhoneUiState(isLoading = true)
-            when (val result = app.authenticatedApiClient.bindPhoneSms(phone)) {
+            _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
+            when (val result = gateway.bindPhoneSms(phone)) {
                 is ApiResult.Success -> {
-                    startCountdown()
                     _uiState.value = BindPhoneUiState(countdown = 60)
+                    startCountdown()
                 }
                 is ApiResult.InvalidRequest -> {
                     _uiState.value = BindPhoneUiState(errorMessage = result.message)
@@ -60,12 +61,13 @@ class BindPhoneViewModel(private val context: Context) : ViewModel() {
     }
 
     fun bind(phone: String, smsCode: String) {
-        if (!isPhoneValid(phone) || smsCode.length != 6) return
+        if (!isPhoneValid(phone) || smsCode.length != 6 || _uiState.value.isLoading) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
-            when (val result = app.authenticatedApiClient.bindPhone(phone, smsCode)) {
+            when (val result = gateway.bindPhone(phone, smsCode)) {
                 is ApiResult.Success -> {
-                    app.sessionStore.phone = phone
+                    val resolvedPhone = result.data.userInfo?.phone?.takeIf(String::isNotBlank) ?: phone
+                    gateway.updateBoundPhone(resolvedPhone)
                     countdownJob?.cancel()
                     _uiState.value = BindPhoneUiState(bound = true)
                 }
@@ -84,18 +86,31 @@ class BindPhoneViewModel(private val context: Context) : ViewModel() {
 
     /** 退出登录：清理登录态，由页面回调导航回登录页。 */
     fun logout() {
-        app.authenticatedApiClient.onLogout()
+        countdownJob?.cancel()
+        gateway.logout()
         _uiState.value = BindPhoneUiState(loggedOut = true)
     }
 
     private fun startCountdown() {
         countdownJob?.cancel()
         countdownJob = viewModelScope.launch {
-            for (remaining in 60 downTo 0) {
+            for (remaining in 59 downTo 0) {
+                delay(1000)
                 _uiState.value = _uiState.value.copy(countdown = remaining)
-                if (remaining > 0) delay(1000)
             }
         }
+    }
+
+    /** 消费一次性导航事件并重置倒计时/错误状态，避免同 Activity 下后续账号继承上一账号状态。 */
+    fun resetState() {
+        countdownJob?.cancel()
+        countdownJob = null
+        _uiState.value = BindPhoneUiState()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        countdownJob?.cancel()
     }
 
     class Factory(private val context: Context) : ViewModelProvider.Factory {

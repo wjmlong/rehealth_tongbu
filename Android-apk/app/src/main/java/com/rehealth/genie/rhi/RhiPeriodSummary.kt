@@ -52,7 +52,12 @@ object RhiPeriodAggregator {
         baseline90d: RhiDailyScore? = null,
     ): RhiPeriodSummary {
         require(periodDays in SUPPORTED_PERIODS) { "RHI period must be 1, 7, 30, or 90 days" }
-        val ordered = dailyScores.sortedBy { it.date }.takeLast(periodDays)
+        val ordered = dailyScores
+            .filter { it.score.isFinite() && it.confidence.isFinite() }
+            .associateBy { it.date }
+            .values
+            .sortedBy { it.date }
+            .takeLast(periodDays)
         val required = when (periodDays) {
             1 -> 1
             7 -> 3
@@ -60,12 +65,12 @@ object RhiPeriodAggregator {
             else -> 14
         }
         val score = if (periodDays == 1) {
-            current?.score
+            current?.score?.takeIf { it.isFinite() }
         } else {
             ordered.map { it.score }.takeIf { it.size >= required }?.median()
         }
         val confidence = if (periodDays == 1) {
-            current?.confidence
+            current?.confidence?.takeIf { it.isFinite() && score != null }
         } else {
             ordered.map { it.confidence }.takeIf { it.size >= required }?.median()
         }

@@ -98,17 +98,21 @@ fun HealthInterviewFlow(
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as ReHealthApplication
+    val ownerKey = remember(application.sessionStore.userId, application.sessionStore.username) {
+        accountOwnerKey(application.sessionStore.userId, application.sessionStore.username)
+    }
     val syncViewModel: HealthInterviewSyncViewModel = viewModel(
+        key = scopedViewModelKey("health-interview", ownerKey),
         factory = remember(application) { HealthInterviewSyncViewModel.Factory(application) },
     )
     val syncState by syncViewModel.uiState.collectAsState()
     val model = remember { StaticHealthInterviewModel() }
-    val answers = remember { mutableStateListOf<InterviewAnswer>() }
-    var input by remember { mutableStateOf("") }
-    var baseline by remember { mutableStateOf<HealthBaseline?>(null) }
-    var voiceMessage by remember { mutableStateOf<String?>(null) }
-    var showMicrophonePermissionDialog by remember { mutableStateOf(false) }
-    var showMicrophoneSettingsDialog by remember { mutableStateOf(false) }
+    val answers = remember(ownerKey) { mutableStateListOf<InterviewAnswer>() }
+    var input by remember(ownerKey) { mutableStateOf("") }
+    var baseline by remember(ownerKey) { mutableStateOf<HealthBaseline?>(null) }
+    var voiceMessage by remember(ownerKey) { mutableStateOf<String?>(null) }
+    var showMicrophonePermissionDialog by remember(ownerKey) { mutableStateOf(false) }
+    var showMicrophoneSettingsDialog by remember(ownerKey) { mutableStateOf(false) }
     val question = model.questions.getOrNull(answers.size)
     val listState = rememberLazyListState()
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }

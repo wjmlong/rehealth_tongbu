@@ -97,6 +97,13 @@ class TimescaleMigrationIT {
                         AND indexdef LIKE '%tenant_id, user_id, device_id, observed_at DESC%'
                     )
                     """));
+            assertTrue(scalarBoolean(statement, """
+                    SELECT EXISTS (
+                      SELECT 1 FROM information_schema.columns
+                      WHERE table_name = 'hardware_sleep_session'
+                        AND column_name = 'total_sleep_minutes'
+                    )
+                    """));
         }
 
         TimescaleTestDatabase upgraded = createTimescaleDatabase();

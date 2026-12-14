@@ -134,7 +134,7 @@ public class InsuranceSettingsService {
                       SELECT 1
                       FROM rehealth_insurance_subject_manager scope
                       WHERE scope.tenant_id = d.tenant_id
-                        AND scope.department_id = d.id
+                        AND CONVERT(scope.department_id USING utf8mb3) COLLATE utf8mb3_general_ci = d.id
                         AND scope.manager_user_id = ?
                         AND scope.status = 'active'
                   ))
@@ -203,8 +203,8 @@ public class InsuranceSettingsService {
                 SELECT sm.subject_ref, sm.manager_user_id, u.realname AS manager_name,
                        sm.department_id, d.depart_name, sm.status
                 FROM rehealth_insurance_subject_manager sm
-                JOIN sys_user u ON u.id = sm.manager_user_id
-                LEFT JOIN sys_depart d ON d.id = sm.department_id
+                JOIN sys_user u ON u.id = CONVERT(sm.manager_user_id USING utf8mb3) COLLATE utf8mb3_general_ci
+                LEFT JOIN sys_depart d ON d.id = CONVERT(sm.department_id USING utf8mb3) COLLATE utf8mb3_general_ci
                  WHERE sm.tenant_id = ?
                    AND (? IS NULL OR sm.manager_user_id = ?)
                  ORDER BY d.depart_name, u.realname, sm.subject_ref

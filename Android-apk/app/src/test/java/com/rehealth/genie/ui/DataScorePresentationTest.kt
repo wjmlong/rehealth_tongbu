@@ -35,12 +35,45 @@ class DataScorePresentationTest {
                 isMock = true,
                 riskLevel = "low",
                 riskScore = 0.12,
+                missingFields = listOf("sbp", "dbp", "ldl"),
                 summary = "模拟评估",
             ),
         )
 
         assertEquals("--", presentation.scoreText)
         assertEquals("结果不可用", presentation.sourceText)
+        assertTrue(presentation.summary.contains("模拟") || presentation.summary.contains("真实性校验"))
+        assertTrue(presentation.summary.contains("袖带血压") && presentation.summary.contains("血检"))
+    }
+
+    @Test
+    fun `riskScoreLabel formats probability as percentage and never points`() {
+        assertEquals("2.8%", 0.028.riskScoreLabel())
+        assertEquals("0.0%", 0.0.riskScoreLabel())
+        assertEquals("100.0%", 1.0.riskScoreLabel())
+        assertEquals("--", (null as Double?).riskScoreLabel())
+        assertEquals("--", Double.NaN.riskScoreLabel())
+        assertEquals("--", (-0.1).riskScoreLabel())
+        assertEquals("--", 1.2.riskScoreLabel())
+        assertTrue(!0.42.riskScoreLabel().contains("分"))
+    }
+
+    @Test
+    fun `confirmed risk with missing cuff BP carries conservative hint`() {
+        val presentation = dataRiskPresentation(
+            RemoteFeatureEvaluateStatus(
+                reachable = true,
+                modelVersion = "cvd-core16-v1",
+                isMock = false,
+                riskLevel = "moderate",
+                riskScore = 0.035,
+                missingFields = listOf("sbp", "dbp"),
+                summary = "云端评估完成",
+            ),
+        )
+
+        assertEquals("3.5%", presentation.scoreText)
+        assertTrue(presentation.summary.contains("袖带血压"))
     }
 
     @Test
@@ -93,6 +126,59 @@ class DataScorePresentationTest {
         assertEquals("--", presentation.scoreText)
         assertEquals("积累中", presentation.statusText)
         assertTrue(presentation.supportingText.contains("4/7"))
+    }
+
+    @Test
+    fun `remote error reason translates internal error codes cleanly`() {
+        assertEquals(
+            "登录已失效",
+            remoteFeatureErrorReason(
+                com.rehealth.genie.network.RemotePhmError.HttpStatusError(401, "Unauthorized"),
+            ),
+        )
+        assertEquals(
+            "服务异常 502",
+            remoteFeatureErrorReason(
+                com.rehealth.genie.network.RemotePhmError.HttpStatusError(502, "Bad Gateway"),
+            ),
+        )
+        assertEquals(
+            "服务暂不可达",
+            remoteFeatureErrorReason(
+                com.rehealth.genie.network.RemotePhmError.BackendUnavailable("offline"),
+            ),
+        )
+    }
+
+    @Test
+    fun `guest mode status presents login prompt across data and attribution cards`() {
+        val guestStatus = RemoteFeatureEvaluateStatus(
+            reachable = false,
+            isGuest = true,
+            modelVersion = null,
+            isMock = null,
+            riskLevel = null,
+            riskScore = null,
+            fallbackReason = "guest_mode",
+            summary = "当前为游客浏览模式，登录并完善健康档案后可获取云端 CVD-16 风险评估",
+        )
+
+        assertEquals("需登录", guestStatus.modeLabel)
+        assertEquals("--", guestStatus.riskPercentageLabel)
+
+        val dataCard = dataRiskPresentation(guestStatus)
+        assertEquals("--", dataCard.scoreText)
+        assertEquals("需登录", dataCard.riskLevelText)
+        assertEquals("游客浏览", dataCard.sourceText)
+        assertTrue(dataCard.summary.contains("游客浏览模式"))
+
+        val attributionEval = guestStatus.toAttributionRiskEvaluation()
+        assertTrue(attributionEval.isGuest)
+        val attributionCard = attributionCloudRiskPresentation(attributionEval)
+        assertEquals("--", attributionCard.riskText)
+        assertEquals("需登录", attributionCard.levelText)
+        assertEquals(false, attributionCard.confirmed)
+        assertTrue(attributionCard.statusHint.contains("游客浏览模式"))
     }
 
     private fun summary(

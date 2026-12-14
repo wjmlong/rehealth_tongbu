@@ -211,6 +211,7 @@ class RhiHistoryContext(BaseModel):
     available_days: int = Field(default=1, ge=0)
     previous_confidence: float | None = Field(default=None, ge=0, le=1)
     previous_display_score: float | None = Field(default=None, ge=0, le=100)
+    previous_confidence: float | None = Field(default=None, ge=0, le=1)
     display_score_7d_ago: float | None = Field(default=None, ge=0, le=100)
     display_score_28d_ago: float | None = Field(default=None, ge=0, le=100)
 
@@ -466,9 +467,12 @@ class RhiPreviewEngine:
             if domains[name] is not None
         }
         weight_total = sum(applicable_domain_weights.values())
-        raw_rhi = sum(
-            domains[name] * weight for name, weight in applicable_domain_weights.items()
-        ) / weight_total
+        raw_rhi = (
+            sum(domains[name] * weight for name, weight in applicable_domain_weights.items())
+            / weight_total
+            if weight_total > 0.0
+            else 50.0
+        )
         confidence = self._data_confidence(request)
         previous = request.history.previous_display_score
         display_rhi = (
@@ -480,6 +484,8 @@ class RhiPreviewEngine:
             fields = self._expected_v22_fields(request.product_tier)
             raw_confidence = sum(request.feature_confidence[name] for name in fields) / len(fields)
             guard = request.history.previous_confidence is not None and raw_confidence < request.history.previous_confidence
+        elif request.history.previous_confidence is not None:
+            guard = confidence.score < request.history.previous_confidence
         else:
             guard = bool(confidence.missing_fields)
         if previous is not None and guard:
@@ -618,11 +624,19 @@ class RhiPreviewEngine:
     def _expected_confidence_fields(tier: ProductTier) -> list[str]:
         if tier == ProductTier.CLINICAL:
             return RHI_FEATURE_FIELDS
-        return [
+        scoring = [
             name
             for name, spec in INDICATORS.items()
             if TIER_RANK[tier] >= TIER_RANK[spec.minimum_tier]
         ]
+        if tier == ProductTier.STANDARD:
+            return scoring + [
+                "age",
+                "biological_sex",
+                "diabetes_status",
+                "premature_cvd_family_history",
+            ]
+        return scoring
 
     @staticmethod
     def _quality_confidence(quality: FeatureQuality, device: DeviceContext) -> float:

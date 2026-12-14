@@ -35,7 +35,7 @@ public class MobileAccountBindPhoneServiceImpl implements IMobileAccountBindPhon
     private static final String SMS_DEV_CODE = "123456";
     private static final int SMS_VALID_SECONDS = 300;
     private static final int SMS_INTERVAL_SECONDS = 60;
-    private static final String PHONE_PATTERN = "^1\\d{10}$";
+    private static final String PHONE_PATTERN = "^1[3-9]\\d{9}$";
 
     private final boolean smsDevMode = "true".equalsIgnoreCase(System.getenv("JEECG_SMS_DEV_MODE"));
 

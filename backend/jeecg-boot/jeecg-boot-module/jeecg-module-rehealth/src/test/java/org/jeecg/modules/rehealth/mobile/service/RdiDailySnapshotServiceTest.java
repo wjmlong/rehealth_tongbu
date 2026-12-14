@@ -67,6 +67,10 @@ class RdiDailySnapshotServiceTest {
         RdiDailySnapshotBatchDto invalid = batch("user-a", 57.0, "steps");
         invalid.snapshots.get(0).status = "AVAILABLE";
         assertThrows(IllegalArgumentException.class, () -> service.persist("user-a", invalid));
+
+        RdiDailySnapshotBatchDto duplicateFactors = batch("user-a", 57.0, "steps");
+        duplicateFactors.snapshots.get(0).contributions = List.of(contribution("steps"), contribution("steps"));
+        assertThrows(IllegalArgumentException.class, () -> service.persist("user-a", duplicateFactors));
     }
 
     private RdiDailySnapshotBatchDto batch(String userId, double score, String factorCode) {

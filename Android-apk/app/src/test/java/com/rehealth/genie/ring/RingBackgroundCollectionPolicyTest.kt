@@ -49,4 +49,48 @@ class RingBackgroundCollectionPolicyTest {
         assertFalse(RingBackgroundCollectionPolicy.shouldMeasureBloodOxygen(5 * 60_000L, 60_000L))
         assertTrue(RingBackgroundCollectionPolicy.shouldMeasureBloodOxygen(6 * 60_000L, 60_000L))
     }
+
+    @Test
+    fun nonPositiveIntervalFallsBackToSafeDefault() {
+        assertEquals(
+            RingBackgroundCollectionPolicy.DEFAULT_MEASUREMENT_INTERVAL_MS,
+            RingBackgroundCollectionPolicy.safeIntervalMillis(0L),
+        )
+        assertEquals(
+            RingBackgroundCollectionPolicy.DEFAULT_MEASUREMENT_INTERVAL_MS,
+            RingBackgroundCollectionPolicy.safeIntervalMillis(-60_000L),
+        )
+        assertEquals(
+            RingBackgroundCollectionPolicy.MIN_MEASUREMENT_INTERVAL_MS,
+            RingBackgroundCollectionPolicy.safeIntervalMillis(1_000L),
+        )
+    }
+
+    @Test
+    fun clockRollbackResetsAttemptAndNeverTightLoops() {
+        val lastAttempt = 2_000_000L
+        val rolledBackNow = 1_000_000L
+
+        assertTrue(RingBackgroundCollectionPolicy.isClockRolledBack(rolledBackNow, lastAttempt))
+        val initialDecision = RingBackgroundCollectionPolicy.evaluateLoopDelay(
+            nowMillis = rolledBackNow,
+            lastAttemptAtMillis = lastAttempt,
+            intervalMillis = interval,
+            lastCycleElapsedRealtimeMillis = null,
+            nowElapsedRealtimeMillis = 50_000L,
+        )
+        assertEquals(interval, initialDecision.delayMillis)
+        assertEquals(rolledBackNow, initialDecision.resetAttemptToMillis)
+
+        val zeroClockDecision = RingBackgroundCollectionPolicy.evaluateLoopDelay(
+            nowMillis = 0L,
+            lastAttemptAtMillis = null,
+            intervalMillis = 0L,
+            lastCycleElapsedRealtimeMillis = 50_000L,
+            nowElapsedRealtimeMillis = 50_050L,
+        )
+        assertTrue(zeroClockDecision.delayMillis >= RingBackgroundCollectionPolicy.MIN_CYCLE_GAP_MS)
+        assertTrue(RingBackgroundCollectionPolicy.shouldMeasureBloodPressure(rolledBackNow, lastAttempt))
+        assertTrue(RingBackgroundCollectionPolicy.shouldMeasureBloodOxygen(rolledBackNow, lastAttempt))
+    }
 }

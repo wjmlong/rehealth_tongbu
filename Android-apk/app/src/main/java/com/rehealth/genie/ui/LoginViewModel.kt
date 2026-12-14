@@ -6,15 +6,112 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.rehealth.genie.ReHealthApplication
 import com.rehealth.genie.network.ApiResult
+import com.rehealth.genie.network.dto.BindPhoneResponse
 import com.rehealth.genie.network.dto.LoginUserInfo
+import com.rehealth.genie.network.dto.MobileLoginResponse
 import com.rehealth.genie.wechat.WechatAuthService
 import com.rehealth.genie.wechat.WechatAuthState
 import com.rehealth.genie.work.MeasurementSyncWorker
 import com.rehealth.genie.work.TelemetryUploadWorker
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+
+private val CHINA_MAINLAND_MOBILE_REGEX = Regex("^1[3-9]\\d{9}$")
+
+internal fun isValidChinaMobile(phone: String): Boolean =
+    CHINA_MAINLAND_MOBILE_REGEX.matches(phone)
+
+internal interface AuthGateway {
+    val wechatAuthState: Flow<WechatAuthState>
+    fun startWechatAuth()
+    suspend fun mobileLogin(username: String, password: String): ApiResult<MobileLoginResponse>
+    suspend fun wechatLogin(code: String): ApiResult<MobileLoginResponse>
+    suspend fun sendRegisterSms(phone: String): ApiResult<Unit>
+    suspend fun register(phone: String, smscode: String, username: String, password: String): ApiResult<Unit>
+    suspend fun bindPhoneSms(phone: String): ApiResult<Unit>
+    suspend fun bindPhone(phone: String, smsCode: String): ApiResult<BindPhoneResponse>
+    suspend fun completeLoginSession(
+        token: String,
+        userInfo: LoginUserInfo?,
+        usernameFallback: String,
+        phoneFallback: String? = null,
+        markOnboardingRequired: Boolean = false,
+    )
+    fun updateBoundPhone(phone: String)
+    fun logout()
+}
+
+internal class ReHealthAuthGateway(context: Context) : AuthGateway {
+    private val appContext = context.applicationContext
+    private val app = appContext as ReHealthApplication
+
+    override val wechatAuthState: Flow<WechatAuthState>
+        get() = WechatAuthService.authState
+
+    override fun startWechatAuth() {
+        WechatAuthService.startAuth(appContext)
+    }
+
+    override suspend fun mobileLogin(username: String, password: String): ApiResult<MobileLoginResponse> =
+        app.authenticatedApiClient.mobileLogin(username, password)
+
+    override suspend fun wechatLogin(code: String): ApiResult<MobileLoginResponse> =
+        app.authenticatedApiClient.wechatLogin(code)
+
+    override suspend fun sendRegisterSms(phone: String): ApiResult<Unit> =
+        app.authenticatedApiClient.sendSms(phone)
+
+    override suspend fun register(
+        phone: String,
+        smscode: String,
+        username: String,
+        password: String,
+    ): ApiResult<Unit> = app.authenticatedApiClient.register(phone, smscode, username, password)
+
+    override suspend fun bindPhoneSms(phone: String): ApiResult<Unit> =
+        app.authenticatedApiClient.bindPhoneSms(phone)
+
+    override suspend fun bindPhone(phone: String, smsCode: String): ApiResult<BindPhoneResponse> =
+        app.authenticatedApiClient.bindPhone(phone, smsCode)
+
+    override suspend fun completeLoginSession(
+        token: String,
+        userInfo: LoginUserInfo?,
+        usernameFallback: String,
+        phoneFallback: String?,
+        markOnboardingRequired: Boolean,
+    ) {
+        val resolvedUsername = userInfo?.username?.takeIf(String::isNotBlank) ?: usernameFallback
+        val resolvedPhone = userInfo?.phone?.takeIf(String::isNotBlank) ?: phoneFallback?.takeIf(String::isNotBlank)
+        app.sessionStore.token = token
+        app.sessionStore.userId = userInfo?.id
+        app.sessionStore.username = resolvedUsername
+        app.sessionStore.realname = userInfo?.realname
+        app.sessionStore.phone = resolvedPhone
+        app.authenticatedApiClient.onLoginSuccess(token)
+        if (markOnboardingRequired) {
+            app.onboardingStore.markRequired(app.sessionStore.userId, app.sessionStore.username)
+        }
+        // A fresh local conversation is created exactly once per successful login.
+        // Remote history remains available and can be selected from the history UI.
+        app.healthChatRepository.createConversation()
+        app.syncRepository.resumeQueue()
+        MeasurementSyncWorker.schedule(appContext)
+        TelemetryUploadWorker.schedule(appContext, userInfo?.id)
+        MeasurementSyncWorker.triggerImmediate(appContext)
+    }
+
+    override fun updateBoundPhone(phone: String) {
+        app.sessionStore.phone = phone
+    }
+
+    override fun logout() {
+        app.authenticatedApiClient.onLogout()
+    }
+}
 
 data class LoginUiState(
     val isLoading: Boolean = false,
@@ -37,15 +134,18 @@ data class LoginUiState(
  * 微信登录成功后若 `userInfo.phone` 为空，置 [LoginUiState.requiresPhoneBinding]，由登录页
  * 导航到强制绑定手机页；账号密码登录保持原有行为不变。
  */
-class LoginViewModel(private val context: Context) : ViewModel() {
-    private val app = context.applicationContext as ReHealthApplication
+class LoginViewModel internal constructor(
+    private val gateway: AuthGateway,
+) : ViewModel() {
+    constructor(context: Context) : this(ReHealthAuthGateway(context))
+
     private val _uiState = MutableStateFlow(LoginUiState())
     val uiState: StateFlow<LoginUiState> = _uiState.asStateFlow()
 
     init {
         // 微信授权回调驱动：Authorized(code) 直接发起 code 登录；取消静默、失败提示。
         viewModelScope.launch {
-            WechatAuthService.authState.collect { state ->
+            gateway.wechatAuthState.collect { state ->
                 when (state) {
                     is WechatAuthState.Authorized -> wechatLogin(state.code)
                     is WechatAuthState.NotInstalled ->
@@ -65,9 +165,10 @@ class LoginViewModel(private val context: Context) : ViewModel() {
     }
 
     fun login(username: String, password: String) {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
             _uiState.value = LoginUiState(isLoading = true)
-            when (val result = app.authenticatedApiClient.mobileLogin(username, password)) {
+            when (val result = gateway.mobileLogin(username, password)) {
                 is ApiResult.Success -> {
                     val response = result.data
                     val token = response.token
@@ -75,7 +176,11 @@ class LoginViewModel(private val context: Context) : ViewModel() {
                         _uiState.value = LoginUiState(errorMessage = "登录成功但未返回 token，请重试")
                         return@launch
                     }
-                    completeLogin(token, response.userInfo, usernameFallback = username)
+                    gateway.completeLoginSession(
+                        token = token,
+                        userInfo = response.userInfo,
+                        usernameFallback = username,
+                    )
                     _uiState.value = LoginUiState(isLoggedIn = true)
                 }
                 is ApiResult.NetworkError -> {
@@ -97,15 +202,15 @@ class LoginViewModel(private val context: Context) : ViewModel() {
     /** 拉起微信授权（需微信客户端已安装、BuildConfig.WECHAT_APP_ID 已配置）。 */
     fun startWechatAuth() {
         _uiState.value = _uiState.value.copy(errorMessage = null)
-        WechatAuthService.startAuth(context)
+        gateway.startWechatAuth()
     }
 
     /** 用微信 SDK 返回的一次性 code 登录。成功后与账号密码登录共用同一登录后生命周期。 */
     fun wechatLogin(code: String) {
-        if (code.isBlank()) return
+        if (code.isBlank() || _uiState.value.isLoading) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
-            when (val result = app.authenticatedApiClient.wechatLogin(code)) {
+            when (val result = gateway.wechatLogin(code)) {
                 is ApiResult.Success -> {
                     val response = result.data
                     val token = response.token
@@ -113,7 +218,11 @@ class LoginViewModel(private val context: Context) : ViewModel() {
                         _uiState.value = LoginUiState(errorMessage = "登录成功但未返回 token，请重试")
                         return@launch
                     }
-                    completeLogin(token, response.userInfo, usernameFallback = "")
+                    gateway.completeLoginSession(
+                        token = token,
+                        userInfo = response.userInfo,
+                        usernameFallback = "",
+                    )
                     if (response.userInfo?.phone.isNullOrBlank()) {
                         // 微信新建账号：强制绑定手机号后才进入主页
                         _uiState.value = LoginUiState(isLoggedIn = true, requiresPhoneBinding = true)
@@ -137,24 +246,17 @@ class LoginViewModel(private val context: Context) : ViewModel() {
         }
     }
 
-    /**
-     * 登录成功后的公共生命周期：SessionStore 持久化、认证客户端重建、新建本地会话、
-     * 上传队列恢复、同步 Worker 调度。账号密码登录与微信登录共用。
-     */
-    private suspend fun completeLogin(token: String, userInfo: LoginUserInfo?, usernameFallback: String) {
-        app.sessionStore.token = token
-        app.sessionStore.userId = userInfo?.id
-        app.sessionStore.username = userInfo?.username ?: usernameFallback
-        app.sessionStore.realname = userInfo?.realname
-        app.sessionStore.phone = userInfo?.phone
-        app.authenticatedApiClient.onLoginSuccess(token)
-        // A fresh local conversation is created exactly once per successful login.
-        // Remote history remains available and can be selected from the history UI.
-        app.healthChatRepository.createConversation()
-        app.syncRepository.resumeQueue()
-        MeasurementSyncWorker.schedule(context)
-        TelemetryUploadWorker.schedule(context, userInfo?.id)
-        MeasurementSyncWorker.triggerImmediate(context)
+    /** 消费一次性的登录/绑定导航事件，避免 Activity 作用域 ViewModel 在退出重进后重复触发导航。 */
+    fun consumeNavigation() {
+        _uiState.value = _uiState.value.copy(
+            isLoggedIn = false,
+            requiresPhoneBinding = false,
+        )
+    }
+
+    /** 页面离开或重新进入时重置页面瞬时状态。 */
+    fun resetState() {
+        _uiState.value = LoginUiState()
     }
 
     class Factory(private val context: Context) : ViewModelProvider.Factory {

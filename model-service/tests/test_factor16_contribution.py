@@ -115,3 +115,12 @@ def test_missing_lab_is_not_treated_as_zero_or_normal():
 
     assert "ldl" not in result.contributions
     assert "ldl" not in result.measured_components
+
+
+def test_near_zero_contributions_do_not_emit_negative_zero():
+    result = Factor16ContributionEngine(now_millis=1_700_000_000_000).evaluate(
+        vector(age=40, hdl=1.0, total_cholesterol=5.2),
+    )
+
+    for value in list(result.contributions.values()) + list(result.measured_components.values()):
+        assert not (value == 0.0 and str(value).startswith("-"))

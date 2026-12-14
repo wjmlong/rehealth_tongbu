@@ -42,6 +42,9 @@ public class RegistrationSmsState {
     }
 
     public boolean allowSend(String phoneNumber, String clientIp) {
+        if (phoneNumber == null || phoneNumber.isBlank()) {
+            return false;
+        }
         Boolean cooldownAcquired = redisTemplate.opsForValue().setIfAbsent(
                 cooldownKey(phoneNumber),
                 "pending",
@@ -65,6 +68,11 @@ public class RegistrationSmsState {
             int validSeconds,
             int intervalSeconds
     ) {
+        if (phoneNumber == null || phoneNumber.isBlank()) {
+            return;
+        }
+        int safeValidSeconds = Math.max(1, validSeconds);
+        int safeIntervalSeconds = Math.max(1, intervalSeconds);
         JSONObject session = new JSONObject();
         session.put("provider", provider);
         if (outId != null && !outId.isBlank()) {
@@ -73,16 +81,19 @@ public class RegistrationSmsState {
         redisTemplate.opsForValue().set(
                 sessionKey(phoneNumber),
                 session.toJSONString(),
-                Duration.ofSeconds(validSeconds)
+                Duration.ofSeconds(safeValidSeconds)
         );
         redisTemplate.opsForValue().set(
                 cooldownKey(phoneNumber),
                 "1",
-                Duration.ofSeconds(intervalSeconds)
+                Duration.ofSeconds(safeIntervalSeconds)
         );
     }
 
     public Session getSession(String phoneNumber) {
+        if (phoneNumber == null || phoneNumber.isBlank()) {
+            return null;
+        }
         String raw = redisTemplate.opsForValue().get(sessionKey(phoneNumber));
         if (raw == null || raw.isBlank()) {
             return null;
@@ -96,10 +107,16 @@ public class RegistrationSmsState {
     }
 
     public void clearSession(String phoneNumber) {
+        if (phoneNumber == null || phoneNumber.isBlank()) {
+            return;
+        }
         redisTemplate.delete(sessionKey(phoneNumber));
     }
 
     public String tryAcquireRegistrationLock(String phoneNumber) {
+        if (phoneNumber == null || phoneNumber.isBlank()) {
+            return null;
+        }
         String token = UUID.randomUUID().toString();
         Boolean acquired = redisTemplate.opsForValue().setIfAbsent(
                 lockKey(phoneNumber),
@@ -110,7 +127,7 @@ public class RegistrationSmsState {
     }
 
     public void releaseRegistrationLock(String phoneNumber, String token) {
-        if (token != null) {
+        if (phoneNumber != null && !phoneNumber.isBlank() && token != null) {
             redisTemplate.execute(RELEASE_LOCK, List.of(lockKey(phoneNumber)), token);
         }
     }
@@ -141,9 +158,10 @@ public class RegistrationSmsState {
     }
 
     private static String hash(String value) {
+        String normalized = value == null ? "" : value;
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
+            return HexFormat.of().formatHex(digest.digest(normalized.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is unavailable", exception);
         }

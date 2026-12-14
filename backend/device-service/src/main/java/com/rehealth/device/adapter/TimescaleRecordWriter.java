@@ -87,7 +87,7 @@ final class TimescaleRecordWriter {
                     payloads.timestamp(record.startedAt), payloads.timestamp(record.endedAt),
                     payloads.value(record.deepMinutes), payloads.value(record.lightMinutes),
                     payloads.value(record.awakeMinutes), payloads.value(record.remMinutes),
-                    payloads.value(record.interruptionMinutes), record.source};
+                    payloads.value(record.interruptionMinutes), record.totalSleepMinutes, record.source};
             rows.add(viomi ? appendLegacyComparison(row) : row);
         }
         writeRows("""
@@ -95,19 +95,19 @@ final class TimescaleRecordWriter {
                   id, upload_batch_id, tenant_id, user_id, device_id,
                   source_record_id, started_at, ended_at, deep_minutes,
                   light_minutes, awake_minutes, rem_minutes,
-                  interruption_minutes, source
-                ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                  interruption_minutes, total_sleep_minutes, source
+                ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 """ + (viomi ? """
-                WHERE NOT EXISTS (SELECT 1 FROM (SELECT ended_at,deep_minutes,light_minutes,awake_minutes,rem_minutes,interruption_minutes,source
+                WHERE NOT EXISTS (SELECT 1 FROM (SELECT ended_at,deep_minutes,light_minutes,awake_minutes,rem_minutes,interruption_minutes,total_sleep_minutes,source
                     FROM hardware_sleep_session
                     WHERE tenant_id='legacy' AND user_id=? AND device_id=? AND source_record_id=? AND started_at=? LIMIT 1) legacy
-                    WHERE NOT rehealth_skip_matching_source((ended_at,deep_minutes,light_minutes,awake_minutes,rem_minutes,interruption_minutes,source)
-                          IS NOT DISTINCT FROM (?,?,?,?,?,?,?)))
+                    WHERE NOT rehealth_skip_matching_source((ended_at,deep_minutes,light_minutes,awake_minutes,rem_minutes,interruption_minutes,total_sleep_minutes,source)
+                          IS NOT DISTINCT FROM (?,?,?,?,?,?,?,?)))
                 """ : "") + """
                 ON CONFLICT (tenant_id, user_id, device_id, started_at, source_record_id)
                 DO UPDATE SET source = EXCLUDED.source
-                WHERE rehealth_skip_matching_source((hardware_sleep_session.ended_at, hardware_sleep_session.deep_minutes, hardware_sleep_session.light_minutes, hardware_sleep_session.awake_minutes, hardware_sleep_session.rem_minutes, hardware_sleep_session.interruption_minutes, hardware_sleep_session.source)
-                  IS NOT DISTINCT FROM (EXCLUDED.ended_at, EXCLUDED.deep_minutes, EXCLUDED.light_minutes, EXCLUDED.awake_minutes, EXCLUDED.rem_minutes, EXCLUDED.interruption_minutes, EXCLUDED.source))
+                WHERE rehealth_skip_matching_source((hardware_sleep_session.ended_at, hardware_sleep_session.deep_minutes, hardware_sleep_session.light_minutes, hardware_sleep_session.awake_minutes, hardware_sleep_session.rem_minutes, hardware_sleep_session.interruption_minutes, hardware_sleep_session.total_sleep_minutes, hardware_sleep_session.source)
+                  IS NOT DISTINCT FROM (EXCLUDED.ended_at, EXCLUDED.deep_minutes, EXCLUDED.light_minutes, EXCLUDED.awake_minutes, EXCLUDED.rem_minutes, EXCLUDED.interruption_minutes, EXCLUDED.total_sleep_minutes, EXCLUDED.source))
                 """, rows);
     }
 
