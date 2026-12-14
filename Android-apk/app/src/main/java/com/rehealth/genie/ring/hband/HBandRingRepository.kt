@@ -14,7 +14,10 @@ import com.rehealth.genie.ring.RingFeatureType
 import com.rehealth.genie.ring.RingEcgRepository
 import com.rehealth.genie.ring.RingEcgLiveState
 import com.rehealth.genie.ring.WearableUserProfileSink
-import com.rehealth.genie.ring.data.RingDataBatch
+import com.rehealth.genie.ring.data.guestWatchOwner
+import com.rehealth.genie.ring.data.guestWriteMutex
+import kotlinx.coroutines.sync.withLock
+import com.rehealth.genie.ring.data.recentGuestRows
 import com.rehealth.genie.ring.data.RingDataDao
 import com.rehealth.genie.ring.provider.ActiveWearableBindingStore
 import com.rehealth.genie.ring.provider.WearableVendor
@@ -65,12 +68,17 @@ class HBandRingRepository internal constructor(
     }
 
     override suspend fun connect(device: RingDevice) {
-        val profile = wearableUserProfile.toHBandProfile()
-            ?: error("连接 HBand 设备前请先完善性别、年龄、身高和体重")
+        val owner = userIdProvider()?.takeIf(String::isNotBlank)
+        val profile = owner?.let {
+            wearableUserProfile.toHBandProfile()
+                ?: error("连接 HBand 设备前请先完善性别、年龄、身高和体重")
+        }
         val info = gateway.connect(device, profile) ?: error("HBand 设备连接或初始化失败")
         check(RingMetricType.ECG !in expectedMetrics || info.capabilities.ecg) {
             "当前 HBand 设备的稳定能力报告未声明 ECG；请确认 MT116 是带 ECG 电极的硬件版本并检查厂商固件"
         }
+        // Guest connections are session-only. Never leave an unowned binding for the next login.
+        if (owner == null || owner != userIdProvider()) return
         activeWearableStore.recordConnectedDevice(
             vendor = WearableVendor.HBAND,
             device = info.device,
@@ -102,7 +110,7 @@ class HBandRingRepository internal constructor(
 
     override suspend fun syncAll(): RingSyncResult {
         if (!gateway.transportConnected && !autoConnect()) return emptyResult()
-        return persist(gateway.sync(supportedMetrics))
+        return collectForOwner { gateway.sync(supportedMetrics) }
     }
 
     override suspend fun sync(
@@ -117,17 +125,17 @@ class HBandRingRepository internal constructor(
         } else {
             HBandSyncOptions(onProgress = onProgress)
         }
-        return persist(gateway.sync(requested, options))
+        return collectForOwner { gateway.sync(requested, options) }
     }
 
     override suspend fun measure(type: RingMetricType): RingSyncResult {
         if (type !in supportedMetrics || type !in manuallyMeasurableMetrics) return emptyResult()
-        return persist(
+        return collectForOwner {
             gateway.measure(
                 type = type,
                 allowHistoryFallback = type in HISTORY_FALLBACK_METRICS,
-            ),
-        )
+            )
+        }
     }
 
     override suspend fun sendCommand(data: ByteArray): Boolean = false
@@ -142,22 +150,36 @@ class HBandRingRepository internal constructor(
         return gateway.setMenstrualCycle(config)
     }
 
-    private suspend fun persist(payload: HBandPayload): RingSyncResult {
-        val deviceKey = connectedDevice.value?.address ?: activeBindingAddress()
-        if (deviceKey.isNullOrBlank()) return emptyResult()
-        val ownerUserId = userIdProvider()?.takeIf(String::isNotBlank) ?: return emptyResult()
-        val batch = HBandDataMapper.toEntities(payload, "$ownerUserId|$deviceKey")
-            .ownedBy(ownerUserId, deviceKey)
-        if (batch.size > 0) dao.insertBatch(batch)
-        return result(batch)
+    private suspend fun collectForOwner(read: suspend () -> HBandPayload): RingSyncResult {
+        val account = userIdProvider()?.takeIf(String::isNotBlank)
+        val address = connectedDevice.value?.address
+        val payload = read()
+        if (address.isNullOrBlank()) return emptyResult()
+        val owner = account ?: guestWatchOwner(address)
+        if (account != userIdProvider()?.takeIf(String::isNotBlank) || address != connectedDevice.value?.address) {
+            return emptyResult()
+        }
+        val now = System.currentTimeMillis()
+        val mapped = HBandDataMapper.toEntities(payload, "$owner|$address").ownedBy(owner, address)
+        val batch = if (account == null) mapped.recentGuestRows(now) else mapped
+        if (batch.size > 0) {
+            if (account == null) {
+                guestWriteMutex.withLock {
+                    if (!userIdProvider().isNullOrBlank()) return emptyResult()
+                    dao.insertBatch(batch)
+                }
+            } else {
+                dao.insertBatch(batch)
+            }
+        }
+        return RingSyncResult(
+            HBandDataMapper.collectedTypes(batch),
+            batch.size,
+            now,
+            requiresUpload = account != null,
+            persistedMeasurements = if (account == null) emptyList() else batch.measurements,
+        )
     }
-
-    private fun result(batch: RingDataBatch) = RingSyncResult(
-        HBandDataMapper.collectedTypes(batch),
-        batch.size,
-        System.currentTimeMillis(),
-        persistedMeasurements = batch.measurements,
-    )
 
     private fun emptyResult() = RingSyncResult(emptySet(), 0, System.currentTimeMillis())
 

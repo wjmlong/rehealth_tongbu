@@ -21,6 +21,18 @@ class HBandConnectionStateMachineTest {
     }
 
     @Test
+    fun guestRequiresHandshakeButSkipsProfileWrite() {
+        val state = HBandConnectionStateMachine()
+        state.startConnect()
+        state.waitForNotify()
+        assertFailsWith<IllegalStateException> { state.guestReady() }
+        state.verifyPassword()
+        state.readCapabilities()
+        state.guestReady()
+        assertEquals(RingConnectionState.CONNECTED, state.ringState)
+    }
+
+    @Test
     fun rejectsSkippingPasswordAndCapabilityHandshake() {
         val state = HBandConnectionStateMachine()
         state.startConnect()

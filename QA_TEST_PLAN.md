@@ -1,5 +1,11 @@
 # ReHealth MVP QA Test Plan
 
+## Guest MT116 QA
+
+1. With no session or profile, grant Nearby Devices and connect one MT116. Verify no account binding or profile write. The opt-in device test uses `-e guestWatch MT116 -e class com.rehealth.genie.GuestWatchConnectionTest` and disconnects after five seconds.
+2. With network unavailable, check manual measurements and activity sync in the data tab. Reconnect the same watch and check local history. A different watch must not display those rows. Verify no upload batch is queued.
+3. Run `UserScopedTelemetryDaoTest` to verify expiry and account isolation. Check that failed login retains guest data and successful login purges it while previously uploaded account data can still be restored.
+
 ## Viomi cloud-watch QA
 
 1. In both Debug and Release, select the single user-facing “云米” device type (covering S8/S9/GS20/GS17/A67/K9L) and verify the page shows IMEI binding without Bluetooth permission. Debug merged assets must retain the real catalog in addition to its Mock-only incremental catalog.

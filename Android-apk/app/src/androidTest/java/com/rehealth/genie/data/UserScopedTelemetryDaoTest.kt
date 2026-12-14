@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.rehealth.genie.ring.data.guestWatchOwner
 import com.rehealth.genie.ring.data.RingActivityEntity
 import com.rehealth.genie.ring.data.RingDataBatch
 import com.rehealth.genie.ring.data.RingMeasurementEntity
@@ -34,6 +35,35 @@ class UserScopedTelemetryDaoTest {
             assertEquals(listOf("signal-user-b"), dao.observeLatestSignalChunksForOwner("user-b").first().map { it.id })
         } finally {
             database.close()
+        }
+    }
+
+    @Test
+    fun guestExpiryAndLoginCleanupPreserveAccountRows() = runBlocking {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val dao = db.ringDataDao()
+            val old = guestWatchOwner("old")
+            val recent = guestWatchOwner("recent")
+            dao.insertBatch(batch(old, 100))
+            dao.insertBatch(batch(recent, 200))
+            dao.insertBatch(batch("account", 50))
+            suspend fun checkCount(owner: String, expected: Int) {
+                assertEquals(expected, dao.observeLatestMeasurementsForOwner(owner).first().size)
+                assertEquals(expected, dao.observeActivitiesForOwner(owner).first().size)
+                assertEquals(expected, dao.observeLatestSignalChunksForOwner(owner).first().size)
+                assertEquals(expected == 1, dao.observeLatestSleepSessionForOwner(owner).first() != null)
+            }
+            db.guestTelemetryDao().prune(150)
+            checkCount(old, 0)
+            checkCount(recent, 1)
+            checkCount("account", 1)
+            db.guestTelemetryDao().prune(null)
+            checkCount(recent, 0)
+            checkCount("account", 1)
+        } finally {
+            db.close()
         }
     }
 

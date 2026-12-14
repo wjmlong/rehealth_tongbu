@@ -50,7 +50,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rehealth.genie.BuildConfig
 import com.rehealth.genie.ReHealthApplication
 import com.rehealth.genie.qa.FullChainSimulationReport
+import com.rehealth.genie.ring.RingAcquisitionMode
 import com.rehealth.genie.ring.RingMetricType
+import com.rehealth.genie.work.GuestCleanupWorker
 import com.rehealth.genie.ring.RingDevice
 import com.rehealth.genie.ring.RingUiState
 import com.rehealth.genie.ring.RingViewModel
@@ -159,6 +161,7 @@ fun ReHealthApp() {
                     )
                 },
                 onGuestBrowse = {
+                    GuestCleanupWorker.schedule(application)
                     application.syncRepository.resetQueueState()
                     stage = AppStage.Main
                 },
@@ -291,6 +294,8 @@ private fun MainShell(
     if (showDeviceBinding) {
         DeviceBindingScreen(
             state = ringState,
+            guestBluetooth = application.sessionStore.userId.isNullOrBlank() &&
+                ringState.acquisitionMode == RingAcquisitionMode.BLUETOOTH,
             onBack = { showDeviceBinding = false },
             onScan = onScan,
             onConnect = onConnect,

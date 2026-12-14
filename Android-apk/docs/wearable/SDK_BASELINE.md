@@ -121,6 +121,8 @@ phase.
 
 The HBand Provider follows `connectDevice -> Notify -> confirmDevicePwd ->
 settled aggregate/DeviceFunctionPackage capability merge -> syncPersonInfo -> READY`.
+For a guest, capability discovery can transition directly to READY. The SDK receives no personal profile and the connection is not saved for account recovery.
+
 The pinned runtime includes the vendor-required JieLi `BmpConvert` and Bluechip
 `abpartool` companions. `VPOperateManager` calls `releaseJLSDK()` from the BLE disconnect
 callback even when ReHealth does not expose watch-face or OTA features, so omitting

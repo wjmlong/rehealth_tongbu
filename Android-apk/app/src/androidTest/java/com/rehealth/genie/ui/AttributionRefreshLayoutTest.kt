@@ -36,6 +36,7 @@ class AttributionRefreshLayoutTest {
                             ),
                         ),
                         rhiImprovement = AttributionUiMapper.mapRhiImprovement(null, period, LocalDate.now()),
+                        evaluation = null,
                         rhiError = null,
                         dietEntryState = DietEntryUiState(),
                         onSaveDietRecord = {}, onClearDietMessage = {},

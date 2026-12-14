@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.rehealth.genie.ReHealthApplication
+import com.rehealth.genie.ring.data.guestWriteMutex
+import kotlinx.coroutines.sync.withLock
 import com.rehealth.genie.network.ApiResult
 import com.rehealth.genie.network.dto.BindPhoneResponse
 import com.rehealth.genie.network.dto.LoginUserInfo
@@ -92,6 +94,7 @@ internal class ReHealthAuthGateway(context: Context) : AuthGateway {
         app.sessionStore.realname = userInfo?.realname
         app.sessionStore.phone = resolvedPhone
         app.authenticatedApiClient.onLoginSuccess(token)
+        guestWriteMutex.withLock { app.database.guestTelemetryDao().prune(cutoff = null) }
         if (markOnboardingRequired) {
             app.onboardingStore.markRequired(app.sessionStore.userId, app.sessionStore.username)
         }

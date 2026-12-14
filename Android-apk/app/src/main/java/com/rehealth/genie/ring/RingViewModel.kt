@@ -13,6 +13,7 @@ import com.rehealth.genie.network.PatientProfilePayload
 import com.rehealth.genie.features.BaselineHealthProfile
 import com.rehealth.genie.features.HealthMemorySnapshot
 import com.rehealth.genie.ring.SupportedHardwareHealthMetrics
+import com.rehealth.genie.ring.data.guestWatchOwner
 import com.rehealth.genie.ring.data.RingActivityEntity
 import com.rehealth.genie.ring.data.RingDataDao
 import com.rehealth.genie.ring.data.RingMeasurementEntity
@@ -173,7 +174,7 @@ class RingViewModel(
     val uiState: StateFlow<RingUiState> = mutableUiState.asStateFlow()
     private var restoreConnectionJob: Job? = null
     private var patientRefreshJob: Job? = null
-    private val activePatientUserId = MutableStateFlow(
+    private val localDataOwner = MutableStateFlow(
         currentUserIdProvider()?.takeIf(String::isNotBlank),
     )
 
@@ -243,7 +244,7 @@ class RingViewModel(
             }
         }
         viewModelScope.launch {
-            activePatientUserId.flatMapLatest { ownerUserId ->
+            localDataOwner.flatMapLatest { ownerUserId ->
                 if (ownerUserId == null) {
                     flowOf(RingDatabaseSnapshot(emptyList(), null, emptyList(), emptyList()))
                 } else {
@@ -278,14 +279,14 @@ class RingViewModel(
             }
         }
         viewModelScope.launch {
-            activePatientUserId.flatMapLatest { ownerUserId ->
+            localDataOwner.flatMapLatest { ownerUserId ->
                 if (ownerUserId == null) flowOf(emptyList())
                 else dao.observeSignalChunksForOwner(ownerUserId, RingMetricType.ECG.name, ECG_HISTORY_LIMIT)
             }.collect { records -> mutableUiState.update { it.copy(ecgHistory = records) } }
         }
         (repository as? RingEcgRepository)?.let { ecgRepository ->
             viewModelScope.launch {
-                combine(activePatientUserId, ecgRepository.liveEcg) { ownerUserId, live ->
+                combine(localDataOwner, ecgRepository.liveEcg) { ownerUserId, live ->
                     if (ownerUserId == null) RingEcgLiveState() else live
                 }.collect { live ->
                     mutableUiState.update { it.copy(liveEcg = live) }
@@ -484,7 +485,7 @@ class RingViewModel(
      * Providers must use their encrypted active binding and must not scan or collect data here.
      */
     fun restoreLastConnection() {
-        if (restoreConnectionJob?.isActive == true) return
+        if (currentUserIdProvider().isNullOrBlank() || restoreConnectionJob?.isActive == true) return
         val binding = wearableManager?.activeBinding?.value ?: return
         if (binding.address.isNullOrBlank()) return
         if (repository.connectionState.value == RingConnectionState.CONNECTED) return
@@ -564,10 +565,14 @@ class RingViewModel(
     fun connect(device: RingDevice) {
         viewModelScope.launch {
             mutableUiState.update { it.copy(message = "正在连接 ${device.name ?: "智能戒指"}") }
+            val owner = currentUserIdProvider()?.takeIf(String::isNotBlank)
             runCatching { repository.connect(device) }
                 .onSuccess {
                     val cloudMode = repository.acquisitionMode == RingAcquisitionMode.CLOUD
-                    val binding = if (repository.acquisitionMode == RingAcquisitionMode.CLOUD) {
+                    if (!cloudMode && owner == null && currentUserIdProvider().isNullOrBlank()) {
+                        localDataOwner.value = guestWatchOwner(device.address)
+                    }
+                    val binding = if (cloudMode || owner == null || owner != currentUserIdProvider()) {
                         null
                     } else {
                         cloudRepository?.bindDevice(device)
@@ -576,7 +581,11 @@ class RingViewModel(
                         it.copy(
                             connectionState = repository.connectionState.value,
                             message = if (binding == null || binding.isSuccess) {
-                                if (cloudMode) "云米设备已绑定，正在同步健康数据" else "设备已连接"
+                                when {
+                                    cloudMode -> "云米设备已绑定，正在同步健康数据"
+                                    owner == null -> "游客模式已连接，数据仅保存在本机"
+                                    else -> "设备已连接"
+                                }
                             } else {
                                 "设备已连接，云端绑定失败，可稍后重新连接重试"
                             },
@@ -689,6 +698,8 @@ class RingViewModel(
                             message = if (result.recordsWritten > 0) {
                                 if (result.requiresUpload) {
                                     "${result.recordsWritten} 条设备数据已保存到本机，${uploadMessage?.message ?: "云端未上传"}"
+                                } else if (!cloudMode) {
+                                    "${result.recordsWritten} 条设备数据已保存到本机"
                                 } else {
                                     "云米云端已入库，${result.recordsWritten} 条数据已同步到本机"
                                 }
@@ -696,7 +707,7 @@ class RingViewModel(
                                 if (repository.acquisitionMode == RingAcquisitionMode.CLOUD) {
                                     "云米云端暂无新数据"
                                 } else {
-                                    "未读取到戒指数据，请确认戒指仍保持连接"
+                                    "未读取到设备数据，请确认设备仍保持连接"
                                 }
                             },
                         )
@@ -717,7 +728,9 @@ class RingViewModel(
 
     fun refreshPatientMvp() {
         val userId = currentUserIdProvider()?.takeIf(String::isNotBlank)
-        activePatientUserId.value = userId
+        localDataOwner.value = userId ?: repository.connectedDevice.value?.let {
+            if (repository.acquisitionMode == RingAcquisitionMode.BLUETOOTH) guestWatchOwner(it.address) else null
+        }
         patientRefreshJob?.cancel()
         if (userId == null || cloudRepository?.isLoggedIn == false) {
             mutableUiState.update { it.copy(isPatientMvpLoading = false) }
@@ -791,7 +804,7 @@ class RingViewModel(
     fun clearPatientSession() {
         patientRefreshJob?.cancel()
         patientRefreshJob = null
-        activePatientUserId.value = null
+        localDataOwner.value = null
         pushProfileToRepository(repository, null)
         mutableUiState.update(RingUiState::clearedForPatientSession)
     }
@@ -858,9 +871,12 @@ class RingViewModel(
      * windowDays == 0 means "since start of today".
      */
     suspend fun loadPeriodAggregate(windowDays: Int): PeriodAggregate {
-        val since = periodStartMillis(windowDays)
+        val start = periodStartMillis(windowDays)
+        val since = if (currentUserIdProvider().isNullOrBlank()) {
+            maxOf(start, System.currentTimeMillis() - com.rehealth.genie.ring.data.GUEST_WINDOW_MS)
+        } else start
         val cloudMode = repository.acquisitionMode == RingAcquisitionMode.CLOUD
-        val ownerUserId = activePatientUserId.value ?: return PeriodAggregate(windowDays)
+        val ownerUserId = localDataOwner.value ?: return PeriodAggregate(windowDays)
         val now = System.currentTimeMillis()
         val allowPreview = previewSourcesEnabled || (com.rehealth.genie.BuildConfig.DEBUG && wearableManager?.activeBinding?.value?.vendor == WearableVendor.MOCK)
         val measurements = dao.getMeasurementsSinceForOwner(since, ownerUserId)
@@ -988,7 +1004,7 @@ class RingViewModel(
     }
 
     suspend fun loadHealthHistory(limitPerType: Int = 50): RingHealthHistory =
-        activePatientUserId.value?.let { dao.loadRingHealthHistory(it, limitPerType) }
+        localDataOwner.value?.let { dao.loadRingHealthHistory(it, limitPerType) }
             ?: RingHealthHistory()
 
     private data class RingDatabaseSnapshot(

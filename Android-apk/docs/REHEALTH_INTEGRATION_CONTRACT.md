@@ -32,6 +32,8 @@ engineering providers. Switching a product
 disconnects the old Provider and does not delete historical `ring_*` rows. Vendor SDK objects do not cross the
 `RingRepository` boundary into UI/ViewModel/Room entities.
 
+Guest HBand connections complete notify, password verification and capability discovery without writing a profile. No binding is persisted. Guest Room records are scoped by watch under the reserved `local:hband:` prefix, excluded from upload and removed on successful sign-in. Signed-in connections still require a complete profile.
+
 HBand's four required `syncPersonInfo` fields (sex, age, height, weight) are
 cached in encrypted preferences under a SHA-256-derived user key so process
 recovery does not depend on network availability. They are not Room telemetry,

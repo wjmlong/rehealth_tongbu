@@ -86,6 +86,7 @@ data class AttributionLogEntity(
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
+    abstract fun guestTelemetryDao(): com.rehealth.genie.ring.data.GuestTelemetryDao
     abstract fun ringDataDao(): RingDataDao
     abstract fun uploadQueueDao(): UploadQueueDao
     abstract fun interventionFeedbackDao(): InterventionFeedbackDao

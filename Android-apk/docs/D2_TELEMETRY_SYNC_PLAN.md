@@ -2,6 +2,10 @@
 
 Status: implemented software path; updated 2026-11-27.
 
+## Guest HBand boundary
+
+Foreground guest measurements, ECG, sleep and activity use local Room rows for the connected watch. The rolling window is seven days by measurement time, sleep end, activity start or signal start. Android schedules hourly cleanup subject to OS delays and prunes at startup. Guest results set `requiresUpload=false` and expose no manual upload rows. Successful login purges all guest watch scopes without merging them into account history.
+
 ## Implemented
 
 ### Viomi cloud pull path (2026-08-05)

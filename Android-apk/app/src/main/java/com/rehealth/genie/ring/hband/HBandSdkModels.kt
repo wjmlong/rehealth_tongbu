@@ -343,7 +343,7 @@ internal interface HBandSdkGateway {
         get() = connectionState.value == RingConnectionState.CONNECTED && connectedDevice.value != null
 
     suspend fun scan(): List<RingDevice>
-    suspend fun connect(device: RingDevice, profile: HBandUserProfile): HBandConnectionInfo?
+    suspend fun connect(device: RingDevice, profile: HBandUserProfile?): HBandConnectionInfo?
     suspend fun disconnect()
     suspend fun sync(
         metrics: Set<RingMetricType>,

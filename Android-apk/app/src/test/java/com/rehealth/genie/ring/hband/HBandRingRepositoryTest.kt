@@ -1,6 +1,7 @@
 package com.rehealth.genie.ring.hband
 
 import com.rehealth.genie.features.BaselineHealthProfile
+import com.rehealth.genie.ring.data.guestWatchOwner
 import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingDevice
 import com.rehealth.genie.ring.RingMetricType
@@ -30,7 +31,44 @@ import kotlinx.coroutines.test.runTest
 
 class HBandRingRepositoryTest {
     @Test
-    fun requiresRealProfileBeforeSdkConnection() = runTest {
+    fun guestConnectsWithoutSendingCachedProfileOrSavingBinding() = runTest {
+        val gateway = FakeHBandGateway(HBandCapabilities(ecg = true))
+        val store = HBandBindingStore()
+        val repository = repository(FakeHBandDao(), store, gateway) { null }
+        repository.wearableUserProfile = BaselineHealthProfile(35, "female", 165.0, 55.0)
+        repository.connect(DEVICE)
+        assertEquals(DEVICE, repository.connectedDevice.value)
+        assertEquals(null, gateway.lastProfile)
+        assertEquals(null, store.activeBinding.value.address)
+        repository.disconnect()
+        assertTrue(!repository.autoConnect())
+    }
+
+    @Test
+    fun guestSyncAndMeasurementKeepOnlyRecentRowsOutsideUploadQueue() = runTest {
+        val dao = FakeHBandDao()
+        val now = System.currentTimeMillis()
+        val gateway = FakeHBandGateway(
+            HBandCapabilities(ecg = true, heartRate = true),
+            HBandPayload(measurements = listOf(
+                HBandMetricSample(RingMetricType.HEART_RATE, now - 8L * 86_400_000, 68.0, "bpm"),
+                HBandMetricSample(RingMetricType.HEART_RATE, now, 70.0, "bpm"),
+            )),
+        )
+        val repository = repository(dao, HBandBindingStore(), gateway) { null }
+        repository.connect(DEVICE)
+        for (result in listOf(repository.syncAll(), repository.measure(RingMetricType.HEART_RATE))) {
+            assertEquals(1, result.recordsWritten)
+            assertTrue(!result.requiresUpload)
+            assertTrue(result.persistedMeasurements.isEmpty())
+        }
+        assertEquals(2, dao.measurements.size)
+        assertTrue(dao.measurements.all { it.measuredAt == now && it.ownerUserId == guestWatchOwner(DEVICE.address) })
+        assertTrue(guestWatchOwner(DEVICE.address) != guestWatchOwner("other"))
+    }
+
+    @Test
+    fun signedInUserRequiresRealProfileBeforeSdkConnection() = runTest {
         val gateway = FakeHBandGateway()
         val repository = repository(FakeHBandDao(), HBandBindingStore(), gateway)
         assertFailsWith<IllegalStateException> { repository.connect(DEVICE) }
@@ -426,7 +464,7 @@ class HBandRingRepositoryTest {
         assertEquals(0, unsupportedGateway.bloodGlucoseSettingCalls)
     }
 
-    private fun repository(dao: RingDataDao, store: ActiveWearableBindingStore, gateway: HBandSdkGateway) =
+    private fun repository(dao: RingDataDao, store: ActiveWearableBindingStore, gateway: HBandSdkGateway, owner: () -> String? = { "local-device" }) =
         HBandRingRepository(
             dao,
             store,
@@ -447,6 +485,7 @@ class HBandRingRepositoryTest {
                 RingMetricType.BLOOD_COMPONENT,
                 RingMetricType.BODY_COMPOSITION,
             ),
+            userIdProvider = owner,
         )
 
     private companion object {
@@ -462,6 +501,7 @@ private class FakeHBandGateway(
     private val device = MutableStateFlow<RingDevice?>(null)
     private val capabilityState = MutableStateFlow(capabilitiesValue)
     private val liveEcgState = MutableStateFlow(RingEcgLiveState())
+    var lastProfile: HBandUserProfile? = null
     var connectCalls = 0
     var connectFailuresRemaining = 0
     var measureCalls = 0
@@ -477,7 +517,8 @@ private class FakeHBandGateway(
     override val capabilities: StateFlow<HBandCapabilities> = capabilityState
     override val liveEcg: StateFlow<RingEcgLiveState> = liveEcgState
     override suspend fun scan() = emptyList<RingDevice>()
-    override suspend fun connect(device: RingDevice, profile: HBandUserProfile): HBandConnectionInfo {
+    override suspend fun connect(device: RingDevice, profile: HBandUserProfile?): HBandConnectionInfo {
+        lastProfile = profile
         connectCalls++
         if (connectFailuresRemaining > 0) {
             connectFailuresRemaining--

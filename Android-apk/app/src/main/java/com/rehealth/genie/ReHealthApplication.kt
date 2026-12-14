@@ -235,6 +235,11 @@ class ReHealthApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         RingNotificationChannels.ensure(this)
+        applicationScope.launch {
+            database.guestTelemetryDao().prune(
+                if (sessionStore.isLoggedIn) null else System.currentTimeMillis() - com.rehealth.genie.ring.data.GUEST_WINDOW_MS,
+            )
+        }
 
         if (RingBackgroundCollectionSettings.isActive(this, sessionStore.userId)) {
             RingBackgroundRecoveryWorker.schedule(this)

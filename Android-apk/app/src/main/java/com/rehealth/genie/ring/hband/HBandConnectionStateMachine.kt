@@ -36,6 +36,7 @@ internal class HBandConnectionStateMachine {
     fun verifyPassword() = transition(setOf(HBandConnectionPhase.WAITING_NOTIFY), HBandConnectionPhase.VERIFYING_PASSWORD)
     fun readCapabilities() = transition(setOf(HBandConnectionPhase.VERIFYING_PASSWORD), HBandConnectionPhase.READING_CAPABILITIES)
     fun syncProfile() = transition(setOf(HBandConnectionPhase.READING_CAPABILITIES), HBandConnectionPhase.SYNCING_PROFILE)
+    fun guestReady() = transition(setOf(HBandConnectionPhase.READING_CAPABILITIES), HBandConnectionPhase.READY)
     fun ready() = transition(setOf(HBandConnectionPhase.SYNCING_PROFILE, HBandConnectionPhase.SYNCING), HBandConnectionPhase.READY)
     fun startSync() = transition(setOf(HBandConnectionPhase.READY), HBandConnectionPhase.SYNCING)
     fun recoverReady() { mutablePhase.value = HBandConnectionPhase.READY }

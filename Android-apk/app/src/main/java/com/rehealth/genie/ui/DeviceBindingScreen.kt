@@ -73,6 +73,7 @@ import com.rehealth.genie.ui.theme.Muted
 @Composable
 internal fun DeviceBindingScreen(
     state: RingUiState,
+    guestBluetooth: Boolean,
     onBack: () -> Unit,
     onScan: () -> Unit,
     onConnect: (RingDevice) -> Unit,
@@ -128,7 +129,11 @@ internal fun DeviceBindingScreen(
                 Column {
                     Text(if (onboarding) "连接你的健康设备" else "设备绑定", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (onboarding) "连接后即可进入主页" else "绑定可穿戴设备并同步健康数据",
+                        when {
+                            guestBluetooth -> "游客可连接手表并同步到本机，登录后可绑定账号"
+                            onboarding -> "连接后即可进入主页"
+                            else -> "绑定可穿戴设备并同步健康数据"
+                        },
                         color = Muted,
                         fontSize = 11.sp,
                     )
@@ -275,7 +280,7 @@ internal fun DeviceBindingScreen(
                 }
             }
         }
-        item {
+        if (!guestBluetooth) item {
             ReHealthCardBlock {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(

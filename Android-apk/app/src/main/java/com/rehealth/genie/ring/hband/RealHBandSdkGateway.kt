@@ -183,7 +183,7 @@ internal class RealHBandSdkGateway(
         return scanned.values.sortedByDescending { it.rssi ?: Int.MIN_VALUE }.take(MAX_SCAN_RESULTS)
     }
 
-    override suspend fun connect(device: RingDevice, profile: HBandUserProfile): HBandConnectionInfo? {
+    override suspend fun connect(device: RingDevice, profile: HBandUserProfile?): HBandConnectionInfo? {
         if (!prepareBle()) return null
         return try {
             queue.execute(CONNECT_TIMEOUT_MILLIS) { connectSerial(device, profile) }
@@ -194,7 +194,7 @@ internal class RealHBandSdkGateway(
         }
     }
 
-    private suspend fun connectSerial(device: RingDevice, profile: HBandUserProfile): HBandConnectionInfo {
+    private suspend fun connectSerial(device: RingDevice, profile: HBandUserProfile?): HBandConnectionInfo {
         stateMachine.startConnect()
         stateMachine.waitForNotify()
         publishState()
@@ -248,14 +248,16 @@ internal class RealHBandSdkGateway(
                 "metDirect=${supported.met} metHistory=${supported.metHistory} " +
                 "miniCheckup=${supported.miniCheckup}"
         }
-        stateMachine.syncProfile()
-        publishState()
-        syncPersonProfile(profile)
+        if (profile != null) {
+            stateMachine.syncProfile()
+            publishState()
+            syncPersonProfile(profile)
+        }
         check(manager.isCurrentDeviceConnected) { "HBand device disconnected during initialization" }
 
         mutableCapabilities.value = supported
         mutableConnectedDevice.value = device
-        stateMachine.ready()
+        if (profile == null) stateMachine.guestReady() else stateMachine.ready()
         publishState()
         return HBandConnectionInfo(device, pwd.deviceNumber?.let { "device:$it" }, pwd.firmwareVersion, supported)
     }
