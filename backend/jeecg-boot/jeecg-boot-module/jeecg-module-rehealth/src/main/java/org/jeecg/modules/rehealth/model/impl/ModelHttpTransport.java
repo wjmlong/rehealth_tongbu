@@ -17,17 +17,22 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 final class ModelHttpTransport {
     private static final ObjectMapper JACKSON = new ObjectMapper();
 
     private final HttpClient httpClient;
     private final Duration timeout;
-    private final ModelServiceCircuitBreaker circuitBreaker;
+    // URIs come exclusively from the fixed routes in HttpModelServiceClient.
+    private final Map<URI, ModelServiceCircuitBreaker> circuits = new ConcurrentHashMap<>();
+    private final int failureThreshold;
+    private final long resetSeconds;
 
     ModelHttpTransport(long timeoutSeconds, int failureThreshold, long resetSeconds) {
         this.timeout = Duration.ofSeconds(timeoutSeconds);
-        this.circuitBreaker = new ModelServiceCircuitBreaker(failureThreshold, resetSeconds);
+        this.failureThreshold = failureThreshold;
+        this.resetSeconds = resetSeconds;
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(timeout)
@@ -62,6 +67,8 @@ final class ModelHttpTransport {
     }
 
     private <T> T send(HttpRequest request, Class<T> responseType, String requestId) {
+        ModelServiceCircuitBreaker circuitBreaker = circuits.computeIfAbsent(request.uri(),
+                route -> new ModelServiceCircuitBreaker(failureThreshold, resetSeconds));
         circuitBreaker.beforeCall(requestId);
         try {
             HttpResponse<String> response = httpClient.send(
@@ -80,7 +87,9 @@ final class ModelHttpTransport {
                 }
                 throw failure;
             }
-            return parseResponse(response, responseType, requestId);
+            T parsed = parseResponse(response, responseType, requestId);
+            circuitBreaker.success();
+            return parsed;
         } catch (HttpTimeoutException timeoutFailure) {
             circuitBreaker.failure();
             throw new ModelServiceException(
@@ -114,7 +123,7 @@ final class ModelHttpTransport {
     private <T> T parseResponse(
             HttpResponse<String> response,
             Class<T> responseType,
-        String requestId
+            String requestId
     ) {
         try {
             T parsed = JsonNode.class.isAssignableFrom(responseType)
@@ -123,7 +132,6 @@ final class ModelHttpTransport {
             if (parsed == null) {
                 throw new JSONException("empty JSON response");
             }
-            circuitBreaker.success();
             return parsed;
         } catch (JSONException | JsonProcessingException invalidJson) {
             throw new ModelServiceException(
