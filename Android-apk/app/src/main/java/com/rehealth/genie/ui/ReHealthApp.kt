@@ -286,6 +286,7 @@ private fun MainShell(
     var showDeviceBinding by remember(ownerKey) { mutableStateOf(false) }
     var showInterview by remember(ownerKey) { mutableStateOf(false) }
     var showModelScreen by remember(ownerKey) { mutableStateOf(false) }
+    var initialDetailMetric by remember(ownerKey) { mutableStateOf<RingMetricType?>(null) }
     val openDeviceBinding: () -> Unit = {
         ringViewModel.refreshBackgroundCollectionState(application)
         showDeviceBinding = true
@@ -414,7 +415,14 @@ private fun MainShell(
                             ringState = ringState,
                             onOpenDeviceBinding = openDeviceBinding,
                             onSyncDevice = onSync,
-                            onNavigateToData = { selected = MainTab.Data },
+                            onNavigateToData = {
+                                initialDetailMetric = null
+                                selected = MainTab.Data
+                            },
+                            onOpenMetricDetail = { metric ->
+                                initialDetailMetric = metric
+                                selected = MainTab.Data
+                            },
                             onGoToLogin = onGoToLogin,
                         )
                         MainTab.Data -> DataScreen(
@@ -424,6 +432,8 @@ private fun MainShell(
                             onMeasure = onMeasure,
                             onSync = onSync,
                             onOpenDeviceBinding = openDeviceBinding,
+                            initialDetailMetric = initialDetailMetric,
+                            onInitialDetailMetricConsumed = { initialDetailMetric = null },
                         )
                         MainTab.Attribution -> AttributionScreen(
                             ringState = ringState,

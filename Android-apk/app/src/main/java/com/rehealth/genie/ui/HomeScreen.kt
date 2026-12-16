@@ -124,6 +124,13 @@ internal enum class HomeVitalKind {
     SLEEP,
 }
 
+internal fun HomeVitalKind.toMetricType(): RingMetricType = when (this) {
+    HomeVitalKind.HEART_RATE -> RingMetricType.HEART_RATE
+    HomeVitalKind.BLOOD_OXYGEN -> RingMetricType.BLOOD_OXYGEN
+    HomeVitalKind.STEPS -> RingMetricType.STEPS
+    HomeVitalKind.SLEEP -> RingMetricType.SLEEP
+}
+
 internal data class HomeVitalTilePresentation(
     val kind: HomeVitalKind,
     val label: String,
@@ -262,6 +269,7 @@ internal fun HomeScreen(
     onOpenDeviceBinding: () -> Unit = {},
     onSyncDevice: () -> Unit = {},
     onNavigateToData: () -> Unit = {},
+    onOpenMetricDetail: (RingMetricType) -> Unit = { onNavigateToData() },
     onGoToLogin: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -474,6 +482,7 @@ internal fun HomeScreen(
                     state = ringState,
                     onSyncDevice = onSyncDevice,
                     onNavigateToData = onNavigateToData,
+                    onOpenMetricDetail = onOpenMetricDetail,
                 )
             }
             if (behaviorState.hasVisibleCard(today)) {
@@ -1046,6 +1055,7 @@ private fun HomeTodayVitalsCard(
     state: RingUiState,
     onSyncDevice: () -> Unit,
     onNavigateToData: () -> Unit,
+    onOpenMetricDetail: (RingMetricType) -> Unit,
 ) {
     val presentation = remember(
         state.measurements,
@@ -1146,7 +1156,7 @@ private fun HomeTodayVitalsCard(
                     rowTiles.forEach { tile ->
                         HomeVitalTile(
                             tile = tile,
-                            onClick = onNavigateToData,
+                            onClick = { onOpenMetricDetail(tile.kind.toMetricType()) },
                             modifier = Modifier.weight(1f),
                         )
                     }

@@ -143,6 +143,15 @@ data class PeriodAggregate(
     val daysWithRiskScore: Int = 0,
 )
 
+data class MetricDetailSourceData(
+    val metric: RingMetricType,
+    val selectedDate: LocalDate,
+    val measurements: List<RingMeasurementEntity> = emptyList(),
+    val sleepSessions: List<RingSleepSessionEntity> = emptyList(),
+    val activities: List<RingActivityEntity> = emptyList(),
+    val isGuestMode: Boolean = false,
+)
+
 internal fun aggregateLocalDayActivitySteps(
     activities: List<RingActivityEntity>,
     now: Long = System.currentTimeMillis(),
@@ -158,9 +167,14 @@ internal fun aggregateLocalDayActivitySteps(
  */
 internal fun dailyActivityStepTotals(
     activities: List<RingActivityEntity>,
+): Map<LocalDate, Long> = dailyActivityStepTotals(activities, ZoneId.systemDefault())
+
+internal fun dailyActivityStepTotals(
+    activities: List<RingActivityEntity>,
+    zoneId: ZoneId,
 ): Map<LocalDate, Long> = activities
     .filter { it.startedAt > 0L }
-    .groupBy { localDateAt(it.startedAt) }
+    .groupBy { localDateAt(it.startedAt, zoneId) }
     .mapValues { (_, dailyRecords) ->
         dailyRecords.maxOf { it.steps.coerceAtLeast(0).toLong() }
     }
@@ -1165,6 +1179,111 @@ class RingViewModel internal constructor(
         )
     }
 
+    /**
+     * Loads owner-scoped local history for [MetricDetailScreen] while preserving account/guest
+     * isolation, non-displayable source filtering, and restore mirror deduplication.
+     */
+    suspend fun loadMetricDetail(
+        metric: RingMetricType,
+        selectedDate: LocalDate,
+        today: LocalDate = LocalDate.now(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        now: Long = System.currentTimeMillis(),
+    ): MetricDetailSourceData {
+        val signedInUserId = currentUserIdProvider()?.takeIf(String::isNotBlank)
+        val isGuestMode = signedInUserId == null
+        val ownerUserId = signedInUserId ?: localDataOwner.value?.takeIf {
+            it.startsWith(GUEST_OWNER_PREFIX)
+        } ?: return MetricDetailSourceData(
+            metric = metric,
+            selectedDate = selectedDate,
+            isGuestMode = isGuestMode,
+        )
+        val cloudMode = repository.acquisitionMode == RingAcquisitionMode.CLOUD
+        val allowPreview = previewSourcesEnabled ||
+            (com.rehealth.genie.BuildConfig.DEBUG && wearableManager?.activeBinding?.value?.vendor == WearableVendor.MOCK)
+        val guestFloor = now - com.rehealth.genie.ring.data.GUEST_WINDOW_MS
+        fun boundedSince(requestedStart: Long): Long =
+            if (isGuestMode) maxOf(requestedStart, guestFloor) else requestedStart
+
+        return when (metric) {
+            RingMetricType.SLEEP -> {
+                if (cloudMode) {
+                    MetricDetailSourceData(metric, selectedDate, isGuestMode = isGuestMode)
+                } else {
+                    val trendEnd = if (!selectedDate.isBefore(today.minusDays(6))) today else selectedDate
+                    val startDate = minOf(selectedDate, trendEnd.minusDays(6), today.minusDays(29))
+                    val since = boundedSince(startDate.atStartOfDay(zoneId).toInstant().toEpochMilli())
+                    val sessions = dao.getSleepSessionsSinceForOwner(since, ownerUserId)
+                        .filter { it.endedAt <= now && isDisplayableSource(it.source, allowPreview) }
+                    MetricDetailSourceData(
+                        metric = metric,
+                        selectedDate = selectedDate,
+                        sleepSessions = sessions,
+                        isGuestMode = isGuestMode,
+                    )
+                }
+            }
+            RingMetricType.STEPS, RingMetricType.ACTIVITY -> {
+                if (cloudMode) {
+                    MetricDetailSourceData(metric, selectedDate, isGuestMode = isGuestMode)
+                } else {
+                    val trendEnd = if (!selectedDate.isBefore(today.minusDays(6))) today else selectedDate
+                    val startDate = minOf(selectedDate, trendEnd.minusDays(6), today.minusDays(29))
+                    val since = boundedSince(startDate.atStartOfDay(zoneId).toInstant().toEpochMilli())
+                    val activities = dao.getActivitiesSinceForOwner(since, ownerUserId)
+                        .filter { it.startedAt <= now && isDisplayableSource(it.source, allowPreview) }
+                    val stepMeasurements = dao.getMeasurementsSinceForOwner(since, ownerUserId)
+                        .filter {
+                            it.metricType == RingMetricType.STEPS.name &&
+                                it.measuredAt <= now &&
+                                isDisplayableSource(it.source, allowPreview)
+                        }
+                        .withoutRestoreMirrors()
+                    MetricDetailSourceData(
+                        metric = metric,
+                        selectedDate = selectedDate,
+                        measurements = stepMeasurements,
+                        activities = activities,
+                        isGuestMode = isGuestMode,
+                    )
+                }
+            }
+            else -> {
+                val dayStart = selectedDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val dayEnd = selectedDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val primarySince = boundedSince(dayStart)
+                var measurements = dao.getMeasurementsSinceForOwner(primarySince, ownerUserId)
+                    .filter {
+                        it.metricType == metric.name &&
+                            it.measuredAt <= now &&
+                            isDisplayableSource(it.source, allowPreview)
+                    }
+                    .withoutRestoreMirrors()
+                val hasSelectedDayRecords = measurements.any { it.measuredAt in dayStart until dayEnd }
+                val lookbackDate = today.minusDays(29)
+                if (!hasSelectedDayRecords && selectedDate.isAfter(lookbackDate)) {
+                    val lookbackSince = boundedSince(lookbackDate.atStartOfDay(zoneId).toInstant().toEpochMilli())
+                    if (lookbackSince < primarySince) {
+                        measurements = dao.getMeasurementsSinceForOwner(lookbackSince, ownerUserId)
+                            .filter {
+                                it.metricType == metric.name &&
+                                    it.measuredAt <= now &&
+                                    isDisplayableSource(it.source, allowPreview)
+                            }
+                            .withoutRestoreMirrors()
+                    }
+                }
+                MetricDetailSourceData(
+                    metric = metric,
+                    selectedDate = selectedDate,
+                    measurements = measurements,
+                    isGuestMode = isGuestMode,
+                )
+            }
+        }
+    }
+
     fun setBloodGlucoseCalibration(enabled: Boolean, referenceValue: Double) {
         configureFeature(
             feature = RingFeatureType.BLOOD_GLUCOSE_CALIBRATION,
@@ -1327,6 +1446,7 @@ private data class CloudUploadUiStatus(
 )
 
 private const val TAG = "RingViewModel"
+private const val GUEST_OWNER_PREFIX = "local:hband:"
 private const val SYNC_PROGRESS_TICK_MILLIS = 180L
 private const val ECG_HISTORY_LIMIT = 10
 private val DEFAULT_AUTO_RECONNECT_DELAYS_MILLIS = listOf(2_000L, 5_000L, 12_000L)
@@ -1382,8 +1502,8 @@ internal fun averageDailySleepMinutes(sessions: List<RingSleepSessionEntity>): D
     return dailyMinutes.takeIf(List<Int>::isNotEmpty)?.average()
 }
 
-private fun localDateAt(timestamp: Long) =
-    Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).toLocalDate()
+private fun localDateAt(timestamp: Long, zoneId: ZoneId = ZoneId.systemDefault()) =
+    Instant.ofEpochMilli(timestamp).atZone(zoneId).toLocalDate()
 
 private fun periodStartMillis(windowDays: Int): Long {
     return Calendar.getInstance().apply {

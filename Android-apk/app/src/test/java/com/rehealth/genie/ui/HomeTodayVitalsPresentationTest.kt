@@ -127,6 +127,14 @@ class HomeTodayVitalsPresentationTest {
         assertEquals("请分析我最近同步的穿戴设备健康数据", HOME_WEARABLE_ANALYSIS_PROMPT)
     }
 
+    @Test
+    fun `home vital tiles map cleanly to detail metric types`() {
+        assertEquals(RingMetricType.HEART_RATE, HomeVitalKind.HEART_RATE.toMetricType())
+        assertEquals(RingMetricType.BLOOD_OXYGEN, HomeVitalKind.BLOOD_OXYGEN.toMetricType())
+        assertEquals(RingMetricType.STEPS, HomeVitalKind.STEPS.toMetricType())
+        assertEquals(RingMetricType.SLEEP, HomeVitalKind.SLEEP.toMetricType())
+    }
+
     private fun measurement(
         type: RingMetricType,
         value: Double,

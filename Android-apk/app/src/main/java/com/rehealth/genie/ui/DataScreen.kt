@@ -2,6 +2,7 @@ package com.rehealth.genie.ui
 
 import android.widget.Toast
 import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,10 +24,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
+import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DataUsage
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.ShowChart
@@ -81,6 +87,7 @@ import com.rehealth.genie.ring.RingFeatureType
 import com.rehealth.genie.ring.RingUiState
 import com.rehealth.genie.ring.RingViewModel
 import com.rehealth.genie.ring.PeriodAggregate
+import com.rehealth.genie.ring.isDisplayableSource
 import com.rehealth.genie.ring.provider.DEFAULT_MRD_PRODUCT_CODE
 import com.rehealth.genie.ui.components.WatchStatusPill
 import com.rehealth.genie.ui.theme.Canvas
@@ -109,6 +116,9 @@ private data class RingMetricUi(
 )
 
 internal const val DEFAULT_DATA_PERIOD_INDEX = 0
+internal const val DATA_SYNC_ALL_BUTTON_LABEL = "同步全部穿戴健康数据"
+internal const val LAB_ESTIMATE_PANEL_TITLE = "实验室估算指标（设备估算 · 仅供参考）"
+internal const val LAB_ESTIMATE_PANEL_SUBTITLE = "含无创血糖趋势、血液成分与身体成分估算，点击展开"
 internal val DATA_PERIOD_OPTIONS = listOf(
     "今日" to 0,
     "7 天" to 7,
@@ -134,6 +144,8 @@ internal fun DataScreen(
     onMeasure: (RingMetricType) -> Unit,
     onSync: () -> Unit,
     onOpenDeviceBinding: () -> Unit = {},
+    initialDetailMetric: RingMetricType? = null,
+    onInitialDetailMetricConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as ReHealthApplication
@@ -153,7 +165,25 @@ internal fun DataScreen(
     var showWomensHealthSetting by remember(ownerKey) { mutableStateOf(false) }
     var showEcgDetail by remember(ownerKey) { mutableStateOf(false) }
     var showEcgInstructionsOnOpen by remember(ownerKey) { mutableStateOf(false) }
+    var detailMetric by remember(ownerKey) { mutableStateOf<RingMetricType?>(null) }
+    var labMetricsExpanded by remember(ownerKey) { mutableStateOf(false) }
     var pendingMeasurementInstruction by remember(ownerKey) { mutableStateOf<RingMetricType?>(null) }
+
+    LaunchedEffect(initialDetailMetric) {
+        val target = initialDetailMetric ?: return@LaunchedEffect
+        if (target == RingMetricType.ECG) {
+            detailMetric = null
+            showEcgInstructionsOnOpen = false
+            showEcgDetail = true
+        } else {
+            resolveDetailMetricType(target)?.let { resolved ->
+                showEcgDetail = false
+                detailMetric = resolved
+            }
+        }
+        onInitialDetailMetricConsumed()
+    }
+
     if (showEcgDetail) {
         EcgDetailScreen(
             state = state,
@@ -162,6 +192,16 @@ internal fun DataScreen(
                 showEcgDetail = false
                 showEcgInstructionsOnOpen = false
             },
+            onMeasure = onMeasure,
+        )
+        return
+    }
+    detailMetric?.let { activeDetailMetric ->
+        MetricDetailScreen(
+            metricType = activeDetailMetric,
+            state = state,
+            ringViewModel = ringViewModel,
+            onBack = { detailMetric = null },
             onMeasure = onMeasure,
         )
         return
@@ -224,7 +264,7 @@ internal fun DataScreen(
         ?: measurement(RingMetricType.STEPS)
     val ecgText = measurement(RingMetricType.ECG)
     val ecgStatus = state.signals[RingMetricType.ECG]?.let { "已保存 ${it.sampleCount} 点波形" } ?: periodLabel
-    val activity = aggregate?.latestActivity
+    val activity = currentAggregate?.latestActivity
     val (activityText, activityUnit) = when {
         activity == null -> "--" to "kcal"
         activity.caloriesKcal > 0.0 -> String.format(Locale.getDefault(), "%.0f", activity.caloriesKcal) to "kcal"
@@ -251,24 +291,49 @@ internal fun DataScreen(
         ?.takeIf { isDisplayableAdvancedMeasurement(RingMetricType.STRESS, it, allowSyntheticMetrics) }
     val metRecord = windowMeasurements[RingMetricType.MET]
         ?.takeIf { isDisplayableAdvancedMeasurement(RingMetricType.MET, it, allowSyntheticMetrics) }
+    val tempRecord = windowMeasurements[RingMetricType.TEMPERATURE]
+        ?.takeIf {
+            it.primaryValue.isFinite() && it.primaryValue in 25.0..45.0 &&
+                (allowSyntheticMetrics || isDisplayableSource(it.source, allowPreview = false))
+        }
+    val tempText = currentAggregate?.avgTemp?.takeIf { it.isFinite() && it in 25.0..45.0 }
+        ?.let { String.format(Locale.getDefault(), "%.1f", it) }
+        ?: tempRecord?.let { String.format(Locale.getDefault(), "%.1f", it.primaryValue) }
+        ?: "--"
     val vitalMetrics = buildList {
         add(RingMetricUi(RingMetricType.HEART_RATE, "心率", hrText, "bpm", capabilityStatus(RingMetricType.HEART_RATE, periodLabel), Icons.Outlined.FavoriteBorder, Color(0xFFFF6078), manualMeasure = RingMetricType.HEART_RATE in state.manuallyMeasurableMetrics, showAction = !cloudMode, showChart = !cloudMode))
         add(RingMetricUi(RingMetricType.BLOOD_OXYGEN, "血氧", spo2Text, "%", capabilityStatus(RingMetricType.BLOOD_OXYGEN, spo2PeriodStatus), Icons.Outlined.DataUsage, Color(0xFF148BFF), manualMeasure = RingMetricType.BLOOD_OXYGEN in state.manuallyMeasurableMetrics, showAction = !cloudMode, showChart = !cloudMode))
         add(RingMetricUi(RingMetricType.BLOOD_PRESSURE, "血压", bpText, "mmHg", capabilityStatus(RingMetricType.BLOOD_PRESSURE, periodLabel), Icons.Outlined.FavoriteBorder, Color(0xFF8B63F6), manualMeasure = RingMetricType.BLOOD_PRESSURE in state.manuallyMeasurableMetrics, showAction = !cloudMode, showChart = !cloudMode))
+        if (!cloudMode) {
+            add(RingMetricUi(RingMetricType.ECG, "ECG", ecgText, "bpm", capabilityStatus(RingMetricType.ECG, ecgStatus), Icons.Outlined.Assessment, Color(0xFF009688), manualMeasure = RingMetricType.ECG in state.manuallyMeasurableMetrics, showAction = true))
+        }
+        if (!cloudMode && (tempRecord != null || RingMetricType.TEMPERATURE in state.supportedMetrics)) {
+            val canMeasureTemp = RingMetricType.TEMPERATURE in state.manuallyMeasurableMetrics
+            add(RingMetricUi(RingMetricType.TEMPERATURE, "体温", tempText, "°C", capabilityStatus(RingMetricType.TEMPERATURE, periodLabel), Icons.AutoMirrored.Outlined.ShowChart, Color(0xFFFF8A32), manualMeasure = canMeasureTemp, showAction = canMeasureTemp))
+        }
         if (!cloudMode && hrvRecord != null) {
             val canMeasure = RingMetricType.HRV in state.manuallyMeasurableMetrics
             add(RingMetricUi(RingMetricType.HRV, "HRV", hrvText, "ms", periodLabel, Icons.Outlined.Timeline, Color(0xFF00A6A6), manualMeasure = canMeasure, showAction = canMeasure))
         }
-        if (!cloudMode) add(RingMetricUi(RingMetricType.BLOOD_GLUCOSE, "血糖", decimalMeasurement(RingMetricType.BLOOD_GLUCOSE), measurementUnit(RingMetricType.BLOOD_GLUCOSE, "设备单位"), capabilityStatus(RingMetricType.BLOOD_GLUCOSE, periodLabel), Icons.Outlined.DataUsage, Color(0xFFE06B57), manualMeasure = RingMetricType.BLOOD_GLUCOSE in state.manuallyMeasurableMetrics, showAction = true))
         if (!cloudMode && stressRecord != null) {
             val canMeasure = RingMetricType.STRESS in state.manuallyMeasurableMetrics
             add(RingMetricUi(RingMetricType.STRESS, "压力", measurement(RingMetricType.STRESS), "分", periodLabel, Icons.Outlined.Timeline, Color(0xFF7B61B8), manualMeasure = canMeasure, showAction = canMeasure))
         }
         if (!cloudMode && metRecord != null) {
-            add(RingMetricUi(RingMetricType.MET, "MET", decimalMeasurement(RingMetricType.MET), "MET", "设备历史数据", Icons.Outlined.ShowChart, Color(0xFF2E8B72)))
+            add(RingMetricUi(RingMetricType.MET, "MET", decimalMeasurement(RingMetricType.MET), "MET", "设备历史数据", Icons.AutoMirrored.Outlined.ShowChart, Color(0xFF2E8B72)))
         }
-        if (!cloudMode) add(RingMetricUi(RingMetricType.ECG, "ECG", ecgText, "bpm", capabilityStatus(RingMetricType.ECG, ecgStatus), Icons.Outlined.Assessment, Color(0xFF009688), manualMeasure = RingMetricType.ECG in state.manuallyMeasurableMetrics, showAction = true))
     }
+    val bloodGlucoseMetric = RingMetricUi(
+        type = RingMetricType.BLOOD_GLUCOSE,
+        title = "无创血糖",
+        value = decimalMeasurement(RingMetricType.BLOOD_GLUCOSE),
+        unit = measurementUnit(RingMetricType.BLOOD_GLUCOSE, "设备单位"),
+        status = capabilityStatus(RingMetricType.BLOOD_GLUCOSE, periodLabel),
+        icon = Icons.Outlined.DataUsage,
+        color = Color(0xFFE06B57),
+        manualMeasure = RingMetricType.BLOOD_GLUCOSE in state.manuallyMeasurableMetrics,
+        showAction = true,
+    )
     val bloodComponentTypes = listOf(
         RingMetricType.URIC_ACID,
         RingMetricType.TOTAL_CHOLESTEROL,
@@ -318,8 +383,8 @@ internal fun DataScreen(
         RingMetricUi(RingMetricType.BASAL_METABOLIC_RATE, "基础代谢", decimalMeasurement(RingMetricType.BASAL_METABOLIC_RATE), "kcal/day", periodLabel, Icons.Outlined.Assessment, Color(0xFF6A72D8)),
     )
     val dailyMetrics = listOf(
-        RingMetricUi(RingMetricType.SLEEP, "睡眠", sleepValue, "", periodLabel, Icons.Outlined.AutoAwesome, Color(0xFF9668EF)),
-        RingMetricUi(RingMetricType.STEPS, "步数", stepsText, "步", periodLabel, Icons.Outlined.ShowChart, Color(0xFF20B77A)),
+        RingMetricUi(RingMetricType.SLEEP, "睡眠", sleepValue, "", periodLabel, Icons.Outlined.Bedtime, Color(0xFF9668EF)),
+        RingMetricUi(RingMetricType.STEPS, "步数", stepsText, "步", periodLabel, Icons.AutoMirrored.Outlined.DirectionsWalk, Color(0xFF20B77A)),
         RingMetricUi(RingMetricType.ACTIVITY, "运动/活动", activityText, activityUnit, periodLabel, Icons.Outlined.Timeline, Color(0xFFFF8A32)),
     )
 
@@ -396,12 +461,24 @@ internal fun DataScreen(
             DeviceDataNoticeCard(cloudMode)
         }
         item {
-            DashboardSectionHeader(Icons.Outlined.FavoriteBorder, "生命体征")
+            DashboardSectionHeader(
+                icon = Icons.Outlined.FavoriteBorder,
+                title = "生命体征",
+                trailingText = "点击卡片看详情",
+            )
         }
         item {
             MetricGrid(
                 metrics = vitalMetrics,
                 measuringMetric = state.measuringMetric,
+                onCardClick = { type ->
+                    if (type == RingMetricType.ECG) {
+                        showEcgInstructionsOnOpen = false
+                        showEcgDetail = true
+                    } else {
+                        resolveDetailMetricType(type)?.let { detailMetric = it }
+                    }
+                },
                 onMeasure = { type ->
                     if (type == RingMetricType.ECG) {
                         showEcgInstructionsOnOpen = true
@@ -420,56 +497,11 @@ internal fun DataScreen(
                 onClick = { showEcgDetail = true },
             )
         }
-        if (!cloudMode) item {
-            DashboardSectionHeader(Icons.Outlined.DataUsage, "血液成分")
-        }
-        if (!cloudMode) item {
-            MetricGrid(
-                metrics = bloodComponentMetrics,
-                measuringMetric = state.measuringMetric,
-                onMeasure = onMeasure,
-                measureEnabled = !state.isSyncing,
-            )
-        }
-        if (!cloudMode) item {
-            DashboardSectionHeader(Icons.Outlined.Assessment, "身体成分")
-        }
-        if (!cloudMode) item {
-            MetricGrid(
-                metrics = bodyComponentMetrics,
-                measuringMetric = state.measuringMetric,
-                onMeasure = { type ->
-                    pendingMeasurementInstruction = measurementInstructionFor(type)?.let { type }
-                    if (pendingMeasurementInstruction == null) onMeasure(type)
-                },
-                measureEnabled = !state.isSyncing,
-            )
-        }
-        if (!cloudMode) item {
-            DashboardSectionHeader(Icons.Outlined.AutoAwesome, "设备健康设置")
-        }
-        if (!cloudMode) item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DeviceFeatureCard(
-                    title = "血糖校准",
-                    description = "使用指尖血糖仪参考值校准设备；不作为医疗诊断依据",
-                    supported = RingFeatureType.BLOOD_GLUCOSE_CALIBRATION in state.supportedFeatures,
-                    enabled = !state.isSyncing,
-                    onClick = { showBloodGlucoseCalibration = true },
-                )
-                DeviceFeatureCard(
-                    title = "女性功能",
-                    description = "配置经期长度、周期和最近一次经期开始日期",
-                    supported = RingFeatureType.WOMENS_HEALTH in state.supportedFeatures,
-                    enabled = !state.isSyncing,
-                    onClick = { showWomensHealthSetting = true },
-                )
-            }
-        }
         item {
             DashboardSectionHeader(
-                Icons.Outlined.Timeline,
-                if (cloudMode) "云米云端数据" else "睡眠与活动",
+                icon = Icons.Outlined.Timeline,
+                title = if (cloudMode) "云米云端数据" else "睡眠与活动",
+                trailingText = if (cloudMode) null else "点击卡片看趋势",
             )
         }
         item {
@@ -492,7 +524,7 @@ internal fun DataScreen(
                         } else if (cloudMode) {
                             "同步云米健康数据"
                         } else {
-                            "同步睡眠、步数与活动"
+                            DATA_SYNC_ALL_BUTTON_LABEL
                         },
                         modifier = Modifier.padding(start = 8.dp),
                         fontWeight = FontWeight.SemiBold,
@@ -511,7 +543,64 @@ internal fun DataScreen(
             }
         }
         if (!cloudMode) item {
-            MetricGrid(dailyMetrics)
+            MetricGrid(
+                metrics = dailyMetrics,
+                onCardClick = { type ->
+                    resolveDetailMetricType(type)?.let { detailMetric = it }
+                },
+            )
+        }
+        if (!cloudMode) item {
+            LabEstimatedMetricsPanel(
+                expanded = labMetricsExpanded,
+                onToggleExpanded = { labMetricsExpanded = !labMetricsExpanded },
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DashboardSectionHeader(Icons.Outlined.DataUsage, "无创血糖（估算）")
+                    MetricGrid(
+                        metrics = listOf(bloodGlucoseMetric),
+                        measuringMetric = state.measuringMetric,
+                        onMeasure = onMeasure,
+                        measureEnabled = !state.isSyncing,
+                    )
+                    DeviceFeatureCard(
+                        title = "血糖校准",
+                        description = "使用指尖血糖仪参考值校准设备；不作为医疗诊断依据",
+                        supported = RingFeatureType.BLOOD_GLUCOSE_CALIBRATION in state.supportedFeatures,
+                        enabled = !state.isSyncing,
+                        onClick = { showBloodGlucoseCalibration = true },
+                    )
+                    DashboardSectionHeader(Icons.Outlined.DataUsage, "血液成分（估算）")
+                    MetricGrid(
+                        metrics = bloodComponentMetrics,
+                        measuringMetric = state.measuringMetric,
+                        onMeasure = onMeasure,
+                        measureEnabled = !state.isSyncing,
+                    )
+                    DashboardSectionHeader(Icons.Outlined.Assessment, "身体成分（估算）")
+                    MetricGrid(
+                        metrics = bodyComponentMetrics,
+                        measuringMetric = state.measuringMetric,
+                        onMeasure = { type ->
+                            pendingMeasurementInstruction = measurementInstructionFor(type)?.let { type }
+                            if (pendingMeasurementInstruction == null) onMeasure(type)
+                        },
+                        measureEnabled = !state.isSyncing,
+                    )
+                }
+            }
+        }
+        if (!cloudMode) item {
+            DashboardSectionHeader(Icons.Outlined.AutoAwesome, "设备健康设置")
+        }
+        if (!cloudMode) item {
+            DeviceFeatureCard(
+                title = "女性功能",
+                description = "配置经期长度、周期和最近一次经期开始日期",
+                supported = RingFeatureType.WOMENS_HEALTH in state.supportedFeatures,
+                enabled = !state.isSyncing,
+                onClick = { showWomensHealthSetting = true },
+            )
         }
     }
 
@@ -1056,14 +1145,77 @@ private fun SmartRingOverviewCard(
 }
 
 @Composable
-private fun DashboardSectionHeader(icon: ImageVector, title: String) {
+private fun DashboardSectionHeader(
+    icon: ImageVector,
+    title: String,
+    trailingText: String? = null,
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = Mint, modifier = Modifier.size(22.dp))
         }
         Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 5.dp))
         Spacer(Modifier.weight(1f))
-        Text("查看全部  ›", color = Muted, fontSize = 10.sp)
+        trailingText?.let {
+            Text(it, color = Muted, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun LabEstimatedMetricsPanel(
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.94f))
+            .border(1.dp, Color(0xFFD7E5E1), RoundedCornerShape(18.dp))
+            .padding(14.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpanded),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(MintSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.Assessment, contentDescription = null, tint = Mint, modifier = Modifier.size(19.dp))
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Text(
+                    text = LAB_ESTIMATE_PANEL_TITLE,
+                    color = Ink,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = LAB_ESTIMATE_PANEL_SUBTITLE,
+                    color = Muted,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (expanded) "收起实验室估算指标" else "展开实验室估算指标",
+                tint = Muted,
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(Modifier.padding(top = 12.dp)) {
+                content()
+            }
+        }
     }
 }
 
@@ -1071,6 +1223,7 @@ private fun DashboardSectionHeader(icon: ImageVector, title: String) {
 private fun MetricGrid(
     metrics: List<RingMetricUi>,
     measuringMetric: RingMetricType? = null,
+    onCardClick: ((RingMetricType) -> Unit)? = null,
     onMeasure: (RingMetricType) -> Unit = {},
     measureEnabled: Boolean = false,
 ) {
@@ -1078,10 +1231,16 @@ private fun MetricGrid(
         metrics.chunked(2).forEach { rowMetrics ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 rowMetrics.forEach { metric ->
+                    val canOpenDetail = metric.type == RingMetricType.ECG || resolveDetailMetricType(metric.type) != null
                     DashboardMetricCard(
                         metric = metric,
                         measuring = measuringMetric == metric.type,
                         measureEnabled = measureEnabled,
+                        onCardClick = if (onCardClick != null && canOpenDetail) {
+                            { onCardClick(metric.type) }
+                        } else {
+                            null
+                        },
                         onMeasure = onMeasure,
                         modifier = Modifier.weight(1f),
                     )
@@ -1096,6 +1255,7 @@ private fun DashboardMetricCard(
     metric: RingMetricUi,
     measuring: Boolean,
     measureEnabled: Boolean,
+    onCardClick: (() -> Unit)? = null,
     onMeasure: (RingMetricType) -> Unit,
     modifier: Modifier,
 ) {
@@ -1108,13 +1268,14 @@ private fun DashboardMetricCard(
         ).show()
         onMeasure(metric.type)
     }
+    val cardClickable = onCardClick != null || (metric.manualMeasure && measureEnabled && !measuring)
     Column(
         modifier = modifier.height(if (metric.showAction) 116.dp else 102.dp).clip(RoundedCornerShape(18.dp))
             .background(Color.White.copy(alpha = 0.94f))
             .border(1.dp, Color(0xFFE1E9E7), RoundedCornerShape(18.dp))
             .clickable(
-                enabled = metric.manualMeasure && measureEnabled && !measuring,
-                onClick = startMeasure,
+                enabled = cardClickable,
+                onClick = onCardClick ?: startMeasure,
             )
             .padding(horizontal = 10.dp, vertical = 9.dp),
     ) {
@@ -1126,7 +1287,17 @@ private fun DashboardMetricCard(
                 Icon(metric.icon, null, tint = metric.color, modifier = Modifier.size(18.dp))
             }
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                Text(metric.title, color = Ink, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(metric.title, color = Ink, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    if (onCardClick != null) {
+                        Icon(
+                            imageVector = Icons.Outlined.ChevronRight,
+                            contentDescription = "查看${metric.title}详情",
+                            tint = Muted,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         metric.value,
