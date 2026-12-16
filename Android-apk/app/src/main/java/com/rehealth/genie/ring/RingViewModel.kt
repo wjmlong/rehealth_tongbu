@@ -944,7 +944,9 @@ class RingViewModel internal constructor(
         }
     }
 
-    fun refreshPatientMvp() {
+    fun refreshPatientMvp() = refreshPatientMvp(silent = false)
+
+    fun refreshPatientMvp(silent: Boolean) {
         val userId = currentUserIdProvider()?.takeIf(String::isNotBlank)
         localDataOwner.value = userId ?: repository.connectedDevice.value?.let {
             if (repository.acquisitionMode == RingAcquisitionMode.BLUETOOTH) guestWatchOwner(it.address) else null
@@ -955,7 +957,7 @@ class RingViewModel internal constructor(
             return
         }
         patientRefreshJob = viewModelScope.launch {
-            refreshPatientMvp(silent = false)
+            refreshPatientMvpInternal(silent = silent)
         }
     }
 
@@ -1253,7 +1255,7 @@ class RingViewModel internal constructor(
         )
     }
 
-    private suspend fun refreshPatientMvp(silent: Boolean) {
+    private suspend fun refreshPatientMvpInternal(silent: Boolean) {
         val client = cloudRepository ?: return
         if (!silent) {
             mutableUiState.update { it.copy(isPatientMvpLoading = true, message = "正在读取个人资料与健康档案") }
@@ -1290,7 +1292,7 @@ class RingViewModel internal constructor(
                 mutableUiState.update {
                     it.copy(
                         isPatientMvpLoading = false,
-                        message = if (silent) it.message else "资料读取失败，请检查网络后重试",
+                        message = if (silent) it.message else "云端档案暂未连接，本地健康数据正常可用",
                     )
                 }
             }

@@ -150,8 +150,8 @@ object AttributionUiMapper {
             null
         }
         val comparisonText = when {
-            improvement == null -> "RHI-100 需要至少 2 个有效日建立个人基准"
-            else -> "RHI-100 · 较本周期首个有效日改善 · 最近 ${period.selectorLabel}"
+            improvement == null -> "综合健康指数需要至少 2 个有效日建立个人基准"
+            else -> "较本周期首个有效日改善 · 最近 ${period.selectorLabel}（RHI-100）"
         }
         return AttributionRhiImprovementUi(
             improvementPoints = improvement,

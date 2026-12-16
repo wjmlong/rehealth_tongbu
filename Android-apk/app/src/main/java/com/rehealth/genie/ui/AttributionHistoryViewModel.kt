@@ -46,10 +46,11 @@ internal class AttributionHistoryViewModel(application: Application) : AndroidVi
             val data = async(Dispatchers.IO) {
                 runCatching {
                     val history = app.riskHistoryRepository.attributionHistory(limit = 90)
-                    val pias = if (BuildConfig.DEBUG && BuildConfig.SEED_FAKE_HEALTH_DATA) {
-                        runtimeAttributionPiasResult(app.piasAttributionCacheRepository, history.size)
-                    } else {
-                        app.remotePhmService.attributeIndividual(emptyList())
+                    val pias = when {
+                        !app.sessionStore.isLoggedIn -> null
+                        BuildConfig.DEBUG && BuildConfig.SEED_FAKE_HEALTH_DATA ->
+                            runtimeAttributionPiasResult(app.piasAttributionCacheRepository, history.size)
+                        else -> app.remotePhmService.attributeIndividual(emptyList())
                     }
                     AttributionRemoteData(history, pias)
                 }

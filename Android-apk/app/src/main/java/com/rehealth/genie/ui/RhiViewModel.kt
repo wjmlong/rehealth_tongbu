@@ -53,9 +53,9 @@ class RhiViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 _refreshError.value = if (_calculationSource.value == RhiCalculationSource.REMOTE) {
-                    "远程 RHI 复算失败：${error.message ?: "服务暂不可用"}"
+                    "云端综合健康指数暂未同步：${error.message ?: "服务暂不可用"}"
                 } else {
-                    "健康改善得分暂时无法更新，请稍后重试"
+                    "综合健康指数暂时无法更新，请稍后重试"
                 }
             }
         }

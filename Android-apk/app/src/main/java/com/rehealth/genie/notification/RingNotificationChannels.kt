@@ -18,10 +18,10 @@ object RingNotificationChannels {
         val manager = context.getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             COLLECTION_CHANNEL_ID,
-            "Ring collection",
+            "穿戴设备后台采集",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Shows when ReHealth is collecting ring data locally."
+            description = "睿禾精灵在后台定时同步穿戴设备健康数据时显示通知"
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -40,13 +40,13 @@ object RingNotificationChannels {
         )
         return NotificationCompat.Builder(context, COLLECTION_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle("ReHealth ring collection")
+            .setContentTitle("睿禾精灵 · 穿戴设备采集")
             .setContentText(contentText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", stopIntent)
             .build()
     }
 }

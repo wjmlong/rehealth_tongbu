@@ -147,7 +147,7 @@ fun ReHealthApp() {
     LaunchedEffect(stage) {
         if (stage == AppStage.Main) {
             ringViewModel.refreshBackgroundCollectionState(application)
-            ringViewModel.refreshPatientMvp()
+            ringViewModel.refreshPatientMvp(silent = true)
             ringViewModel.restoreLastConnection()
         } else {
             ringViewModel.stopAutoCollection()
@@ -415,6 +415,7 @@ private fun MainShell(
                             onOpenDeviceBinding = openDeviceBinding,
                             onSyncDevice = onSync,
                             onNavigateToData = { selected = MainTab.Data },
+                            onGoToLogin = onGoToLogin,
                         )
                         MainTab.Data -> DataScreen(
                             state = ringState,
@@ -428,6 +429,8 @@ private fun MainShell(
                             ringState = ringState,
                             evaluation = canonicalRiskStatus.value?.toAttributionRiskEvaluation(),
                             onGenerateIntervention = ringViewModel::generateIntervention,
+                            onGoToLogin = onGoToLogin,
+                            onRefreshEvaluation = { featureRefreshKey += 1 },
                         )
                         MainTab.Profile -> ProfileScreen(
                             state = ringState,
@@ -437,7 +440,7 @@ private fun MainShell(
                             onGoToLogin = onGoToLogin,
                             onStartInterview = { showInterview = true },
                             onProfileUpdated = ringViewModel::refreshPatientMvp,
-                            onRefreshProfile = ringViewModel::refreshPatientMvp,
+                            onRefreshProfile = { ringViewModel.refreshPatientMvp(silent = true) },
                             onHealthMetricsUpdated = { featureRefreshKey += 1 },
                         )
                     }

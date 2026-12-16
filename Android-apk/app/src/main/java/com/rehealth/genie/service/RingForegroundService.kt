@@ -83,7 +83,7 @@ class RingForegroundService : Service() {
         // system watchdog that kills the process if the service is stopped before it
         // enters the foreground state ("Bringing down service while still waiting
         // for start foreground").
-        if (!moveToForeground("Preparing local ring collection")) {
+        if (!moveToForeground("正在准备穿戴设备后台采集")) {
             return
         }
         if (isNonBleBinding()) {
@@ -132,11 +132,11 @@ class RingForegroundService : Service() {
                 RingBackgroundCollectionSettings.markAttempt(this, currentUserId(), resetAt)
             }
             if (decision.delayMillis > 0L) {
-                updateNotification("Next local ring collection is scheduled")
+                updateNotification("穿戴设备后台采集已就绪，等待下次定时同步")
                 delay(decision.delayMillis)
                 continue
             }
-            updateNotification("Collecting ring data locally")
+            updateNotification("正在采集穿戴设备本地数据")
             val message = runLocalCollectionCycle()
             lastCycleElapsedRealtime = SystemClock.elapsedRealtime()
             val recordedNow = System.currentTimeMillis()
@@ -154,27 +154,27 @@ class RingForegroundService : Service() {
         val app = application as ReHealthApplication
         val binding = app.activeWearableStore.activeBinding.value
         if (binding.vendor != WearableVendor.HBAND) {
-            return "Active measurement paused: HBand binding required"
+            return "主动测量已暂停：需要连接 HBand 穿戴设备"
         }
         // The bound device must belong to the signed-in user; never collect from
         // another account's binding or without a signed-in owner.
         if (app.sessionStore.userId.isNullOrBlank() || !app.activeWearableStore.boundToCurrentUser()) {
-            return "Ring collection paused: bound device is not owned by the active user"
+            return "后台采集已暂停：当前设备未绑定到登录账号"
         }
         if (!RingBleGuards.hasCollectionPermission(this)) {
-            return "Ring collection paused: Bluetooth permission required"
+            return "后台采集已暂停：需要蓝牙权限"
         }
         if (!RingBleGuards.isBluetoothAvailable(this)) {
-            return "Ring collection paused: Bluetooth is unsupported"
+            return "后台采集已暂停：当前设备不支持蓝牙"
         }
         if (!RingBleGuards.isBluetoothEnabled(this)) {
-            return "Ring collection paused: Bluetooth is off"
+            return "后台采集已暂停：蓝牙未开启"
         }
         if (repository.connectionState.value == RingConnectionState.SYNCING) {
-            return "Ring collection skipped: foreground collection in progress"
+            return "本轮后台采集已跳过：前台正在同步"
         }
         if (repository.connectionState.value != RingConnectionState.CONNECTED && !repository.autoConnect()) {
-            return "Ring collection paused: bound device is unavailable"
+            return "后台采集已暂停：当前设备未连接"
         }
         val now = System.currentTimeMillis()
         val userId = currentUserId()
@@ -244,17 +244,17 @@ class RingForegroundService : Service() {
                                 Log.w(TAG, "unable to enqueue scheduled telemetry", error)
                             }
                         }
-                        "Saved $recordsWritten records (${outcome.attemptedMetrics - outcome.failedMetrics}/${outcome.attemptedMetrics} measurements)"
+                        "已保存 $recordsWritten 条穿戴数据（${outcome.attemptedMetrics - outcome.failedMetrics}/${outcome.attemptedMetrics} 项测量）"
                     } else {
-                        "Active measurement finished: no new local records"
+                        "本轮主动测量完成，暂无新增记录"
                     }
                 },
                 onFailure = { error ->
                     if (error is CancellationException && error !is TimeoutCancellationException) {
                         throw error
                     }
-                    Log.w(TAG, "background ring collection failed", error)
-                    "Ring collection will retry later"
+                    Log.w(TAG, "background wearable collection failed", error)
+                    "穿戴设备采集稍后将自动重试"
                 },
             )
     }

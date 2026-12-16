@@ -69,6 +69,11 @@ class InterventionFeedbackViewModel(private val context: Context) : ViewModel() 
                     institutionCarePlans = emptyList(),
                     message = "登录已失效，机构计划暂不可用",
                 )
+                is ApiResult.ServiceUnavailable,
+                is ApiResult.NetworkError,
+                -> _uiState.value.copy(
+                    isLoadingCarePlans = false,
+                )
                 else -> _uiState.value.copy(
                     isLoadingCarePlans = false,
                     message = "机构计划读取失败，可稍后重试",
@@ -96,6 +101,11 @@ class InterventionFeedbackViewModel(private val context: Context) : ViewModel() 
                 is ApiResult.Unauthorized -> _uiState.value.copy(
                     isLoadingBindings = false,
                     message = "登录已失效，机构计划暂不可用",
+                )
+                is ApiResult.ServiceUnavailable,
+                is ApiResult.NetworkError,
+                -> _uiState.value.copy(
+                    isLoadingBindings = false,
                 )
                 else -> _uiState.value.copy(
                     isLoadingBindings = false,

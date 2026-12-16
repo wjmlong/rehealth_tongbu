@@ -164,12 +164,12 @@ class DeviceSettingsViewModel(
 
     fun findDevice(durationSeconds: Int = 3) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, message = "正在呼叫戒指...") }
+            _uiState.update { it.copy(isLoading = true, message = "正在呼叫穿戴设备...") }
             runCatching {
                 val command = protocolAdapter.findDevice(durationSeconds)
                 repository.sendCommand(command)
             }.onSuccess {
-                _uiState.update { it.copy(isLoading = false, message = "戒指已收到呼叫") }
+                _uiState.update { it.copy(isLoading = false, message = "穿戴设备已收到呼叫") }
             }.onFailure { error ->
                 _uiState.update { it.copy(isLoading = false, message = "呼叫失败: ${error.message}") }
             }

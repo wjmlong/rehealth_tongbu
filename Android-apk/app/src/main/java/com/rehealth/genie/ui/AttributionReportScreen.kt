@@ -82,8 +82,8 @@ fun AttributionReportScreen(onBack: () -> Unit = {}) {
                 Icon(Icons.Outlined.ArrowBack, "返回", tint = Ink)
             }
             Column(Modifier.weight(1f)) {
-                Text("PIAS 归因分析", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("真实算法 · model-service", color = Muted, fontSize = 11.sp)
+                Text("深度健康洞察分析", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("个体趋势归因与情景推演（PIAS）", color = Muted, fontSize = 11.sp)
             }
             IconButton(onClick = { load() }) {
                 Icon(Icons.Outlined.Refresh, "重新计算输入", tint = Mint)
@@ -158,7 +158,7 @@ private fun SuccessContent(result: IndividualAttributionResult, history: List<At
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatCell(
                 value = result.individualAtt?.asSignedPercent() ?: "未计算",
-                label = "个体 ATT",
+                label = "个体改善净效应（ATT）",
                 sub = if (result.individualAtt != null)
                     "95% CI [${result.attCiLower?.asSignedPercent()}, ${result.attCiUpper?.asSignedPercent()}] · p=${result.attPValue?.format(3)}" else "干预/对照均≥7天",
                 modifier = Modifier.weight(1f)

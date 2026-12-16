@@ -22,7 +22,7 @@ class DataScorePresentationTest {
         )
 
         assertEquals("2.8%", presentation.scoreText)
-        assertEquals("RDI-16 · 风险概率", presentation.sourceText)
+        assertEquals("云端风险概率（CVD-16）", presentation.sourceText)
         assertEquals("低", presentation.riskLevelText)
     }
 
@@ -106,7 +106,7 @@ class DataScorePresentationTest {
 
         assertEquals("72.4", presentation.scoreText)
         assertEquals("良好", presentation.statusText)
-        assertEquals("RHI-100 · 今日有效数据", presentation.supportingText)
+        assertEquals("今日有效数据（RHI-100）", presentation.supportingText)
         assertEquals(260.64f, presentation.sweepAngle, absoluteTolerance = 0.01f)
     }
 
@@ -160,7 +160,7 @@ class DataScorePresentationTest {
             riskLevel = null,
             riskScore = null,
             fallbackReason = "guest_mode",
-            summary = "当前为游客浏览模式，登录并完善健康档案后可获取云端 CVD-16 风险评估",
+            summary = "当前为游客本地模式，登录并完善健康档案后可获取云端心血管风险评估",
         )
 
         assertEquals("需登录", guestStatus.modeLabel)
@@ -170,7 +170,7 @@ class DataScorePresentationTest {
         assertEquals("--", dataCard.scoreText)
         assertEquals("需登录", dataCard.riskLevelText)
         assertEquals("游客浏览", dataCard.sourceText)
-        assertTrue(dataCard.summary.contains("游客浏览模式"))
+        assertTrue(dataCard.summary.contains("游客本地模式"))
 
         val attributionEval = guestStatus.toAttributionRiskEvaluation()
         assertTrue(attributionEval.isGuest)
@@ -178,7 +178,27 @@ class DataScorePresentationTest {
         assertEquals("--", attributionCard.riskText)
         assertEquals("需登录", attributionCard.levelText)
         assertEquals(false, attributionCard.confirmed)
-        assertTrue(attributionCard.statusHint.contains("游客浏览模式"))
+        assertTrue(attributionCard.statusHint.contains("游客本地模式"))
+    }
+
+    @Test
+    fun `offline cloud status presents non-alarming disconnected state on data card`() {
+        val offlineStatus = RemoteFeatureEvaluateStatus(
+            reachable = false,
+            isGuest = false,
+            modelVersion = null,
+            isMock = null,
+            riskLevel = null,
+            riskScore = null,
+            fallbackReason = "backend_unavailable",
+            summary = "云端评估服务暂未连接，当前展示本机健康数据（服务暂不可达）",
+        )
+
+        val dataCard = dataRiskPresentation(offlineStatus)
+        assertEquals("--", dataCard.scoreText)
+        assertEquals("待评估", dataCard.riskLevelText)
+        assertEquals("暂未连接", dataCard.sourceText)
+        assertTrue(dataCard.summary.contains("暂未连接"))
     }
 
     private fun summary(

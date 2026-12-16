@@ -777,8 +777,8 @@ private fun safeMessage(result: ApiResult<*>, fallback: String): String = when (
     is ApiResult.Forbidden -> "当前账号无权执行此操作。"
     is ApiResult.InvalidRequest -> result.message
     is ApiResult.InvalidResponse -> fallback
-    is ApiResult.ServiceUnavailable -> fallback
-    is ApiResult.NetworkError -> "网络连接失败，请稍后重试。"
+    is ApiResult.ServiceUnavailable -> "云端服务暂未连接，本地记录仍正常可用，请稍后重试。"
+    is ApiResult.NetworkError -> "云端服务暂未连接，本地记录仍正常可用，请稍后重试。"
     is ApiResult.Success -> fallback
 }
 

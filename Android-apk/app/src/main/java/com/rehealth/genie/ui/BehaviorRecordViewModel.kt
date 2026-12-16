@@ -23,10 +23,101 @@ data class BehaviorRecordUiState(
     val isUploading: Boolean = false,
     val message: String? = null,
     val error: String? = null,
+    val requiresLogin: Boolean = false,
 )
 
 internal fun BehaviorRecordUiState.hasVisibleCard(today: LocalDate): Boolean =
     date == today && (records.isNotEmpty() || isUploading)
+
+internal fun guestBehaviorPhotoState(current: BehaviorRecordUiState): BehaviorRecordUiState =
+    current.copy(
+        isUploading = false,
+        message = GUEST_HOME_ASSISTANT_GUIDE,
+        error = null,
+        requiresLogin = true,
+    )
+
+internal fun behaviorPhotoFailureState(
+    current: BehaviorRecordUiState,
+    result: ApiResult<*>,
+): BehaviorRecordUiState = when (result) {
+    is ApiResult.Unauthorized -> current.copy(
+        isUploading = false,
+        message = null,
+        error = "登录已失效，请重新登录",
+        requiresLogin = true,
+    )
+    is ApiResult.Forbidden -> current.copy(
+        isUploading = false,
+        message = null,
+        error = "当前账号无权保存这条记录",
+        requiresLogin = false,
+    )
+    is ApiResult.InvalidRequest -> current.copy(
+        isUploading = false,
+        message = null,
+        error = result.message.ifBlank { "照片分析失败，请稍后重试" },
+        requiresLogin = false,
+    )
+    is ApiResult.InvalidResponse -> current.copy(
+        isUploading = false,
+        message = null,
+        error = "照片分析失败，请稍后重试",
+        requiresLogin = false,
+    )
+    is ApiResult.ServiceUnavailable -> current.copy(
+        isUploading = false,
+        message = CLOUD_ASSISTANT_OFFLINE_NOTICE,
+        error = null,
+        requiresLogin = false,
+    )
+    is ApiResult.NetworkError -> current.copy(
+        isUploading = false,
+        message = if (result.isTimeout) {
+            "图片识别响应超时，可稍后重新拍摄；手表连接与本地记录均正常可用"
+        } else {
+            CLOUD_ASSISTANT_OFFLINE_NOTICE
+        },
+        error = null,
+        requiresLogin = false,
+    )
+    is ApiResult.Success -> current.copy(isUploading = false)
+}
+
+internal fun behaviorRefreshFailureState(
+    current: BehaviorRecordUiState,
+    result: ApiResult<*>,
+): BehaviorRecordUiState = when (result) {
+    is ApiResult.Unauthorized -> current.copy(
+        isLoading = false,
+        message = null,
+        error = "登录已失效",
+        requiresLogin = true,
+    )
+    is ApiResult.Forbidden -> current.copy(
+        isLoading = false,
+        message = null,
+        error = "当前账号无权读取今日行为",
+        requiresLogin = false,
+    )
+    is ApiResult.ServiceUnavailable,
+    is ApiResult.NetworkError,
+    -> current.copy(
+        isLoading = false,
+        message = CLOUD_ASSISTANT_OFFLINE_NOTICE,
+        error = null,
+        requiresLogin = false,
+    )
+    is ApiResult.InvalidRequest,
+    is ApiResult.InvalidResponse,
+    -> current.copy(
+        isLoading = false,
+        message = null,
+        error = "暂时无法读取今日行为记录",
+        requiresLogin = false,
+    )
+    is ApiResult.Success -> current.copy(isLoading = false)
+}
 
 class BehaviorRecordViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ReHealthApplication
@@ -40,15 +131,16 @@ class BehaviorRecordViewModel(application: Application) : AndroidViewModel(appli
     fun analyzePhoto(photoFile: File) {
         if (_state.value.isUploading) return
         if (!app.sessionStore.isLoggedIn) {
-            _state.value = _state.value.copy(
-                isUploading = false,
-                message = null,
-                error = "当前为游客浏览模式，请登录后使用拍照识别",
-            )
+            _state.value = guestBehaviorPhotoState(_state.value)
             return
         }
         viewModelScope.launch {
-            _state.value = _state.value.copy(isUploading = true, message = null, error = null)
+            _state.value = _state.value.copy(
+                isUploading = true,
+                message = null,
+                error = null,
+                requiresLogin = false,
+            )
             when (val result = repository.analyzeCameraPhoto(photoFile)) {
                 is ApiResult.Success -> {
                     if (owner != app.sessionStore.userId) return@launch
@@ -82,10 +174,7 @@ class BehaviorRecordViewModel(application: Application) : AndroidViewModel(appli
                         )
                     }
                 }
-                else -> _state.value = _state.value.copy(
-                    isUploading = false,
-                    error = result.userMessage("照片分析失败，请稍后重试"),
-                )
+                else -> _state.value = behaviorPhotoFailureState(_state.value, result)
             }
         }
     }
@@ -112,26 +201,23 @@ class BehaviorRecordViewModel(application: Application) : AndroidViewModel(appli
                 is ApiResult.Success -> {
                     val records = if (revision == photoRevision) result.data else
                         (_state.value.records + result.data).distinctBy { it.id }
-                    _state.value = _state.value.copy(records = records, confirmed = true, isLoading = false)
+                    _state.value = _state.value.copy(
+                        records = records,
+                        confirmed = true,
+                        isLoading = false,
+                        requiresLogin = false,
+                    )
                     if (runCatching { dietRepository.restoreAnalyzedFoods(result.data, owner) }.isFailure) {
                         _state.value = _state.value.copy(error = "今日行为已加载，但餐食记录恢复失败，请稍后重试")
                     }
                 }
-                else -> _state.value = _state.value.copy(
-                    isLoading = false,
-                    error = when (result) {
-                        is ApiResult.Unauthorized -> "登录已失效"
-                        is ApiResult.Forbidden -> "当前账号无权读取今日行为"
-                        is ApiResult.NetworkError -> "暂时无法连接"
-                        else -> "暂时无法读取"
-                    },
-                )
+                else -> _state.value = behaviorRefreshFailureState(_state.value, result)
             }
         }
     }
 
     fun clearNotice() {
-        _state.value = _state.value.copy(message = null, error = null)
+        _state.value = _state.value.copy(message = null, error = null, requiresLogin = false)
     }
 
     class Factory(private val application: Application) : ViewModelProvider.Factory {
@@ -139,18 +225,4 @@ class BehaviorRecordViewModel(application: Application) : AndroidViewModel(appli
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
             BehaviorRecordViewModel(application) as T
     }
-}
-
-private fun ApiResult<*>.userMessage(fallback: String): String = when (this) {
-    is ApiResult.Unauthorized -> "登录已失效，请重新登录"
-    is ApiResult.Forbidden -> "当前账号无权保存这条记录"
-    is ApiResult.InvalidRequest -> message.ifBlank { fallback }
-    is ApiResult.InvalidResponse -> fallback
-    is ApiResult.ServiceUnavailable -> "图片分析服务暂时不可用，请稍后重试"
-    is ApiResult.NetworkError -> if (isTimeout) {
-        "图片识别超时，请稍后重新拍摄"
-    } else {
-        "网络连接失败，请检查网络后重试"
-    }
-    is ApiResult.Success -> fallback
 }

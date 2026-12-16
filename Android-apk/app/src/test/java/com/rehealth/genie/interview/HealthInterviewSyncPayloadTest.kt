@@ -2,8 +2,17 @@ package com.rehealth.genie.interview
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class HealthInterviewSyncPayloadTest {
+    @Test
+    fun `baseline focus areas use wearable wording rather than ring`() {
+        val baseline = StaticHealthInterviewModel().buildBaseline(emptyList())
+
+        assertTrue(baseline.focusAreas.any { it.contains("穿戴设备") })
+        assertFalse(baseline.focusAreas.any { it.contains("戒指") })
+    }
     @Test
     fun `maps interview answers and baseline to cloud payload`() {
         val question = InterviewQuestion(

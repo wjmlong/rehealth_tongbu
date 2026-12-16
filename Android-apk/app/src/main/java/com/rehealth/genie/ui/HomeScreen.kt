@@ -52,7 +52,9 @@ import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.MicNone
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.AlertDialog
@@ -202,12 +204,65 @@ internal fun homeTodayVitalsPresentation(state: RingUiState): HomeTodayVitalsPre
     )
 }
 
+internal data class HomeNoticePresentation(
+    val message: String,
+    val isError: Boolean,
+    val showLoginAction: Boolean,
+)
+
+internal fun resolveHomeAssistantNotice(
+    isLoggedIn: Boolean,
+    guestGuideVisible: Boolean,
+    chatState: HealthChatUiState,
+    behaviorState: BehaviorRecordUiState,
+    voiceMessage: String?,
+): HomeNoticePresentation? = when {
+    !isLoggedIn && (guestGuideVisible || chatState.requiresLogin || behaviorState.requiresLogin) ->
+        HomeNoticePresentation(
+            message = GUEST_HOME_ASSISTANT_GUIDE,
+            isError = false,
+            showLoginAction = true,
+        )
+    chatState.errorMessage != null ->
+        HomeNoticePresentation(
+            message = chatState.errorMessage,
+            isError = true,
+            showLoginAction = chatState.requiresLogin && !isLoggedIn,
+        )
+    behaviorState.error != null ->
+        HomeNoticePresentation(
+            message = behaviorState.error,
+            isError = true,
+            showLoginAction = behaviorState.requiresLogin && !isLoggedIn,
+        )
+    chatState.noticeMessage != null ->
+        HomeNoticePresentation(
+            message = chatState.noticeMessage,
+            isError = false,
+            showLoginAction = chatState.requiresLogin && !isLoggedIn,
+        )
+    behaviorState.message != null ->
+        HomeNoticePresentation(
+            message = behaviorState.message,
+            isError = false,
+            showLoginAction = behaviorState.requiresLogin && !isLoggedIn,
+        )
+    voiceMessage != null ->
+        HomeNoticePresentation(
+            message = voiceMessage,
+            isError = false,
+            showLoginAction = false,
+        )
+    else -> null
+}
+
 @Composable
 internal fun HomeScreen(
     ringState: RingUiState = RingUiState(),
     onOpenDeviceBinding: () -> Unit = {},
     onSyncDevice: () -> Unit = {},
     onNavigateToData: () -> Unit = {},
+    onGoToLogin: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as ReHealthApplication
@@ -216,6 +271,7 @@ internal fun HomeScreen(
     }
     var input by remember(chatOwnerKey) { mutableStateOf("") }
     var showActions by remember(chatOwnerKey) { mutableStateOf(false) }
+    var guestGuideVisible by remember(chatOwnerKey) { mutableStateOf(false) }
     var voiceMessage by remember(chatOwnerKey) { mutableStateOf<String?>(null) }
     var showMicrophonePermissionDialog by remember(chatOwnerKey) { mutableStateOf(false) }
     var showMicrophoneSettingsDialog by remember(chatOwnerKey) { mutableStateOf(false) }
@@ -243,6 +299,7 @@ internal fun HomeScreen(
     }
 
     val session = application.sessionStore
+    val isLoggedIn = session.isLoggedIn
     val displayName = session.realname?.takeIf(String::isNotBlank)
         ?: session.username?.takeIf(String::isNotBlank)
     val messageListState = rememberLazyListState()
@@ -269,6 +326,11 @@ internal fun HomeScreen(
     fun askAi(text: String) {
         val question = text.trim()
         if (question.isBlank() || chatState.isLoading) return
+        if (!isLoggedIn) {
+            showActions = false
+            guestGuideVisible = true
+            return
+        }
         chatViewModel.send(question)
         input = ""
     }
@@ -308,6 +370,11 @@ internal fun HomeScreen(
         }
     }
     fun requestVoiceInput() {
+        if (!isLoggedIn) {
+            showActions = false
+            guestGuideVisible = true
+            return
+        }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -348,6 +415,10 @@ internal fun HomeScreen(
     }
     fun requestCamera() {
         showActions = false
+        if (!isLoggedIn) {
+            guestGuideVisible = true
+            return
+        }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
@@ -425,17 +496,6 @@ internal fun HomeScreen(
                     )
                 }
             }
-            chatState.errorMessage?.let { error ->
-                item(key = "error") {
-                    Text(
-                        error,
-                        color = Color(0xFFD94C4C),
-                        fontSize = 11.sp,
-                        modifier = Modifier.clickable(onClick = chatViewModel::clearError)
-                            .padding(horizontal = 22.dp, vertical = 4.dp),
-                    )
-                }
-            }
             item(key = "bottom-space") { Spacer(Modifier.height(8.dp)) }
         }
 
@@ -458,21 +518,22 @@ internal fun HomeScreen(
             }
         }
 
-        voiceMessage?.let { message ->
-            Text(
-                message,
-                color = Muted,
-                fontSize = 10.sp,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp),
-            )
-        }
-        (behaviorState.message ?: behaviorState.error)?.let { message ->
-            Text(
-                message,
-                color = if (behaviorState.error == null) Mint else Color(0xFFD94C4C),
-                fontSize = 10.sp,
-                modifier = Modifier.fillMaxWidth().clickable(onClick = behaviorViewModel::clearNotice)
-                    .padding(horizontal = 22.dp, vertical = 2.dp),
+        resolveHomeAssistantNotice(
+            isLoggedIn = isLoggedIn,
+            guestGuideVisible = guestGuideVisible,
+            chatState = chatState,
+            behaviorState = behaviorState,
+            voiceMessage = voiceMessage,
+        )?.let { notice ->
+            HomeNoticeBanner(
+                notice = notice,
+                onGoToLogin = onGoToLogin,
+                onDismiss = {
+                    guestGuideVisible = false
+                    voiceMessage = null
+                    chatViewModel.clearError()
+                    behaviorViewModel.clearNotice()
+                },
             )
         }
         Row(
@@ -918,6 +979,65 @@ private fun HomeGreetingBanner(greeting: String) {
                 modifier = Modifier.padding(top = 3.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun HomeNoticeBanner(
+    notice: HomeNoticePresentation,
+    onGoToLogin: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val backgroundColor = if (notice.isError) Color(0xFFFDF2F2) else Color(0xFFF2FBF7)
+    val borderColor = if (notice.isError) Color(0xFFF1C6C6) else Mint.copy(alpha = 0.25f)
+    val iconTint = if (notice.isError) Color(0xFFD94C4C) else Mint
+    val textColor = if (notice.isError) Color(0xFFC53F3F) else Ink
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(backgroundColor)
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = if (notice.showLoginAction) Icons.Outlined.AutoAwesome else Icons.Outlined.Shield,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = notice.message,
+            color = textColor,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier.weight(1f),
+        )
+        if (notice.showLoginAction) {
+            Text(
+                text = "去登录",
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Mint)
+                    .clickable(onClick = onGoToLogin)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+        }
+        Icon(
+            imageVector = Icons.Outlined.Close,
+            contentDescription = "收起提示",
+            tint = Muted,
+            modifier = Modifier
+                .size(18.dp)
+                .clickable(onClick = onDismiss)
+                .padding(2.dp),
+        )
     }
 }
 

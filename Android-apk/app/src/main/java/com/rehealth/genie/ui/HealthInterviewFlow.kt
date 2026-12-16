@@ -436,7 +436,7 @@ private fun BaselineResultScreen(
                     Icon(Icons.Outlined.CheckCircle, null, tint = Mint, modifier = Modifier.size(38.dp))
                 }
                 Text("健康初识已完成", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
-                Text("小禾灵会结合智能戒指数据继续了解你", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
+                Text("小禾灵会结合穿戴设备数据继续了解你", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
             }
         }
         item {

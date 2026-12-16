@@ -74,7 +74,7 @@ internal fun missingClinicalInputHint(missingFields: List<String>): String? {
 
 internal fun remoteFeatureConservativeHint(status: RemoteFeatureEvaluateStatus?): String {
     if (status == null) {
-        return "正在提取本机 16 维特征并请求云端 CVD-16 模型评估（仅供参考，非医疗诊断）…"
+        return "正在整理本机健康特征并请求云端心血管风险评估（仅供参考，非医疗诊断）…"
     }
     val missingHint = missingClinicalInputHint(status.missingFields)
     return when {
@@ -87,7 +87,7 @@ internal fun remoteFeatureConservativeHint(status: RemoteFeatureEvaluateStatus?)
             if (missingHint != null) append("；$missingHint")
         }
         status.confirmedRiskScore == null -> buildString {
-            append("云端 CVD-16 风险结果待确认，暂不展示风险百分比")
+            append("云端心血管风险结果待确认，暂不展示风险百分比")
             if (missingHint != null) append("；$missingHint")
         }
         missingHint != null -> "${status.summary}（$missingHint）"
@@ -211,7 +211,7 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
             missingFields = vector.missingFields,
             factorValues = vector.toAttributionFactorValues(),
             fallbackReason = "guest_mode",
-            summary = "当前为游客浏览模式，登录并完善健康档案后可获取云端 CVD-16 风险评估",
+            summary = "当前为游客本地模式，登录并完善健康档案后可获取云端心血管风险评估",
         )
         return
     }
@@ -254,7 +254,7 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
             summary = result.summary ?: if (result.normalizedIsMock == true) {
                 "云端当前返回模拟评估，未作为真实心血管风险展示。"
             } else {
-                "后端已基于本机 16 维特征完成 CVD-16 风险评估。"
+                "已结合本机健康特征完成云端心血管风险评估（CVD-16）。"
             },
         )
     } else {
@@ -273,7 +273,7 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
             fallbackReason = outcome.failureReason,
             missingFields = vector.missingFields,
             factorValues = vector.toAttributionFactorValues(),
-            summary = "暂时无法完成风险评估，请检查网络和登录状态后重试" +
+            summary = "云端评估服务暂未连接，当前展示本机健康数据" +
                 "（${remoteFeatureErrorReason(outcome.error)}）",
         )
     }
@@ -328,13 +328,13 @@ internal fun RemoteFeatureEvaluateRow(status: androidx.compose.runtime.State<Rem
         ) {
             Icon(
                 Icons.Outlined.SmartToy,
-                "CVD-16 云端心血管风险",
+                "云端心血管风险评估",
                 tint = if (isConfirmed) Mint else Color(0xFFD38B18),
                 modifier = Modifier.size(20.dp),
             )
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text("CVD-16 / RDI-16 心血管风险", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text("心血管风险评估", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             Text(
                 remoteFeatureConservativeHint(current),
                 color = Muted,

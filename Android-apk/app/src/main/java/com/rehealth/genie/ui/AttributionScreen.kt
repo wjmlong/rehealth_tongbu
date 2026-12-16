@@ -26,6 +26,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Button
@@ -90,11 +91,54 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 
+internal sealed interface InsightTopNoticePresentation {
+    data class GuestGuide(
+        val title: String,
+        val description: String,
+        val actionLabel: String,
+    ) : InsightTopNoticePresentation
+
+    data class OfflineSummary(
+        val message: String,
+        val canRetry: Boolean,
+    ) : InsightTopNoticePresentation
+
+    data class Loading(
+        val message: String,
+    ) : InsightTopNoticePresentation
+}
+
+internal fun resolveInsightTopNotice(
+    isGuest: Boolean,
+    evaluation: AttributionRiskEvaluation?,
+    refreshPhase: AttributionRefreshPhase,
+    refreshMessage: String?,
+): InsightTopNoticePresentation? = when {
+    isGuest -> InsightTopNoticePresentation.GuestGuide(
+        title = "登录开启云端深度健康洞察",
+        description = "当前穿戴设备数据与健康指数保存在本机；登录并完善健康档案后，可获取心血管风险评估、影响因素分析与个性化改善建议",
+        actionLabel = "去登录",
+    )
+    evaluation?.reachable == false || refreshPhase == AttributionRefreshPhase.ERROR ->
+        InsightTopNoticePresentation.OfflineSummary(
+            message = "云端评估服务暂未连接，当前展示本机健康数据小结",
+            canRetry = true,
+        )
+    refreshPhase == AttributionRefreshPhase.LOADING ||
+        refreshPhase == AttributionRefreshPhase.REFRESHING ->
+        InsightTopNoticePresentation.Loading(
+            message = refreshMessage ?: "正在同步云端健康洞察数据",
+        )
+    else -> null
+}
+
 @Composable
 fun AttributionScreen(
     ringState: RingUiState,
     evaluation: AttributionRiskEvaluation?,
     onGenerateIntervention: () -> Unit,
+    onGoToLogin: () -> Unit = {},
+    onRefreshEvaluation: () -> Unit = {},
 ) {
     val application = LocalContext.current.applicationContext as ReHealthApplication
     val behaviorOwnerKey = remember(application.sessionStore.userId, application.sessionStore.username) {
@@ -244,10 +288,12 @@ fun AttributionScreen(
         period = selectedPeriod,
         today = LocalDate.now(),
     )
+    val isGuest = !application.sessionStore.isLoggedIn || evaluation?.isGuest == true
 
     AttributionContent(
         state = uiState,
         evaluation = evaluation,
+        isGuest = isGuest,
         rhiImprovement = rhiImprovement,
         rhiError = rhiRefreshError,
         dietEntryState = dietEntryState,
@@ -256,9 +302,11 @@ fun AttributionScreen(
         isInterventionGenerating = ringState.isInterventionGenerating,
         interventionGenerationError = ringState.interventionGenerationError,
         onGenerateIntervention = onGenerateIntervention,
+        onGoToLogin = onGoToLogin,
         onPeriodSelected = { selectedPeriod = it },
         onRetry = {
             historyViewModel.retry()
+            onRefreshEvaluation()
             rhiViewModel.refresh(
                 selectedPeriod.days.toInt(),
                 AttributionDataProvenance.trustedProfile(ringState.patientMvp),
@@ -281,6 +329,7 @@ fun AttributionScreen(
 internal fun AttributionContent(
     state: AttributionUiState,
     evaluation: AttributionRiskEvaluation?,
+    isGuest: Boolean = evaluation?.isGuest == true,
     rhiImprovement: AttributionRhiImprovementUi,
     rhiError: String?,
     dietEntryState: DietEntryUiState,
@@ -289,6 +338,7 @@ internal fun AttributionContent(
     isInterventionGenerating: Boolean,
     interventionGenerationError: String?,
     onGenerateIntervention: () -> Unit,
+    onGoToLogin: () -> Unit = {},
     onPeriodSelected: (AttributionPeriod) -> Unit,
     onRetry: () -> Unit,
     rdiPeriodImpact: RdiPeriodImpact?,
@@ -297,6 +347,13 @@ internal fun AttributionContent(
     onSubmitFeedback: (InsurancePlanBindingDto, String, String, String?) -> Unit,
     onSubmitInstitutionCarePlanFeedback: (InstitutionCarePlanDto, InstitutionCarePlanItemDto, String, String?) -> Unit,
 ) {
+    val isCloudOffline = !isGuest && (evaluation?.reachable == false || state.refreshPhase == AttributionRefreshPhase.ERROR)
+    val topNotice = resolveInsightTopNotice(
+        isGuest = isGuest,
+        evaluation = evaluation,
+        refreshPhase = state.refreshPhase,
+        refreshMessage = state.refreshMessage,
+    )
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(Palette.Page).statusBarsPadding(),
         contentPadding = PaddingValues(Dimensions.ScreenPadding),
@@ -305,31 +362,47 @@ internal fun AttributionContent(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("健康归因", color = Palette.TextPrimary, style = Type.PageTitle)
+                    Text("健康洞察", color = Palette.TextPrimary, style = Type.PageTitle)
                     Text(
-                        "个人改善路径 · 近 ${state.period.selectorLabel}",
+                        "个人健康趋势与影响因素分析 · 近 ${state.period.selectorLabel}",
                         color = Palette.TextSecondary,
                         style = Type.PageSubtitle,
                         modifier = Modifier.padding(top = Dimensions.PageSubtitleTop),
                     )
                 }
                 IconButton(onClick = onRetry) {
-                    Icon(Icons.Outlined.Refresh, "刷新归因数据", tint = Palette.Accent)
+                    Icon(Icons.Outlined.Refresh, "刷新洞察数据", tint = Palette.Accent)
                 }
             }
         }
         item {
             AttributionPeriodSelector(state.period, onPeriodSelected)
         }
-        state.refreshMessage?.let { message ->
+        topNotice?.let { notice ->
             item {
-                AttributionRefreshBanner(
-                    message = message,
-                    loading = state.refreshPhase == AttributionRefreshPhase.LOADING ||
-                        state.refreshPhase == AttributionRefreshPhase.REFRESHING,
-                    canRetry = state.refreshPhase == AttributionRefreshPhase.ERROR,
-                    onRetry = onRetry,
-                )
+                when (notice) {
+                    is InsightTopNoticePresentation.GuestGuide ->
+                        InsightGuestGuideCard(
+                            guide = notice,
+                            onGoToLogin = onGoToLogin,
+                        )
+                    is InsightTopNoticePresentation.OfflineSummary ->
+                        AttributionRefreshBanner(
+                            message = notice.message,
+                            loading = false,
+                            canRetry = notice.canRetry,
+                            softOffline = true,
+                            onRetry = onRetry,
+                        )
+                    is InsightTopNoticePresentation.Loading ->
+                        AttributionRefreshBanner(
+                            message = notice.message,
+                            loading = true,
+                            canRetry = false,
+                            softOffline = false,
+                            onRetry = onRetry,
+                        )
+                }
             }
         }
         item { AttributionSummaryCard(state, evaluation, rhiImprovement, rhiError) }
@@ -349,13 +422,23 @@ internal fun AttributionContent(
             )
         }
         item { AttributionActivityCard(state.activity, behaviorRecords) }
-        item { AttributionFactorsCard(state.factorGroups, factorConfirmed = evaluation?.factorConfirmed == true) }
+        item {
+            AttributionFactorsCard(
+                groups = state.factorGroups,
+                factorConfirmed = evaluation?.factorConfirmed == true,
+                isGuest = isGuest,
+                isCloudOffline = isCloudOffline,
+            )
+        }
         item {
             AttributionPlanCard(
                 interventions = state.interventions,
+                isGuest = isGuest,
+                isCloudOffline = isCloudOffline,
                 isGenerating = isInterventionGenerating,
                 generationError = interventionGenerationError,
                 onGenerate = onGenerateIntervention,
+                onGoToLogin = onGoToLogin,
                 feedbackState = feedbackState,
                 onSubmitFeedback = onSubmitFeedback,
                 onSubmitInstitutionCarePlanFeedback = onSubmitInstitutionCarePlanFeedback,
@@ -373,7 +456,7 @@ internal fun AttributionContent(
                     modifier = Modifier.size(Dimensions.DisclaimerIcon),
                 )
                 Text(
-                    "归因结果仅用于健康管理参考。\n不代表医学诊断，也不能替代医生建议。",
+                    "健康洞察结果仅用于健康管理参考。\n不代表医学诊断，也不能替代医生建议。",
                     color = Palette.TextSecondary,
                     style = Type.Body,
                     modifier = Modifier.weight(1f).padding(start = Dimensions.DisclaimerIconGap),
@@ -418,15 +501,67 @@ private fun AttributionPeriodSelector(
 }
 
 @Composable
+private fun InsightGuestGuideCard(
+    guide: InsightTopNoticePresentation.GuestGuide,
+    onGoToLogin: () -> Unit,
+) {
+    AttributionCard {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Palette.AccentSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = Palette.Accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = Dimensions.FactorContentGap),
+            ) {
+                Text(guide.title, color = Palette.TextPrimary, style = Type.CardTitle)
+                Text(
+                    guide.description,
+                    color = Palette.TextSecondary,
+                    style = Type.Body,
+                    modifier = Modifier.padding(top = Dimensions.SummarySupportingTop),
+                )
+                Button(
+                    onClick = onGoToLogin,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = Dimensions.MessageTop),
+                    shape = RoundedCornerShape(Dimensions.PlanButtonRadius),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Palette.Accent,
+                        contentColor = Palette.OnAccent,
+                    ),
+                ) {
+                    Text(guide.actionLabel, style = Type.ButtonLabel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AttributionRefreshBanner(
     message: String,
     loading: Boolean,
     canRetry: Boolean,
+    softOffline: Boolean = false,
     onRetry: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Dimensions.BannerRadius))
-            .background(if (canRetry) Palette.SurfaceWarning else Palette.AccentSoft)
+            .background(if (canRetry && !softOffline) Palette.SurfaceWarning else Palette.AccentSoft)
             .padding(
                 horizontal = Dimensions.BannerHorizontalPadding,
                 vertical = Dimensions.BannerVerticalPadding,
@@ -462,7 +597,7 @@ internal fun attributionCloudRiskPresentation(
         return AttributionCloudRiskPresentation(
             riskText = "--",
             levelText = "评估中",
-            statusHint = "正在请求云端 CVD-16 心血管风险评估（仅供参考，非医疗诊断）",
+            statusHint = "正在请求云端心血管风险评估（仅供参考，非医疗诊断）",
             confirmed = false,
         )
     }
@@ -470,7 +605,7 @@ internal fun attributionCloudRiskPresentation(
         return AttributionCloudRiskPresentation(
             riskText = "--",
             levelText = "需登录",
-            statusHint = "当前为游客浏览模式，登录并完善健康档案后可获取云端 CVD-16 风险评估",
+            statusHint = "当前为游客本地模式，登录并完善健康档案后可获取云端心血管风险评估",
             confirmed = false,
         )
     }
@@ -483,20 +618,20 @@ internal fun attributionCloudRiskPresentation(
             riskText = String.format(Locale.US, "%.1f%%", validScore * 100.0),
             levelText = evaluation.riskLevel.riskLevelLabel(),
             statusHint = missingHint
-                ?: "已由云端 CVD-16 / RDI-16 模型计算（概率百分比，非医疗诊断）",
+                ?: "已由云端风险模型计算（CVD-16 · 概率百分比，非医疗诊断）",
             confirmed = true,
         )
     } else {
         val hint = when {
             evaluation.isMock == true -> buildString {
-                append("云端当前返回模拟评估，未展示风险百分比")
+                append("云端当前返回模拟评估，暂不展示风险百分比")
                 if (missingHint != null) append("；$missingHint")
             }
             !evaluation.reachable -> buildString {
-                append("云端 CVD-16 服务暂不可用，请检查网络和登录状态后重试")
+                append("云端心血管风险评估暂未连接，联网后将自动更新")
                 if (missingHint != null) append("；$missingHint")
             }
-            else -> missingHint ?: "云端 CVD-16 风险结果待确认，暂不展示风险百分比"
+            else -> missingHint ?: "云端心血管风险结果待确认，暂不展示风险百分比"
         }
         AttributionCloudRiskPresentation(
             riskText = "--",
@@ -518,7 +653,7 @@ private fun AttributionSummaryCard(
     AttributionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("健康改善得分（RHI-100）", color = Palette.TextPrimary, style = Type.CardTitle)
+                Text("综合健康指数", color = Palette.TextPrimary, style = Type.CardTitle)
                 Text(
                     rhiImprovement.improvementText,
                     color = when {
@@ -530,7 +665,7 @@ private fun AttributionSummaryCard(
                     modifier = Modifier.padding(top = Dimensions.SummaryScoreTop),
                 )
                 Text(
-                    "0–100 分 · 分数越高越健康",
+                    "0–100 分 · 分数越高越健康（RHI-100）",
                     color = Palette.TextSecondary,
                     style = Type.Micro,
                 )
@@ -542,7 +677,7 @@ private fun AttributionSummaryCard(
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text("本地 RDI 负荷", color = Palette.TextSecondary, style = Type.Body)
+                Text("日常动态健康分", color = Palette.TextSecondary, style = Type.Body)
                 Text(
                     state.currentRiskText,
                     color = Palette.TextPrimary,
@@ -550,7 +685,7 @@ private fun AttributionSummaryCard(
                     modifier = Modifier.padding(top = Dimensions.PageSubtitleTop),
                 )
                 Text(
-                    "0–100 · 越低短期负荷越低",
+                    "0–100 · 越低短期负荷越低（RDI）",
                     color = Palette.TextSecondary,
                     style = Type.Micro,
                 )
@@ -574,7 +709,7 @@ private fun AttributionSummaryCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "CVD-16 / RDI-16 心血管风险",
+                    "心血管风险评估",
                     color = Palette.TextPrimary,
                     style = Type.Detail,
                     fontWeight = FontWeight.SemiBold,
@@ -607,7 +742,7 @@ private fun AttributionSummaryCard(
                     .clip(RoundedCornerShape(Dimensions.ContentRadius)).background(Palette.SurfaceSubtle),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("RHI-100 动态健康指数趋势正在积累", color = Palette.TextSecondary, style = Type.Body)
+                Text("综合健康指数趋势正在积累", color = Palette.TextSecondary, style = Type.Body)
             }
         }
     }
@@ -623,9 +758,9 @@ private fun AttributionRiskTrendCard(
     AttributionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("本地 RDI 负荷趋势", color = Palette.TextPrimary, style = Type.CardTitle)
+                Text("日常动态健康分趋势", color = Palette.TextPrimary, style = Type.CardTitle)
                 Text(
-                    "0–100 · ${period.selectorLabel}近期可干预负荷（非医疗诊断）",
+                    "0–100 · ${period.selectorLabel}近期可干预负荷推演（RDI，非医疗诊断）",
                     color = Palette.TextSecondary,
                     style = Type.Detail,
                 )
@@ -674,7 +809,7 @@ private fun AttributionRdiTrendContent(
             )
         }
     } else {
-        AttributionCompactMessage("本地 RDI 历史不足 2 个有效日，暂不能绘制负荷变化曲线。")
+        AttributionCompactMessage("日常动态健康分历史不足 2 个有效日，暂不能绘制变化曲线。")
     }
     Column(modifier = Modifier.fillMaxWidth().padding(top = Dimensions.LegendTop)) {
         Row(
@@ -683,7 +818,7 @@ private fun AttributionRdiTrendContent(
         ) {
             AttributionTrendLegend(
                 color = Palette.ForecastActual,
-                label = "已发生的本地 RDI 负荷（0–100）",
+                label = "已发生的日常动态健康分（0–100）",
                 modifier = Modifier.weight(1f),
             )
             AttributionTrendLegend(
@@ -932,7 +1067,7 @@ private fun AttributionActivityCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("今日行为记录", color = Palette.TextPrimary, style = Type.CardTitle)
-                Text("戒指活动与拍照生成的饮食/OCR记录", color = Palette.TextSecondary, style = Type.Detail)
+                Text("穿戴设备活动与拍照生成的饮食/OCR记录", color = Palette.TextSecondary, style = Type.Detail)
             }
             Text(
                 if (activity == null && behaviorRecords.isEmpty()) "待记录" else "已记录",
@@ -946,7 +1081,7 @@ private fun AttributionActivityCard(
             )
         }
         if (activity == null && behaviorRecords.isEmpty()) {
-            AttributionCompactMessage("暂无可展示的真实活动记录；同步 MR11 戒指后自动更新。")
+            AttributionCompactMessage("暂无可展示的真实活动记录；同步穿戴设备后自动更新。")
         } else if (activity != null) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = Dimensions.ActivityContentTop)
@@ -1044,6 +1179,8 @@ private fun AttributionActivityCard(
 private fun AttributionFactorsCard(
     groups: List<AttributionFactorGroupUi>,
     factorConfirmed: Boolean,
+    isGuest: Boolean,
+    isCloudOffline: Boolean,
 ) {
     var expandedFactor by remember { mutableStateOf<String?>(null) }
     val factors = groups.flatMap { it.factors }
@@ -1057,11 +1194,17 @@ private fun AttributionFactorsCard(
     val ranks = factors.mapIndexed { index, factor -> factor.key to index + 1 }.toMap()
     AttributionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("16 项健康因素贡献", color = Palette.TextPrimary, style = Type.CardTitle, modifier = Modifier.weight(1f))
-            Text("Factor16 规则 · 点击查看依据", color = Palette.TextSecondary, style = Type.Detail)
+            Text("关键影响因素分析", color = Palette.TextPrimary, style = Type.CardTitle, modifier = Modifier.weight(1f))
+            Text("16 项因素评估 · 点击查看", color = Palette.TextSecondary, style = Type.Detail)
         }
         if (!factorConfirmed || absoluteContributions.isEmpty()) {
-            AttributionCompactMessage("尚未获取云端 Factor16 规则贡献，贡献分暂不可用；展开可查看输入与保守建议。")
+            AttributionCompactMessage(
+                when {
+                    isGuest -> "登录后可结合健康档案生成影响因素量化分析；展开下方条目可查看当前指标与通用建议。"
+                    isCloudOffline -> "云端影响因素分析暂未连接；展开下方条目可查看当前指标与通用建议。"
+                    else -> "暂未获取完整因素影响量化分；展开下方条目可查看当前指标与通用建议。"
+                },
+            )
         }
         groups.forEach { group ->
             Text(
@@ -1199,9 +1342,12 @@ private fun AttributionFactorRow(
 @Composable
 private fun AttributionPlanCard(
     interventions: List<AttributionInterventionUi>,
+    isGuest: Boolean,
+    isCloudOffline: Boolean,
     isGenerating: Boolean,
     generationError: String?,
     onGenerate: () -> Unit,
+    onGoToLogin: () -> Unit,
     feedbackState: FeedbackUiState,
     onSubmitFeedback: (InsurancePlanBindingDto, String, String, String?) -> Unit,
     onSubmitInstitutionCarePlanFeedback: (InstitutionCarePlanDto, InstitutionCarePlanItemDto, String, String?) -> Unit,
@@ -1226,16 +1372,24 @@ private fun AttributionPlanCard(
                     )
                 }
                 Text(
-                    interventionPlanStateLabel(hasPlan, expanded),
+                    if (isGuest && !hasPlan) "登录后可用" else interventionPlanStateLabel(hasPlan, expanded),
                     color = Palette.Accent,
                     style = Type.PlanState,
                 )
             }
 
-            if (feedbackState.isLoadingCarePlans && feedbackState.institutionCarePlans.isEmpty()) {
+            if (isGuest && !hasPlan) {
+                AttributionCompactMessage("登录后可基于个人健康档案与穿戴趋势生成个性化改善计划。")
+            } else if (feedbackState.isLoadingCarePlans && feedbackState.institutionCarePlans.isEmpty()) {
                 AttributionCompactMessage("正在读取机构制定的当前计划…")
             } else if (!hasPlan) {
-                AttributionCompactMessage("暂无可展示的服务端干预计划；本地启发式建议不会显示为真实计划。")
+                AttributionCompactMessage(
+                    if (isCloudOffline) {
+                        "云端计划服务暂未连接，联网后可查看或生成个性化建议。"
+                    } else {
+                        "暂无可展示的服务端干预计划；本地启发式建议不会显示为真实计划。"
+                    },
+                )
             } else if (expanded) {
                 Column(
                     modifier = Modifier.padding(top = Dimensions.PlanItemsTop),
@@ -1283,13 +1437,15 @@ private fun AttributionPlanCard(
                 }
             }
 
-            generationError?.let { error ->
-                Text(
-                    text = error,
-                    color = Palette.ContributionRisk,
-                    style = Type.Detail,
-                    modifier = Modifier.padding(top = Dimensions.PlanFeedbackTop),
-                )
+            if (!isGuest) {
+                generationError?.let { error ->
+                    Text(
+                        text = error,
+                        color = if (isCloudOffline) Palette.TextSecondary else Palette.ContributionRisk,
+                        style = Type.Detail,
+                        modifier = Modifier.padding(top = Dimensions.PlanFeedbackTop),
+                    )
+                }
             }
 
             feedbackState.message?.let { message ->
@@ -1302,30 +1458,45 @@ private fun AttributionPlanCard(
             }
 
             if (interventions.isEmpty()) {
-                Button(
-                    onClick = onGenerate,
-                    enabled = !isGenerating,
-                    modifier = Modifier.fillMaxWidth().padding(top = Dimensions.PlanButtonTop)
-                        .height(Dimensions.PlanButtonHeight),
-                    shape = RoundedCornerShape(Dimensions.PlanButtonRadius),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Palette.Accent,
-                        contentColor = Palette.OnAccent,
-                    ),
-                ) {
-                    if (isGenerating) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = Palette.OnAccent,
-                            strokeWidth = 2.dp,
-                        )
-                        Text(
-                            "正在生成今日计划",
-                            style = Type.ButtonLabel,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
-                    } else {
-                        Text("生成个性化干预计划", style = Type.ButtonLabel)
+                if (isGuest) {
+                    Button(
+                        onClick = onGoToLogin,
+                        modifier = Modifier.fillMaxWidth().padding(top = Dimensions.PlanButtonTop)
+                            .height(Dimensions.PlanButtonHeight),
+                        shape = RoundedCornerShape(Dimensions.PlanButtonRadius),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Palette.AccentSoft,
+                            contentColor = Palette.Accent,
+                        ),
+                    ) {
+                        Text("去登录开启个性化计划", style = Type.ButtonLabel)
+                    }
+                } else {
+                    Button(
+                        onClick = onGenerate,
+                        enabled = !isGenerating,
+                        modifier = Modifier.fillMaxWidth().padding(top = Dimensions.PlanButtonTop)
+                            .height(Dimensions.PlanButtonHeight),
+                        shape = RoundedCornerShape(Dimensions.PlanButtonRadius),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Palette.Accent,
+                            contentColor = Palette.OnAccent,
+                        ),
+                    ) {
+                        if (isGenerating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = Palette.OnAccent,
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                "正在生成今日计划",
+                                style = Type.ButtonLabel,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        } else {
+                            Text("生成个性化干预计划", style = Type.ButtonLabel)
+                        }
                     }
                 }
             }
@@ -1894,7 +2065,7 @@ private fun activityTypeLabel(type: String): String = when (type.lowercase()) {
     "running", "run" -> "跑步活动"
     "cycling", "cycle" -> "骑行活动"
     "daily" -> "日常活动"
-    else -> type.ifBlank { "戒指活动" }
+    else -> type.ifBlank { "穿戴设备活动" }
 }
 
 private fun formatActivityTime(timestamp: Long): String =

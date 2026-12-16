@@ -81,6 +81,7 @@ import com.rehealth.genie.ring.RingFeatureType
 import com.rehealth.genie.ring.RingUiState
 import com.rehealth.genie.ring.RingViewModel
 import com.rehealth.genie.ring.PeriodAggregate
+import com.rehealth.genie.ring.provider.DEFAULT_MRD_PRODUCT_CODE
 import com.rehealth.genie.ui.components.WatchStatusPill
 import com.rehealth.genie.ui.theme.Canvas
 import com.rehealth.genie.ui.theme.Ink
@@ -736,7 +737,7 @@ private fun DataStatusCard(
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Text(
-            state.message ?: if (state.isSyncing) "正在处理戒指数据" else "",
+            state.message ?: if (state.isSyncing) "正在同步穿戴设备数据" else "",
             color = Ink,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
@@ -756,7 +757,7 @@ private fun DataStatusCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Shield, null, tint = Mint, modifier = Modifier.size(16.dp))
                 Text(
-                    "CVD-16 风险 ${presentation.riskLevelText} · ${presentation.scoreText} · ${presentation.sourceText}",
+                    "心血管风险 ${presentation.riskLevelText} · ${presentation.scoreText} · ${presentation.sourceText}",
                     color = Muted,
                     fontSize = 10.sp,
                     modifier = Modifier.padding(start = 6.dp),
@@ -778,7 +779,7 @@ private fun DataRiskCard(status: RemoteFeatureEvaluateStatus?) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("CVD-16 / RDI-16 心血管风险", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("心血管风险评估", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "${presentation.sourceText} · 仅供健康参考，非医疗诊断",
                     color = Muted,
@@ -848,7 +849,7 @@ private fun HealthScoreCard(
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("RHI-100 健康指数", color = Muted, fontSize = 9.sp)
+                Text("综合健康指数", color = Muted, fontSize = 9.sp)
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(presentation.scoreText, color = Ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
                     if (presentation.scoreText != "--") {
@@ -903,11 +904,11 @@ internal fun dataRiskPresentation(status: RemoteFeatureEvaluateStatus?): DataRis
         scoreText = confirmedScore?.let { String.format(Locale.US, "%.1f%%", it * 100.0) } ?: "--",
         riskLevelText = if (confirmed) status?.riskLevel.riskLevelLabel() else "待评估",
         sourceText = if (confirmed) {
-            "RDI-16 · 风险概率"
+            "云端风险概率（CVD-16）"
         } else if (status?.isMock == true) {
             "结果不可用"
         } else if (status?.reachable == false) {
-            "不可用"
+            "暂未连接"
         } else {
             "评估中"
         },
@@ -922,7 +923,7 @@ internal fun dataRiskPresentation(status: RemoteFeatureEvaluateStatus?): DataRis
                 }
             }
             status != null -> remoteFeatureConservativeHint(status)
-            else -> "正在请求 RDI-16 风险评估"
+            else -> "正在请求云端心血管风险评估"
         },
     )
 }
@@ -944,8 +945,8 @@ internal fun dataHealthIndexPresentation(
             scoreText = "--",
             statusText = "积累中",
             supportingText = error ?: summary?.let {
-                "RHI 有效数据 ${it.validDays}/${it.requiredValidDays} 天"
-            } ?: "正在计算 RHI-100",
+                "有效数据 ${it.validDays}/${it.requiredValidDays} 天（RHI）"
+            } ?: "正在计算综合健康指数",
             sweepAngle = 0f,
         )
     }
@@ -967,7 +968,7 @@ internal fun dataHealthIndexPresentation(
     return DataHealthIndexPresentation(
         scoreText = String.format(Locale.US, "%.1f", score),
         statusText = status,
-        supportingText = "RHI-100 · $periodText$deltaText",
+        supportingText = "$periodText$deltaText（RHI-100）",
         sweepAngle = (score.coerceIn(0.0, 100.0) / 100.0 * 360.0).toFloat(),
     )
 }
@@ -989,7 +990,15 @@ private fun SmartRingOverviewCard(
             .padding(11.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (cloudMode) "云米云端手表" else "睿禾智能戒指", color = Ink, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(
+                state.connectedDevice?.name?.takeIf(String::isNotBlank)
+                    ?: if (cloudMode) "云米云端手表" else "穿戴手表",
+                color = Ink,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
             Box(Modifier.size(16.dp).clip(CircleShape).background(Mint), contentAlignment = Alignment.Center) {
                 Text("✓", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
@@ -1006,17 +1015,17 @@ private fun SmartRingOverviewCard(
             modifier = Modifier.padding(top = 2.dp),
         )
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (cloudMode) {
+            if (cloudMode || state.activeProductCode != DEFAULT_MRD_PRODUCT_CODE) {
                 Icon(
                     Icons.Outlined.Watch,
-                    contentDescription = "云米云端手表",
+                    contentDescription = if (cloudMode) "云米云端手表" else "穿戴手表",
                     tint = Mint,
                     modifier = Modifier.size(56.dp),
                 )
             } else {
                 androidx.compose.foundation.Image(
                     painter = painterResource(R.drawable.smart_ring),
-                    contentDescription = "睿禾智能戒指",
+                    contentDescription = "MRD 智能戒指",
                     modifier = Modifier.fillMaxWidth().height(67.dp),
                     contentScale = ContentScale.Fit,
                 )

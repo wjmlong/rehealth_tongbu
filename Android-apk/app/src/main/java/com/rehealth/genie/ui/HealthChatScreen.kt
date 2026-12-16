@@ -150,10 +150,11 @@ fun HealthChatScreen(
             }
         }
 
-        uiState.errorMessage?.let { error ->
+        (uiState.errorMessage ?: uiState.noticeMessage)?.let { notice ->
+            val isError = uiState.errorMessage != null
             Text(
-                error,
-                color = Color(0xFFD94C4C),
+                notice,
+                color = if (isError) Color(0xFFD94C4C) else Muted,
                 fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().clickable(onClick = chatViewModel::clearError)
                     .padding(horizontal = 18.dp, vertical = 8.dp),

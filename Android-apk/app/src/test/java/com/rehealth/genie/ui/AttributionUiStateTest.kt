@@ -166,7 +166,7 @@ class AttributionUiStateTest {
 
         assertEquals(2.0, improvement.improvementPoints)
         assertEquals("+2.0 分", improvement.improvementText)
-        assertEquals("RHI-100 · 较本周期首个有效日改善 · 最近 7 天", improvement.comparisonText)
+        assertEquals("较本周期首个有效日改善 · 最近 7 天（RHI-100）", improvement.comparisonText)
         assertEquals(2, improvement.selectedHistory.size)
     }
 
@@ -213,7 +213,7 @@ class AttributionUiStateTest {
         )
 
         assertEquals("-6.0 分", improvement.improvementText)
-        assertEquals("RHI-100 · 较本周期首个有效日改善 · 最近 7 天", improvement.comparisonText)
+        assertEquals("较本周期首个有效日改善 · 最近 7 天（RHI-100）", improvement.comparisonText)
     }
 
     @Test
@@ -479,6 +479,71 @@ class AttributionUiStateTest {
         assertEquals("--", mocked.riskText)
         assertTrue(mocked.statusHint.contains("模拟评估"))
         assertTrue(mocked.statusHint.contains("袖带血压"))
+
+        val offline = attributionCloudRiskPresentation(
+            AttributionRiskEvaluation(
+                riskScore = null,
+                riskLevel = null,
+                contributions = emptyMap(),
+                confirmed = false,
+                reachable = false,
+            ),
+        )
+        assertFalse(offline.confirmed)
+        assertEquals("--", offline.riskText)
+        assertEquals("待确认", offline.levelText)
+        assertTrue(offline.statusHint.contains("暂未连接"))
+    }
+
+    @Test
+    fun `insight top notice converges guest guide and offline summary cleanly`() {
+        val guestWithErrors = resolveInsightTopNotice(
+            isGuest = true,
+            evaluation = AttributionRiskEvaluation(
+                riskScore = null,
+                riskLevel = null,
+                contributions = emptyMap(),
+                confirmed = false,
+                reachable = false,
+                isGuest = true,
+            ),
+            refreshPhase = AttributionRefreshPhase.ERROR,
+            refreshMessage = "登录已失效",
+        )
+        val guestGuide = assertIs<InsightTopNoticePresentation.GuestGuide>(guestWithErrors)
+        assertEquals("登录开启云端深度健康洞察", guestGuide.title)
+        assertEquals("去登录", guestGuide.actionLabel)
+
+        val offlineSummary = resolveInsightTopNotice(
+            isGuest = false,
+            evaluation = AttributionRiskEvaluation(
+                riskScore = null,
+                riskLevel = null,
+                contributions = emptyMap(),
+                confirmed = false,
+                reachable = false,
+                isGuest = false,
+            ),
+            refreshPhase = AttributionRefreshPhase.ERROR,
+            refreshMessage = "网络连接失败",
+        )
+        val offline = assertIs<InsightTopNoticePresentation.OfflineSummary>(offlineSummary)
+        assertEquals("云端评估服务暂未连接，当前展示本机健康数据小结", offline.message)
+        assertTrue(offline.canRetry)
+
+        val ready = resolveInsightTopNotice(
+            isGuest = false,
+            evaluation = AttributionRiskEvaluation(
+                riskScore = 0.03,
+                riskLevel = "low",
+                contributions = emptyMap(),
+                confirmed = true,
+                reachable = true,
+            ),
+            refreshPhase = AttributionRefreshPhase.READY,
+            refreshMessage = null,
+        )
+        assertNull(ready)
     }
 
     private fun map(

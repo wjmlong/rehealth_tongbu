@@ -17,10 +17,33 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 
+internal const val GUEST_HOME_ASSISTANT_GUIDE =
+    "当前为游客本地模式，手表连接与体征记录可正常使用；登录后即可开启小禾灵问答与拍照记录"
+internal const val CLOUD_ASSISTANT_OFFLINE_NOTICE =
+    "云端健康助手暂时离线，手表连接、体征测量与本地健康数据均正常可用"
+
 data class HealthChatUiState(
     val isLoading: Boolean = false,
+    val noticeMessage: String? = null,
     val errorMessage: String? = null,
+    val requiresLogin: Boolean = false,
 )
+
+internal fun guestHealthChatState(): HealthChatUiState = HealthChatUiState(
+    noticeMessage = GUEST_HOME_ASSISTANT_GUIDE,
+    requiresLogin = true,
+)
+
+internal fun healthChatSendOutcomeState(result: ApiResult<*>): HealthChatUiState = when (result) {
+    is ApiResult.Success -> HealthChatUiState()
+    is ApiResult.Unauthorized -> HealthChatUiState(errorMessage = result.message, requiresLogin = true)
+    is ApiResult.Forbidden -> HealthChatUiState(errorMessage = result.message)
+    is ApiResult.InvalidRequest -> HealthChatUiState(errorMessage = result.message)
+    is ApiResult.InvalidResponse -> HealthChatUiState(errorMessage = "健康问答响应异常，请稍后重试")
+    is ApiResult.ServiceUnavailable,
+    is ApiResult.NetworkError,
+    -> HealthChatUiState(noticeMessage = CLOUD_ASSISTANT_OFFLINE_NOTICE)
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HealthChatViewModel(
@@ -70,26 +93,22 @@ class HealthChatViewModel(
     fun send(text: String) {
         if (text.isBlank() || mutableUiState.value.isLoading) return
         if (!application.sessionStore.isLoggedIn) {
-            mutableUiState.value = HealthChatUiState(errorMessage = "当前为游客浏览模式，请登录后使用小禾灵健康问答")
+            mutableUiState.value = guestHealthChatState()
             return
         }
         viewModelScope.launch {
             mutableUiState.value = HealthChatUiState(isLoading = true)
             val result = application.healthChatRepository.send(text)
-            mutableUiState.value = when (result) {
-                is ApiResult.Success -> HealthChatUiState()
-                is ApiResult.Unauthorized -> HealthChatUiState(errorMessage = result.message)
-                is ApiResult.Forbidden -> HealthChatUiState(errorMessage = result.message)
-                is ApiResult.InvalidRequest -> HealthChatUiState(errorMessage = result.message)
-                is ApiResult.InvalidResponse -> HealthChatUiState(errorMessage = "健康问答响应异常，请稍后重试")
-                is ApiResult.ServiceUnavailable -> HealthChatUiState(errorMessage = "健康问答暂时不可用，请稍后重试")
-                is ApiResult.NetworkError -> HealthChatUiState(errorMessage = "网络连接失败，问题已保存在本机")
-            }
+            mutableUiState.value = healthChatSendOutcomeState(result)
         }
     }
 
     fun clearError() {
-        mutableUiState.value = mutableUiState.value.copy(errorMessage = null)
+        mutableUiState.value = mutableUiState.value.copy(
+            noticeMessage = null,
+            errorMessage = null,
+            requiresLogin = false,
+        )
     }
 
     fun newConversation() {

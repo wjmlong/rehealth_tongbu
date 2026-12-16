@@ -74,7 +74,7 @@ internal fun attributionFactorEvidence(factor: AttributionFactorUi): Attribution
             recommendation = "有新的家族健康信息时及时补充，必要时与医生讨论筛查时间",
         )
         else -> AttributionFactorEvidence(
-            explanation = "${factor.label}参与本次 Factor16 规则计算，当前值为 $value。",
+            explanation = "${factor.label}参与本次健康风险影响因素分析，当前值为 $value。",
             recommendation = "持续记录可验证数据，并按专业人员建议复查",
         )
     }

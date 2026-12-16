@@ -111,7 +111,7 @@ class StaticHealthInterviewModel : HealthInterviewModel {
                 if ("运动" in content || answer.question.topic == InterviewTopic.ACTIVITY) add("日常活动")
                 if ("血压" in content) add("血压趋势")
             }
-            add("戒指健康数据持续校准")
+            add("穿戴设备健康数据持续校准")
         }.distinct().take(4)
         return HealthBaseline(items, focusAreas)
     }

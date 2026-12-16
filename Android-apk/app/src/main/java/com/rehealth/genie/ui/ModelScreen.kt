@@ -54,8 +54,8 @@ internal fun ModelScreen(
     val step4Complete = state.patientMvp?.interventionPlan?.isNotEmpty() == true
     val riskStatus = canonicalRiskStatus.value
     Page(
-        title = "端侧健康模型",
-        subtitle = "端侧特征整理与云端 CVD-16 风险评估 · 仅供健康参考",
+        title = "健康评估引擎与数据隐私",
+        subtitle = "端侧特征整理与云端心血管风险评估（CVD-16）· 仅供健康参考",
         onBack = onBack,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -88,7 +88,7 @@ internal fun ModelScreen(
                     )
                 }
             }
-            SectionTitle("云端 CVD-16 风险评估状态")
+            SectionTitle("云端心血管风险评估状态（CVD-16）")
             ReHealthCardBlock {
                 RemoteFeatureEvaluateRow(canonicalRiskStatus)
             }
@@ -108,8 +108,8 @@ internal fun ModelScreen(
                 )
                 ModelPipelineRow(
                     "3",
-                    "云端 CVD-16 风险评估",
-                    if (confirmedRisk) "已返回风险百分比（非医疗诊断）" else "待确认或等待补充输入",
+                    "云端心血管风险评估",
+                    if (confirmedRisk) "已返回风险百分比（CVD-16 · 非医疗诊断）" else "待确认或等待补充输入",
                     confirmedRisk,
                 )
                 ModelPipelineRow(

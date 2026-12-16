@@ -46,7 +46,7 @@ class RdiViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                _refreshError.value = "RDI-16 风险指数暂时无法更新，请稍后重试"
+                _refreshError.value = "日常动态健康分暂时无法更新，请稍后重试"
             }
         }
     }

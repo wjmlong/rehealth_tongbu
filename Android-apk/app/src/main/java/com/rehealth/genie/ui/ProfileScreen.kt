@@ -584,7 +584,7 @@ internal fun ProfileScreen(
                     editViewModel.reset()
                     showEditDialog = true
                 }
-                MenuRow(Icons.Outlined.EditNote, "编辑健康与归因指标") {
+                MenuRow(Icons.Outlined.EditNote, "编辑健康与评估指标") {
                     rhiInputViewModel.clearError()
                     showRhiInputDialog = true
                 }
@@ -756,7 +756,7 @@ private fun RhiManualInputDialog(
         titleContentColor = Ink,
         textContentColor = Ink,
         tonalElevation = 0.dp,
-        title = { Text("健康与归因指标", fontWeight = FontWeight.Bold) },
+        title = { Text("健康与评估指标", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -772,7 +772,7 @@ private fun RhiManualInputDialog(
                 RhiManualField(vo2Max, { vo2Max = it }, "最大摄氧量（mL/kg/min）", "范围 5–100", numericOptions)
                 RhiManualField(hba1c, { hba1c = it }, "糖化血红蛋白（%）", "范围 3–20", numericOptions)
                 RhiManualField(egfr, { egfr = it }, "估算肾小球滤过率（mL/min/1.73m²）", "范围 0–250", numericOptions)
-                Text("归因 16 项 · 上臂袖带血压", color = Ink, fontWeight = FontWeight.SemiBold)
+                Text("风险评估 · 上臂袖带血压", color = Ink, fontWeight = FontWeight.SemiBold)
                 RhiManualField(cuffSbp, { cuffSbp = it }, "7日平均收缩压（mmHg）", "范围 70–250", numericOptions)
                 RhiManualField(cuffDbp, { cuffDbp = it }, "7日平均舒张压（mmHg）", "范围 40–150", numericOptions)
                 RhiManualField(cuffDays, { cuffDays = it }, "有效测量天数", "至少 3 天，建议 7 天", numericOptions)
@@ -780,7 +780,7 @@ private fun RhiManualInputDialog(
                     Checkbox(checked = cuffConfirmed, onCheckedChange = { cuffConfirmed = it })
                     Text("确认数据来自经验证的上臂袖带血压计", color = Muted, fontSize = 11.sp)
                 }
-                Text("归因 16 项 · 医院血检", color = Ink, fontWeight = FontWeight.SemiBold)
+                Text("风险评估 · 医院血检", color = Ink, fontWeight = FontWeight.SemiBold)
                 RhiManualField(fastingGlucose, { fastingGlucose = it }, "空腹血糖（mmol/L）", "填写医院报告实测值", numericOptions)
                 RhiManualField(totalCholesterol, { totalCholesterol = it }, "总胆固醇（mmol/L）", "填写医院报告实测值", numericOptions)
                 RhiManualField(ldl, { ldl = it }, "LDL-C（mmol/L）", "填写医院报告实测值", numericOptions)
@@ -935,7 +935,7 @@ private fun ProfileEditDialog(
                     colors = reHealthTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("归因 16 项档案", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("风险评估基础档案", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 BooleanFactorSelector("当前吸烟", smoking) { smoking = it }
                 BooleanFactorSelector("当前饮酒", drinking) { drinking = it }
                 BooleanFactorSelector("糖尿病史", diabetesHistory) { diabetesHistory = it }
