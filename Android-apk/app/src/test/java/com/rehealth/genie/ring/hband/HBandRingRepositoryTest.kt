@@ -770,4 +770,21 @@ private class FakeHBandDao : RingDataDao {
     override suspend fun deleteSleepSessionsBySource(source: String, owner: String) { sleep.removeAll { it.source == source && it.ownerUserId == owner } }
     override suspend fun deleteActivitiesBySource(source: String, owner: String) { activities.removeAll { it.source == source && it.ownerUserId == owner } }
     override suspend fun deleteSignalChunksBySource(source: String, owner: String) = Unit
+    override suspend fun deleteMeasurementsByOwner(ownerUserId: String) { measurements.removeAll { it.ownerUserId == ownerUserId } }
+    override suspend fun deleteSleepSessionsByOwner(ownerUserId: String) { sleep.removeAll { it.ownerUserId == ownerUserId } }
+    override suspend fun deleteActivitiesByOwner(ownerUserId: String) { activities.removeAll { it.ownerUserId == ownerUserId } }
+    override suspend fun deleteSignalChunksByOwner(ownerUserId: String) = Unit
+    override suspend fun deleteMeasurementsByOwnerPrefix(ownerPrefix: String) {
+        val prefix = ownerPrefix.removeSuffix("%")
+        measurements.removeAll { it.ownerUserId?.startsWith(prefix) == true }
+    }
+    override suspend fun deleteSleepSessionsByOwnerPrefix(ownerPrefix: String) {
+        val prefix = ownerPrefix.removeSuffix("%")
+        sleep.removeAll { it.ownerUserId?.startsWith(prefix) == true }
+    }
+    override suspend fun deleteActivitiesByOwnerPrefix(ownerPrefix: String) {
+        val prefix = ownerPrefix.removeSuffix("%")
+        activities.removeAll { it.ownerUserId?.startsWith(prefix) == true }
+    }
+    override suspend fun deleteSignalChunksByOwnerPrefix(ownerPrefix: String) = Unit
 }

@@ -1084,6 +1084,16 @@ class RingViewModel internal constructor(
         mutableUiState.update(RingUiState::clearedForPatientSession)
     }
 
+    fun onLocalHealthDataCleared() {
+        mutableUiState.update {
+            it.copy(
+                lastSyncAt = null,
+                cloudSnapshotId = null,
+                message = "已清空本机健康数据",
+            )
+        }
+    }
+
     fun measure(type: RingMetricType) {
         viewModelScope.launch {
             Log.i(TAG, "measure clicked type=$type")

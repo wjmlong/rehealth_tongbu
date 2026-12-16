@@ -248,6 +248,46 @@ interface RingDataDao {
     @Query("DELETE FROM ring_signal_chunks WHERE source = :source AND owner_user_id = :owner")
     suspend fun deleteSignalChunksBySource(source: String, owner: String)
 
+    @Query("DELETE FROM ring_measurements WHERE owner_user_id = :ownerUserId")
+    suspend fun deleteMeasurementsByOwner(ownerUserId: String)
+
+    @Query("DELETE FROM ring_sleep_sessions WHERE owner_user_id = :ownerUserId")
+    suspend fun deleteSleepSessionsByOwner(ownerUserId: String)
+
+    @Query("DELETE FROM ring_activities WHERE owner_user_id = :ownerUserId")
+    suspend fun deleteActivitiesByOwner(ownerUserId: String)
+
+    @Query("DELETE FROM ring_signal_chunks WHERE owner_user_id = :ownerUserId")
+    suspend fun deleteSignalChunksByOwner(ownerUserId: String)
+
+    @Transaction
+    suspend fun deleteAllForOwner(ownerUserId: String) {
+        deleteMeasurementsByOwner(ownerUserId)
+        deleteSleepSessionsByOwner(ownerUserId)
+        deleteActivitiesByOwner(ownerUserId)
+        deleteSignalChunksByOwner(ownerUserId)
+    }
+
+    @Query("DELETE FROM ring_measurements WHERE owner_user_id LIKE :ownerPrefix")
+    suspend fun deleteMeasurementsByOwnerPrefix(ownerPrefix: String)
+
+    @Query("DELETE FROM ring_sleep_sessions WHERE owner_user_id LIKE :ownerPrefix")
+    suspend fun deleteSleepSessionsByOwnerPrefix(ownerPrefix: String)
+
+    @Query("DELETE FROM ring_activities WHERE owner_user_id LIKE :ownerPrefix")
+    suspend fun deleteActivitiesByOwnerPrefix(ownerPrefix: String)
+
+    @Query("DELETE FROM ring_signal_chunks WHERE owner_user_id LIKE :ownerPrefix")
+    suspend fun deleteSignalChunksByOwnerPrefix(ownerPrefix: String)
+
+    @Transaction
+    suspend fun deleteAllByOwnerPrefix(ownerPrefix: String) {
+        deleteMeasurementsByOwnerPrefix(ownerPrefix)
+        deleteSleepSessionsByOwnerPrefix(ownerPrefix)
+        deleteActivitiesByOwnerPrefix(ownerPrefix)
+        deleteSignalChunksByOwnerPrefix(ownerPrefix)
+    }
+
     @Transaction
     suspend fun replaceSourceData(source: String, owner: String, batch: RingDataBatch) {
         deleteMeasurementsBySource(source, owner)

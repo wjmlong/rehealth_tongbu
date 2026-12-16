@@ -1,8 +1,14 @@
 package com.rehealth.genie.ui
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,9 +17,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,21 +33,27 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
@@ -49,18 +64,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.rehealth.genie.BuildConfig
+import com.rehealth.genie.R
 import com.rehealth.genie.ReHealthApplication
+import com.rehealth.genie.data.HealthExportShareOutcome
+import com.rehealth.genie.data.clearLocalOwnerHealthData
+import com.rehealth.genie.data.exportAndShareLocalHealthData
 import com.rehealth.genie.data.profileAvatarStorageKey
 import com.rehealth.genie.network.PatientProfilePayload
 import com.rehealth.genie.network.dto.HealthInterviewSubmitRequestDto
 import com.rehealth.genie.ring.RingMetricType
 import com.rehealth.genie.ring.RingUiState
+import com.rehealth.genie.ring.inWearablePreview
 import com.rehealth.genie.ui.theme.Ink
 import com.rehealth.genie.ui.theme.Line
 import com.rehealth.genie.ui.theme.Mint
@@ -81,6 +103,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal fun healthArchiveRows(
     profile: PatientProfilePayload?,
@@ -116,6 +141,42 @@ private fun Boolean?.toArchiveBoolean(): String = when (this) {
 internal const val PROFILE_MODEL_PRIVACY_TITLE = "健康评估引擎与数据隐私"
 internal const val PROFILE_MODEL_PRIVACY_SUBTITLE = "端云特征处理流程与数据存储状态"
 
+internal fun shouldExpandInsuranceSectionByDefault(
+    isLoggedIn: Boolean,
+    hasServiceContact: Boolean,
+    activePlanCount: Int,
+    bindablePolicyCount: Int,
+): Boolean = isLoggedIn && (hasServiceContact || activePlanCount > 0 || bindablePolicyCount > 0)
+
+internal fun insuranceCollapsedSubtitle(isLoggedIn: Boolean): String =
+    if (isLoggedIn) {
+        "如有保险机构邀请码或保单权益，点击展开关联"
+    } else {
+        "登录后可扫码关联机构服务专员或保单计划"
+    }
+
+internal fun buildAppNotificationSettingsIntents(packageName: String): List<Intent> = listOf(
+    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    },
+    Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", packageName, null),
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+)
+
+internal fun openAppNotificationSettings(context: Context): Boolean {
+    for (intent in buildAppNotificationSettingsIntents(context.packageName)) {
+        val launched = runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (launched) return true
+    }
+    return false
+}
+
 @Composable
 internal fun ProfileScreen(
     state: RingUiState,
@@ -127,11 +188,14 @@ internal fun ProfileScreen(
     onProfileUpdated: () -> Unit = {},
     onRefreshProfile: () -> Unit = {},
     onHealthMetricsUpdated: () -> Unit = {},
+    onLocalHealthDataCleared: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val app = context.applicationContext as? ReHealthApplication
+    val coroutineScope = rememberCoroutineScope()
     val profile = AttributionDataProvenance.trustedProfile(state.patientMvp)
     val latestInterview = state.patientMvp?.latestHealthInterview
-    val session = (context.applicationContext as? ReHealthApplication)?.sessionStore
+    val session = app?.sessionStore
     val isLoggedIn = session?.isLoggedIn == true
     val avatarIdentity = session?.userId?.takeIf(String::isNotBlank)
         ?: session?.username?.takeIf(String::isNotBlank)
@@ -144,6 +208,12 @@ internal fun ProfileScreen(
     var showRhiInputDialog by remember(avatarStorageKey) { mutableStateOf(false) }
     var showScanLinkDialog by remember(avatarStorageKey) { mutableStateOf(false) }
     var showScanner by remember(avatarStorageKey) { mutableStateOf(false) }
+    var showDeleteLocalDataDialog by remember(avatarStorageKey) { mutableStateOf(false) }
+    var isDeletingLocalData by remember(avatarStorageKey) { mutableStateOf(false) }
+    var isExportingLocalData by remember(avatarStorageKey) { mutableStateOf(false) }
+    var showAboutDialog by remember(avatarStorageKey) { mutableStateOf(false) }
+    var openLegalDocument by remember(avatarStorageKey) { mutableStateOf<AuthLegalDocument?>(null) }
+    var insuranceSectionManualExpand by remember(avatarStorageKey) { mutableStateOf<Boolean?>(null) }
     val avatarViewModel: ProfileAvatarViewModel = viewModel(
         key = scopedViewModelKey("profile-avatar", avatarStorageKey),
         factory = remember(context, avatarIdentity) {
@@ -313,205 +383,285 @@ internal fun ProfileScreen(
                     )
                 }
             }
-            ReHealthCardBlock {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("我的服务专员", color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    if (serviceContactState.loading) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Mint, strokeWidth = 2.dp)
-                    } else {
-                        IconButton(
-                            onClick = { serviceContactViewModel.loadForCurrentUser(force = true) },
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(Icons.Outlined.Refresh, "刷新服务专员", tint = Muted, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-                if (!isLoggedIn) {
-                    Text(
-                        "登录后可查看或扫码关联专属服务专员",
-                        color = Muted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    Text(
-                        "服务关系由保险机构管理，如需变更负责人请联系您的保险服务人员",
-                        color = Muted,
-                        fontSize = 9.sp,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                    Text(
-                        "去登录关联服务专员",
-                        color = Mint,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+            val boundPolicyNos = planBindingState.bindings.map { it.policyNo }.toSet()
+            val unboundCandidates = planBindingState.candidates.filterNot { it.policyNo in boundPolicyNos }
+            val expandInsuranceByDefault = shouldExpandInsuranceSectionByDefault(
+                isLoggedIn = isLoggedIn,
+                hasServiceContact = serviceContactState.contact != null,
+                activePlanCount = planBindingState.bindings.size,
+                bindablePolicyCount = unboundCandidates.size,
+            )
+            val showExpandedInsuranceSection = insuranceSectionManualExpand ?: expandInsuranceByDefault
+            if (!showExpandedInsuranceSection) {
+                ReHealthCardBlock {
+                    Row(
                         modifier = Modifier
-                            .padding(top = 10.dp)
-                            .clickable(onClick = onGoToLogin),
-                    )
-                } else {
-                    val contact = serviceContactState.contact
-                    if (contact == null) {
-                        Text(
-                            when {
-                                serviceContactState.loading -> "正在获取服务关系…"
-                                serviceContactState.errorMessage != null -> serviceContactState.errorMessage!!
-                                else -> "暂无专属服务专员"
-                            },
-                            color = if (serviceContactState.errorMessage != null && !serviceContactState.loading) {
-                                Color(0xFFD94C4C)
-                            } else {
-                                Muted
-                            },
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    } else {
-                        StatusRow("服务专员", contact.employeeName ?: "未命名员工")
-                        StatusRow("所属项目", contact.projectName ?: "默认服务项目")
-                        StatusRow(
-                            "服务角色",
-                            when (contact.roleType) {
-                                "PRIMARY" -> "主负责人"
-                                "BACKUP" -> "协作者"
-                                "TEMPORARY" -> "临时代理"
-                                "SUPERVISOR" -> "主管"
-                                else -> contact.roleType ?: "—"
-                            },
-                        )
-                        contact.startTime?.let { StatusRow("开始服务", it.take(10)) }
-                    }
-                    Text(
-                        "服务关系由保险机构管理，如需变更负责人请联系您的保险服务人员",
-                        color = Muted,
-                        fontSize = 9.sp,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                    Text(
-                        if (contact == null) "扫码关联服务专员" else "扫码更换服务专员",
-                        color = Mint,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .padding(top = 10.dp)
-                            .clickable { showScanLinkDialog = true },
-                    )
-                }
-            }
-            ReHealthCardBlock {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("保险计划", color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    if (planBindingState.loading || planBindingState.binding) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Mint, strokeWidth = 2.dp)
-                    } else {
-                        IconButton(
-                            onClick = { planBindingViewModel.refresh() },
-                            modifier = Modifier.size(28.dp),
+                            .fillMaxWidth()
+                            .clickable { insuranceSectionManualExpand = true },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(MintSoft),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Outlined.Refresh, "刷新保险计划", tint = Muted, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = Icons.Outlined.VerifiedUser,
+                                contentDescription = null,
+                                tint = Mint,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
-                    }
-                }
-                if (planBindingState.bindings.isNotEmpty()) {
-                    Text("已加入的机构计划", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
-                    planBindingState.bindings.forEach { binding ->
                         Column(
-                            Modifier.fillMaxWidth()
-                                .padding(top = 8.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MintSoft.copy(alpha = 0.35f))
-                                .border(1.dp, Line, RoundedCornerShape(10.dp))
-                                .padding(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 12.dp, end = 8.dp),
                         ) {
                             Text(
-                                binding.planName ?: binding.planId.takeUnless { it == "NONE" } ?: "健康管理授权",
+                                text = "机构健康计划与专属专员",
                                 color = Ink,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                "保单 ${binding.policyNo.takeIf { it.isNotBlank() } ?: "—"}",
+                                text = insuranceCollapsedSubtitle(isLoggedIn),
                                 color = Muted,
                                 fontSize = 11.sp,
-                                modifier = Modifier.padding(top = 3.dp),
-                            )
-                            Text(
-                                if (binding.status == "ACTIVE") "生效中" else binding.status,
-                                color = Mint,
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(top = 3.dp),
+                                modifier = Modifier.padding(top = 2.dp),
                             )
                         }
+                        Icon(
+                            imageVector = Icons.Outlined.ExpandMore,
+                            contentDescription = "展开机构健康计划与专属专员",
+                            tint = Muted,
+                        )
                     }
                 }
-                val boundPolicyNos = planBindingState.bindings.map { it.policyNo }.toSet()
-                val unboundCandidates = planBindingState.candidates.filterNot { it.policyNo in boundPolicyNos }
-                if (unboundCandidates.isEmpty() && planBindingState.bindings.isEmpty() && !planBindingState.loading) {
-                    Text(
-                        planBindingState.message ?: "未发现可绑定的保单",
-                        color = if (planBindingState.isError) Color(0xFFD94C4C) else Muted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                } else if (unboundCandidates.isNotEmpty()) {
-                    Text(
-                        if (planBindingState.bindings.isNotEmpty()) "还可加入的机构保单" else "检测到可绑定的保单",
-                        color = Muted,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(top = 10.dp),
-                    )
-                    unboundCandidates.forEach { candidate ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(top = 8.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MintSoft.copy(alpha = 0.35f))
-                                .border(1.dp, Line, RoundedCornerShape(10.dp))
-                                .padding(12.dp),
-                        ) {
-                            Column(Modifier.weight(1f)) {
+            } else {
+                if (!expandInsuranceByDefault) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { insuranceSectionManualExpand = false }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "机构健康计划与专属专员",
+                            color = Muted,
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("收起", color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        Icon(
+                            imageVector = Icons.Outlined.ExpandLess,
+                            contentDescription = "收起机构健康计划与专属专员",
+                            tint = Mint,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                ReHealthCardBlock {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("我的服务专员", color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        if (serviceContactState.loading) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Mint, strokeWidth = 2.dp)
+                        } else {
+                            IconButton(
+                                onClick = { serviceContactViewModel.loadForCurrentUser(force = true) },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(Icons.Outlined.Refresh, "刷新服务专员", tint = Muted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                    if (!isLoggedIn) {
+                        Text(
+                            "登录后可查看或扫码关联专属服务专员",
+                            color = Muted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        Text(
+                            "服务关系由保险机构管理，如需变更负责人请联系您的保险服务人员",
+                            color = Muted,
+                            fontSize = 9.sp,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                        Text(
+                            "去登录关联服务专员",
+                            color = Mint,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .padding(top = 10.dp)
+                                .clickable(onClick = onGoToLogin),
+                        )
+                    } else {
+                        val contact = serviceContactState.contact
+                        if (contact == null) {
+                            Text(
+                                when {
+                                    serviceContactState.loading -> "正在获取服务关系…"
+                                    serviceContactState.errorMessage != null -> serviceContactState.errorMessage!!
+                                    else -> "暂无专属服务专员"
+                                },
+                                color = if (serviceContactState.errorMessage != null && !serviceContactState.loading) {
+                                    Color(0xFFD94C4C)
+                                } else {
+                                    Muted
+                                },
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        } else {
+                            StatusRow("服务专员", contact.employeeName ?: "未命名员工")
+                            StatusRow("所属项目", contact.projectName ?: "默认服务项目")
+                            StatusRow(
+                                "服务角色",
+                                when (contact.roleType) {
+                                    "PRIMARY" -> "主负责人"
+                                    "BACKUP" -> "协作者"
+                                    "TEMPORARY" -> "临时代理"
+                                    "SUPERVISOR" -> "主管"
+                                    else -> contact.roleType ?: "—"
+                                },
+                            )
+                            contact.startTime?.let { StatusRow("开始服务", it.take(10)) }
+                        }
+                        Text(
+                            "服务关系由保险机构管理，如需变更负责人请联系您的保险服务人员",
+                            color = Muted,
+                            fontSize = 9.sp,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                        Text(
+                            if (contact == null) "扫码关联服务专员" else "扫码更换服务专员",
+                            color = Mint,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .padding(top = 10.dp)
+                                .clickable { showScanLinkDialog = true },
+                        )
+                    }
+                }
+                ReHealthCardBlock {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("保险计划", color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        if (planBindingState.loading || planBindingState.binding) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Mint, strokeWidth = 2.dp)
+                        } else {
+                            IconButton(
+                                onClick = { planBindingViewModel.refresh() },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(Icons.Outlined.Refresh, "刷新保险计划", tint = Muted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                    if (planBindingState.bindings.isNotEmpty()) {
+                        Text("已加入的机构计划", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                        planBindingState.bindings.forEach { binding ->
+                            Column(
+                                Modifier.fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MintSoft.copy(alpha = 0.35f))
+                                    .border(1.dp, Line, RoundedCornerShape(10.dp))
+                                    .padding(12.dp),
+                            ) {
                                 Text(
-                                    candidate.planName ?: candidate.productName ?: "健康保险",
+                                    binding.planName ?: binding.planId.takeUnless { it == "NONE" } ?: "健康管理授权",
                                     color = Ink,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    "保单 ${candidate.policyNoMasked}" +
-                                        (if (candidate.hasPlan) " · 含健康计划" else " · 仅授权，暂无健康计划"),
+                                    "保单 ${binding.policyNo.takeIf { it.isNotBlank() } ?: "—"}",
                                     color = Muted,
                                     fontSize = 11.sp,
                                     modifier = Modifier.padding(top = 3.dp),
                                 )
-                            }
-                            Button(
-                                onClick = { planBindingViewModel.bindSelected(candidate) },
-                                enabled = planBindingState.agreed && !planBindingState.binding,
-                            ) {
-                                Text("加入", fontSize = 12.sp)
+                                Text(
+                                    if (binding.status == "ACTIVE") "生效中" else binding.status,
+                                    color = Mint,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(top = 3.dp),
+                                )
                             }
                         }
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    ) {
-                        Checkbox(
-                            checked = planBindingState.agreed,
-                            onCheckedChange = planBindingViewModel::setAgreed,
-                        )
-                        Text("我已阅读并同意《健康数据授权协议》", color = Muted, fontSize = 11.sp)
-                    }
-                }
-                if (unboundCandidates.isNotEmpty() || planBindingState.bindings.isNotEmpty()) {
-                    planBindingState.message?.let { message ->
+                    if (unboundCandidates.isEmpty() && planBindingState.bindings.isEmpty() && !planBindingState.loading) {
                         Text(
-                            message,
-                            color = if (planBindingState.isError) Color(0xFFD94C4C) else Mint,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 6.dp),
+                            planBindingState.message ?: "未发现可绑定的保单",
+                            color = if (planBindingState.isError) Color(0xFFD94C4C) else Muted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 8.dp),
                         )
+                    } else if (unboundCandidates.isNotEmpty()) {
+                        Text(
+                            if (planBindingState.bindings.isNotEmpty()) "还可加入的机构保单" else "检测到可绑定的保单",
+                            color = Muted,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
+                        unboundCandidates.forEach { candidate ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MintSoft.copy(alpha = 0.35f))
+                                    .border(1.dp, Line, RoundedCornerShape(10.dp))
+                                    .padding(12.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        candidate.planName ?: candidate.productName ?: "健康保险",
+                                        color = Ink,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        "保单 ${candidate.policyNoMasked}" +
+                                            (if (candidate.hasPlan) " · 含健康计划" else " · 仅授权，暂无健康计划"),
+                                        color = Muted,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 3.dp),
+                                    )
+                                }
+                                Button(
+                                    onClick = { planBindingViewModel.bindSelected(candidate) },
+                                    enabled = planBindingState.agreed && !planBindingState.binding,
+                                ) {
+                                    Text("加入", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        ) {
+                            Checkbox(
+                                checked = planBindingState.agreed,
+                                onCheckedChange = planBindingViewModel::setAgreed,
+                            )
+                            Text("我已阅读并同意《健康数据授权协议》", color = Muted, fontSize = 11.sp)
+                        }
+                    }
+                    if (unboundCandidates.isNotEmpty() || planBindingState.bindings.isNotEmpty()) {
+                        planBindingState.message?.let { message ->
+                            Text(
+                                message,
+                                color = if (planBindingState.isError) Color(0xFFD94C4C) else Mint,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -596,11 +746,77 @@ internal fun ProfileScreen(
                     subtitle = PROFILE_MODEL_PRIVACY_SUBTITLE,
                     onClick = onOpenModelScreen,
                 )
-                MenuRow(Icons.Outlined.Lock, "隐私中心")
-                MenuRow(Icons.Outlined.Download, "数据导出")
-                MenuRow(Icons.Outlined.DeleteOutline, "数据删除")
-                MenuRow(Icons.Outlined.NotificationsNone, "通知设置")
-                MenuRow(Icons.Outlined.Settings, "关于睿禾精灵")
+                MenuRow(
+                    icon = Icons.Outlined.Download,
+                    label = "数据导出",
+                    subtitle = if (isExportingLocalData) {
+                        "正在生成本机健康数据 JSON…"
+                    } else {
+                        "导出当前账号本机穿戴、睡眠与饮食记录"
+                    },
+                ) {
+                    if (isExportingLocalData || app == null) return@MenuRow
+                    isExportingLocalData = true
+                    coroutineScope.launch {
+                        val outcome = runCatching {
+                            exportAndShareLocalHealthData(
+                                context = context,
+                                database = app.database,
+                                isLoggedIn = isLoggedIn,
+                                userId = session?.userId,
+                                connectedDeviceAddress = state.connectedDevice?.address,
+                                allowPreview = app.inWearablePreview(),
+                            )
+                        }
+                        isExportingLocalData = false
+                        outcome.onSuccess { result ->
+                            when (result) {
+                                is HealthExportShareOutcome.Empty -> {
+                                    Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                                }
+                                is HealthExportShareOutcome.Ready -> {
+                                    runCatching { context.startActivity(result.chooserIntent) }
+                                        .onFailure {
+                                            Toast.makeText(
+                                                context,
+                                                "未找到可用的系统分享或文件保存应用",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                }
+                            }
+                        }.onFailure {
+                            Toast.makeText(context, "本机健康数据导出失败，请稍后重试", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                MenuRow(
+                    icon = Icons.Outlined.DeleteOutline,
+                    label = "数据删除",
+                    subtitle = "清空当前账号或游客保存在本机的健康记录与会话",
+                ) {
+                    showDeleteLocalDataDialog = true
+                }
+                MenuRow(
+                    icon = Icons.Outlined.NotificationsNone,
+                    label = "通知设置",
+                    subtitle = "前往系统设置管理睿禾精灵通知权限",
+                ) {
+                    if (!openAppNotificationSettings(context)) {
+                        Toast.makeText(
+                            context,
+                            "无法打开系统通知设置，请在系统设置中手动管理",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+                MenuRow(
+                    icon = Icons.Outlined.Info,
+                    label = "关于睿禾精灵",
+                    subtitle = "版本 v${BuildConfig.VERSION_NAME} · 协议与医疗免责声明",
+                ) {
+                    showAboutDialog = true
+                }
                 MenuRow(Icons.Outlined.Timeline, "重新体验首次使用流程", onClick = onRestartOnboarding)
                 if (isLoggedIn) {
                     MenuRow(Icons.Outlined.ExitToApp, "退出登录") { showLogoutDialog = true }
@@ -716,6 +932,187 @@ internal fun ProfileScreen(
             },
         )
     }
+    if (showDeleteLocalDataDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingLocalData) showDeleteLocalDataDialog = false },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = Color.White,
+            titleContentColor = Ink,
+            textContentColor = Ink,
+            title = { Text("确认清空本机健康数据", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "将清空当前账号/游客保存在本机的穿戴测量、睡眠、步数及小禾灵本机会话记录，此操作不可撤销。",
+                    color = Ink,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isDeletingLocalData,
+                    onClick = {
+                        if (app == null) {
+                            showDeleteLocalDataDialog = false
+                            return@TextButton
+                        }
+                        isDeletingLocalData = true
+                        coroutineScope.launch {
+                            val result = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    clearLocalOwnerHealthData(
+                                        ringDataDao = app.database.ringDataDao(),
+                                        healthChatDao = app.database.healthChatDao(),
+                                        isLoggedIn = isLoggedIn,
+                                        userId = session?.userId,
+                                    )
+                                }
+                            }
+                            isDeletingLocalData = false
+                            showDeleteLocalDataDialog = false
+                            result.onSuccess {
+                                onLocalHealthDataCleared()
+                                Toast.makeText(context, "已清空本机健康数据", Toast.LENGTH_SHORT).show()
+                            }.onFailure {
+                                Toast.makeText(context, "本机数据清理失败，请稍后重试", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                ) {
+                    if (isDeletingLocalData) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color(0xFFD94C4C), strokeWidth = 2.dp)
+                    } else {
+                        Text("确认清空", color = Color(0xFFD94C4C), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeletingLocalData,
+                    onClick = { showDeleteLocalDataDialog = false },
+                ) { Text("取消") }
+            },
+        )
+    }
+    if (showAboutDialog) {
+        AboutReHealthDialog(
+            versionName = BuildConfig.VERSION_NAME,
+            onOpenUserAgreement = { openLegalDocument = AuthLegalDocument.UserAgreement },
+            onOpenPrivacyPolicy = { openLegalDocument = AuthLegalDocument.PrivacyPolicy },
+            onDismiss = { showAboutDialog = false },
+        )
+    }
+    AuthLegalDocumentDialog(
+        document = openLegalDocument,
+        brandGreen = Mint,
+        onDismiss = { openLegalDocument = null },
+    )
+}
+
+@Composable
+private fun AboutReHealthDialog(
+    versionName: String,
+    onOpenUserAgreement: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = Color.White,
+        titleContentColor = Ink,
+        textContentColor = Ink,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MintSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.xiaohelin),
+                        contentDescription = "小禾灵",
+                        modifier = Modifier.size(38.dp),
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text("睿禾精灵", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "ReHealth AI · v$versionName",
+                        color = Mint,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "睿禾精灵是面向可穿戴设备的本地优先智能健康管理伙伴，为你记录日常心率、血氧、血压、睡眠与步数趋势，并提供生活方式与健康管理参考。",
+                    color = Ink,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MintSoft.copy(alpha = 0.55f))
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Shield,
+                        contentDescription = null,
+                        tint = Mint,
+                        modifier = Modifier.size(16.dp).padding(top = 2.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "非医疗诊断声明：本应用展示的体征数据、健康指数、风险评估及 AI 建议仅供日常健康管理参考，不构成医疗诊断、处方或治疗依据，也不能替代执业医师的临床诊疗。如出现胸痛、呼吸困难或持续不适，请及时就医。",
+                        color = Muted,
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenUserAgreement,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Line),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Mint),
+                    ) {
+                        Text("《用户协议》", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenPrivacyPolicy,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Line),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Mint),
+                    ) {
+                        Text("《隐私政策》", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭", color = Mint, fontWeight = FontWeight.SemiBold)
+            }
+        },
+    )
 }
 
 @Composable

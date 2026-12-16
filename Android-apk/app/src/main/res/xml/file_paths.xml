@@ -3,4 +3,7 @@
     <cache-path
         name="behavior_photos"
         path="behavior-photos/" />
+    <cache-path
+        name="health_exports"
+        path="exports/" />
 </paths>

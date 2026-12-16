@@ -220,6 +220,14 @@ fun HealthInterviewFlow(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+            TextButton(onClick = onComplete) {
+                Text(
+                    "稍后填写",
+                    color = Mint,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
         LinearProgressIndicator(
             progress = { answers.size.toFloat() / model.questions.size },

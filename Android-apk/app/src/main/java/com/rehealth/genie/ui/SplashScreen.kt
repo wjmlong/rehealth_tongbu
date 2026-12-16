@@ -1,6 +1,8 @@
 package com.rehealth.genie.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +19,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -32,11 +39,25 @@ import com.rehealth.genie.ui.theme.Mint
 import com.rehealth.genie.ui.theme.Muted
 import kotlinx.coroutines.delay
 
+internal const val SPLASH_DURATION_MILLIS = 1_200L
+internal const val SPLASH_PRIVACY_SUBTITLE = "本地优先保存 · 敏感凭证加密保护"
+
 @Composable
 internal fun SplashScreen(onStart: () -> Unit) {
+    var started by remember { mutableStateOf(false) }
+    val latestOnStart by rememberUpdatedState(onStart)
+    val interactionSource = remember { MutableInteractionSource() }
+
+    fun triggerStart() {
+        if (!started) {
+            started = true
+            latestOnStart()
+        }
+    }
+
     LaunchedEffect(Unit) {
-        delay(3_000)
-        onStart()
+        delay(SPLASH_DURATION_MILLIS)
+        triggerStart()
     }
 
     Box(
@@ -46,6 +67,11 @@ internal fun SplashScreen(onStart: () -> Unit) {
                 Brush.verticalGradient(
                     listOf(Color(0xFFF8FDFB), Color(0xFFDCF8F2), Color(0xFFBEEFEA)),
                 ),
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = ::triggerStart,
             )
             .statusBarsPadding()
             .padding(24.dp),
@@ -70,7 +96,12 @@ internal fun SplashScreen(onStart: () -> Unit) {
                 Spacer(Modifier.width(7.dp))
                 Text("健康数据默认保存在本机", color = Ink, fontSize = 13.sp)
             }
-            Text("原始健康数据不会自动上传", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            Text(
+                SPLASH_PRIVACY_SUBTITLE,
+                color = Muted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 6.dp),
+            )
             Spacer(Modifier.height(38.dp))
         }
     }

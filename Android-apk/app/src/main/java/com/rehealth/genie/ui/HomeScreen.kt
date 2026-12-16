@@ -302,6 +302,24 @@ internal fun HomeScreen(
     val behaviorState by behaviorViewModel.state.collectAsState()
 
     val today = currentLocalDay()
+    val briefingStore = remember(context) { HomeDailyBriefingStore(context) }
+    var checkedGoalIds by remember(chatOwnerKey, today) {
+        mutableStateOf(briefingStore.loadCheckedGoalIds(chatOwnerKey, today))
+    }
+    val dailyBriefing = remember(
+        ringState.measurements,
+        ringState.sleep,
+        ringState.activity,
+        ringState.todayActivitySteps,
+        today,
+        checkedGoalIds,
+    ) {
+        buildHomeDailyBriefing(
+            state = ringState,
+            today = today,
+            checkedGoalIds = checkedGoalIds,
+        )
+    }
     LaunchedEffect(chatOwnerKey, today) {
         behaviorViewModel.refreshToday()
     }
@@ -483,6 +501,19 @@ internal fun HomeScreen(
                     onSyncDevice = onSyncDevice,
                     onNavigateToData = onNavigateToData,
                     onOpenMetricDetail = onOpenMetricDetail,
+                )
+            }
+            item(key = "daily-briefing") {
+                HomeDailyBriefingCard(
+                    briefing = dailyBriefing,
+                    onToggleGoal = { goal ->
+                        if (!goal.isAutoCompleted) {
+                            checkedGoalIds = briefingStore.toggleGoal(chatOwnerKey, today, goal.id)
+                        }
+                    },
+                    onDiscussWithAssistant = {
+                        askAi(dailyBriefing.chatPrompt)
+                    },
                 )
             }
             if (behaviorState.hasVisibleCard(today)) {

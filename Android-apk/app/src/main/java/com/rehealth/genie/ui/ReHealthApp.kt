@@ -456,6 +456,7 @@ private fun MainShell(
                             onProfileUpdated = ringViewModel::refreshPatientMvp,
                             onRefreshProfile = { ringViewModel.refreshPatientMvp(silent = true) },
                             onHealthMetricsUpdated = { featureRefreshKey += 1 },
+                            onLocalHealthDataCleared = ringViewModel::onLocalHealthDataCleared,
                         )
                     }
                 }
