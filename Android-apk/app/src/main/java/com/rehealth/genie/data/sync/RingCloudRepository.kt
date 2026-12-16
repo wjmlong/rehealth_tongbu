@@ -33,6 +33,31 @@ import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
+internal interface RingCloudClient {
+    val isLoggedIn: Boolean
+
+    suspend fun bindDevice(device: RingDevice): Result<DeviceBindResponseDto>
+
+    suspend fun enqueueLatestTelemetry(
+        device: RingDevice,
+        collectedAt: Long,
+        trigger: String,
+        triggerUpload: Boolean = true,
+    ): Result<String>
+
+    suspend fun enqueueManualMeasurements(
+        device: RingDevice,
+        collectedAt: Long,
+        measurements: List<RingMeasurementEntity>,
+    ): Result<String>
+
+    suspend fun fetchPatientMvp(): Result<PatientMvpPayload>
+
+    suspend fun restoreRecentTelemetryOncePerSession(): Result<Int>
+
+    suspend fun generateIntervention(): Result<List<PatientInterventionPayload>>
+}
+
 class RingCloudRepository(
     private val dao: RingDataDao,
     private val syncRepository: SyncRepository,
@@ -42,14 +67,14 @@ class RingCloudRepository(
     private val gson: Gson = Gson(),
     private val nowProvider: () -> Long = System::currentTimeMillis,
     private val wearableBindingProvider: () -> ActiveWearableBinding? = { null },
-) {
+) : RingCloudClient {
     private var restoredSessionToken: String? = null
     private val enqueuedFingerprintsByScope = ConcurrentHashMap<String, MutableMap<String, String>>()
 
-    internal val isLoggedIn: Boolean
+    override val isLoggedIn: Boolean
         get() = sessionStore.isLoggedIn
 
-    suspend fun bindDevice(device: RingDevice): Result<DeviceBindResponseDto> = runCatching {
+    override suspend fun bindDevice(device: RingDevice): Result<DeviceBindResponseDto> = runCatching {
         val addressHash = WearableCloudIdentity.addressHash(device.address)
         val binding = wearableBindingProvider()
         val vendor = binding?.vendor ?: WearableVendor.MRD
@@ -67,11 +92,11 @@ class RingCloudRepository(
         }
     }
 
-    suspend fun enqueueLatestTelemetry(
+    override suspend fun enqueueLatestTelemetry(
         device: RingDevice,
         collectedAt: Long,
         trigger: String,
-        triggerUpload: Boolean = true,
+        triggerUpload: Boolean,
     ): Result<String> = runCatching {
         check(sessionStore.isLoggedIn) { "登录已失效，请重新登录后同步。" }
         val ownerUserId = sessionStore.userId?.takeIf(String::isNotBlank)
@@ -111,7 +136,7 @@ class RingCloudRepository(
         firstBatchId ?: error("无法生成遥测批次编号。")
     }
 
-    suspend fun enqueueManualMeasurements(
+    override suspend fun enqueueManualMeasurements(
         device: RingDevice,
         collectedAt: Long,
         measurements: List<RingMeasurementEntity>,
@@ -177,7 +202,7 @@ class RingCloudRepository(
         }
     }
 
-    suspend fun fetchPatientMvp(): Result<PatientMvpPayload> = runCatching {
+    override suspend fun fetchPatientMvp(): Result<PatientMvpPayload> = runCatching {
         val profile = apiClient.getProfile().successOrThrow("健康档案读取失败。")
         val latestHealthInterview = apiClient.getLatestHealthInterview().successOrNull()
         val risk = apiClient.getRiskLatest().successOrNull()
@@ -196,7 +221,7 @@ class RingCloudRepository(
      * Restores the authenticated user's newest cloud telemetry into Room once per login token.
      * A failed attempt is deliberately not remembered so a later foreground refresh can retry.
      */
-    suspend fun restoreRecentTelemetryOncePerSession(): Result<Int> = runCatching {
+    override suspend fun restoreRecentTelemetryOncePerSession(): Result<Int> = runCatching {
         val token = sessionStore.token?.takeIf(String::isNotBlank)
             ?: error("Login is required before restoring cloud telemetry.")
         if (restoredSessionToken == token) return@runCatching 0
@@ -220,7 +245,7 @@ class RingCloudRepository(
         batch.size
     }
 
-    suspend fun generateIntervention(): Result<List<PatientInterventionPayload>> = runCatching {
+    override suspend fun generateIntervention(): Result<List<PatientInterventionPayload>> = runCatching {
         check(sessionStore.isLoggedIn) { "登录已失效，请重新登录后生成计划。" }
         val response = apiClient.generateIntervention(
             InterventionGenerateRequestDto(requestId = UUID.randomUUID().toString()),

@@ -321,6 +321,7 @@ private fun MainShell(
             onBack = { showDeviceBinding = false },
             onScan = onScan,
             onConnect = onConnect,
+            onReconnect = ringViewModel::reconnectBoundDevice,
             onDisconnect = onDisconnect,
             onConfirmCloudBinding = ringViewModel::confirmCloudBinding,
             onSync = onSync,

@@ -1,5 +1,9 @@
 package com.rehealth.genie.ring
 
+import com.rehealth.genie.data.sync.RingCloudClient
+import com.rehealth.genie.network.PatientInterventionPayload
+import com.rehealth.genie.network.PatientMvpPayload
+import com.rehealth.genie.network.dto.DeviceBindResponseDto
 import com.rehealth.genie.ring.data.RingActivityEntity
 import com.rehealth.genie.ring.data.RingDataDao
 import com.rehealth.genie.ring.data.RingMeasurementEntity
@@ -305,6 +309,157 @@ class RingViewModelTest {
             }
         }
 
+    @Test
+    fun `reconnectBoundDevice clears manual disconnect suppression and recovers connection`() = runTest(dispatcher) {
+        val repo = FakeViewModelRingRepository().apply {
+            batteryOnConnect = RingBatteryInfo(levelPercent = 91, isCharging = false)
+            autoConnectResults.addAll(listOf(true, true))
+        }
+        val storeScope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            val manager = createWearableManager(storeScope, repo, address = TEST_DEVICE.address, boundToUser = true)
+            val vm = RingViewModel(
+                repository = repo,
+                dao = FakeViewModelRingDao(),
+                wearableManager = manager,
+                currentUserIdProvider = { "user-1" },
+                reconnectDelaysMillis = listOf(50L),
+            )
+
+            vm.connect(TEST_DEVICE)
+            advanceUntilIdle()
+            assertEquals(RingConnectionState.CONNECTED, vm.uiState.value.connectionState)
+
+            vm.disconnect()
+            advanceUntilIdle()
+            assertEquals(RingConnectionState.DISCONNECTED, vm.uiState.value.connectionState)
+            assertTrue(vm.uiState.value.hasBoundBluetoothDevice)
+
+            vm.restoreLastConnection()
+            advanceUntilIdle()
+            assertEquals(0, repo.autoConnectCalls)
+
+            vm.reconnectBoundDevice()
+            advanceUntilIdle()
+            assertEquals(1, repo.autoConnectCalls)
+            assertEquals(RingConnectionState.CONNECTED, vm.uiState.value.connectionState)
+            assertEquals(91, vm.uiState.value.batteryLevel)
+
+            repo.simulateUnexpectedDisconnect()
+            advanceUntilIdle()
+            assertEquals(2, repo.autoConnectCalls)
+            assertEquals(RingConnectionState.CONNECTED, vm.uiState.value.connectionState)
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    @Test
+    fun `reconnectBoundDevice updates message when bound watch is unreachable`() = runTest(dispatcher) {
+        val repo = FakeViewModelRingRepository().apply {
+            autoConnectResults.add(false)
+        }
+        val storeScope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            val manager = createWearableManager(storeScope, repo, address = TEST_DEVICE.address, boundToUser = true)
+            val vm = RingViewModel(
+                repository = repo,
+                dao = FakeViewModelRingDao(),
+                wearableManager = manager,
+                currentUserIdProvider = { "user-1" },
+                reconnectDelaysMillis = emptyList(),
+            )
+
+            vm.disconnect()
+            advanceUntilIdle()
+
+            vm.reconnectBoundDevice()
+            advanceUntilIdle()
+
+            assertEquals(1, repo.autoConnectCalls)
+            assertEquals(RingConnectionState.DISCONNECTED, vm.uiState.value.connectionState)
+            assertEquals("未能恢复设备连接，请检查设备电量和蓝牙", vm.uiState.value.message)
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    @Test
+    fun `cloudBindingFailed tracks bind failure retry success and disconnect reset`() = runTest(dispatcher) {
+        val repo = FakeViewModelRingRepository().apply {
+            syncRecordsWritten = 2
+        }
+        val cloud = FakeViewModelRingCloudClient().apply {
+            bindResults.addAll(
+                listOf(
+                    Result.failure(IllegalStateException("network down")),
+                    Result.failure(IllegalStateException("still offline")),
+                    Result.success(DeviceBindResponseDto(deviceId = "d-1", status = "bound", persisted = true)),
+                    Result.failure(IllegalStateException("offline again")),
+                ),
+            )
+        }
+        val storeScope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            val store = FakeBindingStore(TEST_DEVICE.address, isBoundToUser = true)
+            val manager = createWearableManager(storeScope, repo, store)
+            val vm = RingViewModel(
+                repository = repo,
+                dao = FakeViewModelRingDao(),
+                cloudClient = cloud,
+                wearableManager = manager,
+                currentUserIdProvider = { "user-1" },
+                reconnectDelaysMillis = emptyList(),
+            )
+
+            vm.connect(TEST_DEVICE)
+            advanceUntilIdle()
+            assertEquals(1, cloud.bindCalls)
+            assertTrue(vm.uiState.value.cloudBindingFailed)
+
+            vm.confirmCloudBinding()
+            advanceUntilIdle()
+            assertEquals(2, cloud.bindCalls)
+            assertTrue(vm.uiState.value.cloudBindingFailed)
+
+            vm.confirmCloudBinding()
+            advanceUntilIdle()
+            assertEquals(3, cloud.bindCalls)
+            assertFalse(vm.uiState.value.cloudBindingFailed)
+            assertEquals("云端绑定已确认", vm.uiState.value.message)
+
+            vm.connect(TEST_DEVICE)
+            advanceUntilIdle()
+            assertEquals(4, cloud.bindCalls)
+            assertTrue(vm.uiState.value.cloudBindingFailed)
+
+            vm.disconnect()
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.cloudBindingFailed)
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    @Test
+    fun `guest connect skips cloud binding and keeps cloudBindingFailed false`() = runTest(dispatcher) {
+        val repo = FakeViewModelRingRepository()
+        val cloud = FakeViewModelRingCloudClient()
+        val vm = RingViewModel(
+            repository = repo,
+            dao = FakeViewModelRingDao(),
+            cloudClient = cloud,
+            currentUserIdProvider = { null },
+            reconnectDelaysMillis = emptyList(),
+        )
+
+        vm.connect(TEST_DEVICE)
+        advanceUntilIdle()
+
+        assertEquals(0, cloud.bindCalls)
+        assertFalse(vm.uiState.value.cloudBindingFailed)
+    }
+
     private fun createWearableManager(
         scope: CoroutineScope,
         repository: RingRepository,
@@ -489,4 +644,37 @@ private class FakeViewModelRingDao : RingDataDao {
     override suspend fun deleteSleepSessionsBySource(source: String, owner: String) = Unit
     override suspend fun deleteActivitiesBySource(source: String, owner: String) = Unit
     override suspend fun deleteSignalChunksBySource(source: String, owner: String) = Unit
+}
+
+private class FakeViewModelRingCloudClient : RingCloudClient {
+    override val isLoggedIn: Boolean = true
+    var bindCalls = 0
+    val bindResults = ArrayDeque<Result<DeviceBindResponseDto>>()
+
+    override suspend fun bindDevice(device: RingDevice): Result<DeviceBindResponseDto> {
+        bindCalls += 1
+        return bindResults.removeFirstOrNull()
+            ?: Result.success(DeviceBindResponseDto(deviceId = "default", status = "bound", persisted = true))
+    }
+
+    override suspend fun enqueueLatestTelemetry(
+        device: RingDevice,
+        collectedAt: Long,
+        trigger: String,
+        triggerUpload: Boolean,
+    ): Result<String> = Result.success("batch-1")
+
+    override suspend fun enqueueManualMeasurements(
+        device: RingDevice,
+        collectedAt: Long,
+        measurements: List<RingMeasurementEntity>,
+    ): Result<String> = Result.success("manual-1")
+
+    override suspend fun fetchPatientMvp(): Result<PatientMvpPayload> =
+        Result.failure(UnsupportedOperationException())
+
+    override suspend fun restoreRecentTelemetryOncePerSession(): Result<Int> = Result.success(0)
+
+    override suspend fun generateIntervention(): Result<List<PatientInterventionPayload>> =
+        Result.failure(UnsupportedOperationException())
 }

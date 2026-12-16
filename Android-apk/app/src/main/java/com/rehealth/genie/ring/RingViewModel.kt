@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.rehealth.genie.data.sync.withoutRestoreMirrors
+import com.rehealth.genie.data.sync.RingCloudClient
 import com.rehealth.genie.data.sync.RingCloudRepository
 import com.rehealth.genie.data.RiskHistoryRepository
 import com.rehealth.genie.network.PatientMvpPayload
@@ -76,6 +77,7 @@ data class RingUiState(
     val batteryLevel: Int? = null,
     val isBatteryCharging: Boolean = false,
     val hasBoundBluetoothDevice: Boolean = false,
+    val cloudBindingFailed: Boolean = false,
     val backgroundCollectionEnabled: Boolean = false,
     val measurementIntervalMinutes: Int = RingBackgroundCollectionSettings.DEFAULT_MEASUREMENT_INTERVAL_MINUTES,
     val uploadIntervalMinutes: Int = RingBackgroundCollectionSettings.DEFAULT_UPLOAD_INTERVAL_MINUTES,
@@ -106,6 +108,7 @@ internal fun RingUiState.clearedForPatientSession(): RingUiState = copy(
     batteryLevel = null,
     isBatteryCharging = false,
     hasBoundBluetoothDevice = false,
+    cloudBindingFailed = false,
     backgroundCollectionEnabled = false,
     measurements = emptyMap(),
     sleep = null,
@@ -163,16 +166,37 @@ internal fun dailyActivityStepTotals(
     }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class RingViewModel(
+class RingViewModel internal constructor(
     private val repository: RingRepository,
     private val dao: RingDataDao,
-    private val cloudRepository: RingCloudRepository? = null,
+    cloudClient: RingCloudClient?,
     private val wearableManager: ActiveWearableManager? = null,
     private val allowWearableProductSwitch: Boolean = false,
     private val riskHistoryRepository: RiskHistoryRepository? = null,
     private val currentUserIdProvider: () -> String? = { null },
     private val reconnectDelaysMillis: List<Long> = DEFAULT_AUTO_RECONNECT_DELAYS_MILLIS,
 ) : ViewModel() {
+    constructor(
+        repository: RingRepository,
+        dao: RingDataDao,
+        cloudRepository: RingCloudRepository? = null,
+        wearableManager: ActiveWearableManager? = null,
+        allowWearableProductSwitch: Boolean = false,
+        riskHistoryRepository: RiskHistoryRepository? = null,
+        currentUserIdProvider: () -> String? = { null },
+        reconnectDelaysMillis: List<Long> = DEFAULT_AUTO_RECONNECT_DELAYS_MILLIS,
+    ) : this(
+        repository = repository,
+        dao = dao,
+        cloudClient = cloudRepository,
+        wearableManager = wearableManager,
+        allowWearableProductSwitch = allowWearableProductSwitch,
+        riskHistoryRepository = riskHistoryRepository,
+        currentUserIdProvider = currentUserIdProvider,
+        reconnectDelaysMillis = reconnectDelaysMillis,
+    )
+
+    private val cloudRepository: RingCloudClient? = cloudClient
     private val mutableUiState = MutableStateFlow(
         RingUiState(acquisitionMode = repository.acquisitionMode, supportedMetrics = repository.supportedMetrics),
     )
@@ -538,6 +562,15 @@ class RingViewModel(
     }
 
     /**
+     * Explicitly clears manual-disconnect suppression and triggers connection
+     * recovery for the bound wearable device.
+     */
+    fun reconnectBoundDevice() {
+        userInitiatedDisconnect = false
+        restoreLastConnection()
+    }
+
+    /**
      * Restores the active Bluetooth device connection when entering Main or returning
      * to the foreground, unless the user explicitly disconnected. Signed-in accounts
      * still strictly validate persisted binding ownership; guest mode reconnects only
@@ -657,7 +690,13 @@ class RingViewModel(
         if (resumeBackground) RingForegroundService.stop(appContext)
         stopAutoCollection()
         viewModelScope.launch {
-            mutableUiState.update { it.copy(message = "正在切换设备套餐", devices = emptyList()) }
+            mutableUiState.update {
+                it.copy(
+                    cloudBindingFailed = false,
+                    message = "正在切换设备套餐",
+                    devices = emptyList(),
+                )
+            }
             runCatching { manager.switchProduct(productCode) }
                 .onSuccess {
                     mutableUiState.update {
@@ -707,7 +746,12 @@ class RingViewModel(
         restoreConnectionJob?.cancel()
         restoreConnectionJob = null
         viewModelScope.launch {
-            mutableUiState.update { it.copy(message = "正在连接 ${device.name ?: "穿戴设备"}") }
+            mutableUiState.update {
+                it.copy(
+                    cloudBindingFailed = false,
+                    message = "正在连接 ${device.name ?: "穿戴设备"}",
+                )
+            }
             val owner = currentUserIdProvider()?.takeIf(String::isNotBlank)
             runCatching { repository.connect(device) }
                 .onSuccess {
@@ -724,17 +768,19 @@ class RingViewModel(
                     } else {
                         cloudRepository?.bindDevice(device)
                     }
+                    val cloudBindFailed = binding != null && !binding.isSuccess
                     mutableUiState.update {
                         it.copy(
                             connectionState = repository.connectionState.value,
-                            message = if (binding == null || binding.isSuccess) {
+                            cloudBindingFailed = cloudBindFailed,
+                            message = if (!cloudBindFailed) {
                                 when {
                                     cloudMode -> "云米设备已绑定，正在同步健康数据"
                                     owner == null -> "游客模式已连接，正在同步本机健康数据"
                                     else -> "设备已连接，正在同步健康数据"
                                 }
                             } else {
-                                "设备已连接，云端绑定失败，可稍后重新连接重试"
+                                "设备已连接，云端绑定失败，可稍后重试"
                             },
                         )
                     }
@@ -751,7 +797,7 @@ class RingViewModel(
         val manager = wearableManager ?: return
         val client = cloudRepository ?: return
         val device = repository.connectedDevice.value ?: return
-        val owner = currentUserIdProvider() ?: return
+        val owner = currentUserIdProvider()?.takeIf(String::isNotBlank) ?: return
         if (repository.acquisitionMode != RingAcquisitionMode.BLUETOOTH ||
             !manager.boundToCurrentUser || manager.activeBinding.value.address != device.address
         ) return
@@ -759,7 +805,10 @@ class RingViewModel(
             val result = client.bindDevice(device)
             if (currentUserIdProvider() == owner && repository.connectedDevice.value?.address == device.address) {
                 mutableUiState.update {
-                    it.copy(message = if (result.isSuccess) "云端绑定已确认" else "云端绑定失败，请检查网络和登录后重试")
+                    it.copy(
+                        cloudBindingFailed = !result.isSuccess,
+                        message = if (result.isSuccess) "云端绑定已确认" else "云端绑定失败，请检查网络和登录后重试",
+                    )
                 }
             }
         }
@@ -782,6 +831,7 @@ class RingViewModel(
                             syncProgress = 0,
                             batteryLevel = null,
                             isBatteryCharging = false,
+                            cloudBindingFailed = false,
                             message = "设备已断开",
                         )
                     }
@@ -792,6 +842,7 @@ class RingViewModel(
                             isSyncing = false,
                             measuringMetric = null,
                             syncProgress = 0,
+                            cloudBindingFailed = if (repository.connectedDevice.value == null) false else it.cloudBindingFailed,
                             message = error.message ?: "设备断开失败，请稍后重试",
                         )
                     }
@@ -1257,13 +1308,13 @@ class RingViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
             RingViewModel(
-                repository,
-                dao,
-                cloudRepository,
-                wearableManager,
-                allowWearableProductSwitch,
-                riskHistoryRepository,
-                currentUserIdProvider,
+                repository = repository,
+                dao = dao,
+                cloudRepository = cloudRepository,
+                wearableManager = wearableManager,
+                allowWearableProductSwitch = allowWearableProductSwitch,
+                riskHistoryRepository = riskHistoryRepository,
+                currentUserIdProvider = currentUserIdProvider,
             ) as T
     }
 }

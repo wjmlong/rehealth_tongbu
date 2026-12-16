@@ -45,6 +45,7 @@ class RingPatientSessionClearTest {
             batteryLevel = 84,
             isBatteryCharging = true,
             hasBoundBluetoothDevice = true,
+            cloudBindingFailed = true,
             backgroundCollectionEnabled = true,
         )
 
@@ -64,6 +65,7 @@ class RingPatientSessionClearTest {
         assertNull(cleared.batteryLevel)
         assertEquals(false, cleared.isBatteryCharging)
         assertEquals(false, cleared.hasBoundBluetoothDevice)
+        assertEquals(false, cleared.cloudBindingFailed)
         assertEquals(false, cleared.backgroundCollectionEnabled)
     }
 }
