@@ -222,7 +222,17 @@ function buildRehealthTasks(nowIso) {
         '3. 配合连接真机与物理 MT116，按 HBAND_DEVICE_QA.md 执行蓝牙扫描、绑定、锁屏前台常驻采集与离线队列冲刷验证，记录脱敏证据后更新 HBAND_DEVICE_QA.md 与 STATUS.md。',
       branch: 'handoff/win-to-mac-20261128',
       prUrl: '',
-      comments: []
+      comments: [
+        {
+          id: 'c-rh4-progress-20261216',
+          actorId: 'CoderPKH_win',
+          color: '#0e9e8c',
+          tag: '进展同步',
+          text:
+            '【2026-12-14 ~ 12-16 真机与客户端进展（分支 handoff/sync-20261213）】1) OnePlus 10T（CPH2415）与物理 MT116（固件 00.39.01 / 设备号 5865）已打通游客离线扫描、握手、能力读取与 7 天本地数据隔离（6df053bf）；2) 已补齐 registerConnectStatusListener 异步断线感知、readBattery 电量读取、意外掉线退避自动重连、当日 OriginHistory 增量同步、Veepoo 原生查找手表与日常监测开关（自动心率/血压/夜间血氧/抬腕亮屏/久坐提醒）及 ColorOS 后台保活引导（019b24ee, 5186139b），并完成 DataScreen 估算项折叠收敛（45a0f768）；3) 待 Mac 常驻后端（RH-3）上线后补测长时间锁屏 FGS 采集与云端上传队列冲刷闭环。',
+          createdAt: nowIso
+        }
+      ]
     },
     {
       id: 'RH-5',
@@ -313,6 +323,55 @@ function buildRehealthTasks(nowIso) {
       agent: 'Default (orchestrator decides)',
       customPrompt: '',
       branch: '',
+      prUrl: '',
+      comments: []
+    },
+    {
+      id: 'RH-9',
+      projectId: 'rehealth-ai',
+      moduleId: 'RH1',
+      versionTag: '2026-12-16 · 客户端重构 Wave 1',
+      archived: false,
+      title: 'Android 蓝牙连接持久性/电量/全指标增量同步与 4-Tab 产品主流程重构（WP-1 ～ WP-4）',
+      body:
+        '• 代码分支：handoff/sync-20261213（本机 D:\\rehealth\\rehealth_tongbu，含前序 6df053bf 游客离线连表及本轮 019b24ee、2b00de12、44bfc215、79b2e618 共 5 个提交）。\n' +
+        '• 核心改造：\n' +
+        '  1) WP-1（019b24ee）：RealHBandSdkGateway 注册 registerConnectStatusListener 消除蓝牙“假在线”，新增 readBattery 实时电量与充电态；RingViewModel 区分主动断开与意外掉线（2s→5s→12s 退避自动重连 + ON_START 回前台恢复 + 游客当次会话内存重连）；蓝牙连表自动触发全日常体征同步，修复当天二次同步跳过 OriginHistory 的漏数缺陷；\n' +
+        '  2) WP-2（2b00de12）：DeviceBindingScreen 默认隐藏产线切换/模拟调试面板（5 连击标题解锁），移除假装饰按钮与常驻确认云端绑定干扰，扫描结果前置首屏，高频后台轮询参数默认折叠；\n' +
+        '  3) WP-3（44bfc215）：一级导航从 5 Tab 收敛为「首页 / 数据 / 洞察 / 我的」4 Tab，模型页下沉至个人页二级入口并按实际登录态如实展示云端同步与沙盒/AES-256 凭证保护状态；首页与数据页顶部植入全局 WatchStatusPill 电量状态胶囊，首页新增「今日健康概览」四宫格；\n' +
+        '  4) WP-4（79b2e618）：小禾灵问答、拍照识餐与健康洞察页实现游客态及无后端离线温和降级，RHI/RDI/CVD-16 等主标题全面通俗化并清理非 MRD 场景残留“戒指”文案。',
+      owner: 'CoderPKH_win',
+      stage: '已完成',
+      priority: 'High',
+      pipeline: 'submit-review',
+      agent: 'Antigravity',
+      customPrompt: '',
+      branch: 'handoff/sync-20261213',
+      prUrl: '',
+      comments: []
+    },
+    {
+      id: 'RH-10',
+      projectId: 'rehealth-ai',
+      moduleId: 'RH1',
+      versionTag: '2026-12-16 · ToC 精品化 Wave 2',
+      archived: false,
+      title: 'Android ToC 精品化升级：五大指标 24h 交互图表、手表原生控制、主动简报打卡与体检单智能快填（WP-5 ～ WP-8）',
+      body:
+        '• 代码分支：handoff/sync-20261213（提交 45a0f768、5186139b、d667d695、8274a70b，已覆盖安装至 OnePlus 10T CPH2415 真机实测零崩溃）。\n' +
+        '• 核心改造：\n' +
+        '  1) WP-5（45a0f768）：新增 MetricDetailScreen 二级详情页，支持心率/血氧/血压（00:00–24:00 手势滑动选点曲线与双值血压胶囊图 + 当日统计与明细 + 页内测量）、睡眠（分期色带 + 近 7 天柱状切换）与步数（8000 步目标环 + 近 7 天趋势）及按日翻页；DataScreen 前置睡眠与活动并将 20 项无创血糖/血液成分/身体成分折叠进「实验室估算指标」；\n' +
+        '  2) WP-6（5186139b）：经 javap 字节码核实打通 Veepoo SDK 原生查找手表震动（startFindDeviceByPhone）与日常开关（手表端自动心率/自动血压/夜间自动血氧/抬腕亮屏/久坐提醒/24 小时制，保留原配置不重置）；新增一加 ColorOS / 小米澎湃 / 华为鸿蒙 / vivo 锁屏后台保活引导卡（零高危 Manifest 权限）；\n' +
+        '  3) WP-7（d667d695）：首页上线 HomeDailyBriefing 每日主动状态简报与 3 项微行动打卡；Splash 缩短至 1.2s 可点击跳过，首次健康访谈增加「稍后填写」跳过入口；个人页对未绑保单/专员用户默认折叠保险大卡片，并将数据导出（JSON 系统分享）、数据删除（按账号清空本地 Room）、通知设置、关于与双协议弹窗 5 个菜单全量实现为真功能；\n' +
+        '  4) WP-8（8274a70b）：新增纯端侧零依赖 LabReportQuickFillParser，支持一键粘贴剪贴板医院电子报告/体检文字自动跳过箭头与参考区间，提取袖带血压、空腹血糖、血脂四项、HbA1c、eGFR、腰围与报告日期回填表单。\n' +
+        '• 验证基线：87 测试套件 439 unit tests 100% 通过；assembleDebug + compileReleaseKotlin + validate_contracts.py（77 accepted）全绿。（注：CoderPKH GitHub 账号若尚无 wjmlong/rehealth_tongbu 写权限，推送前需仓库管理员授权或导出 git bundle）。',
+      owner: 'CoderPKH_win',
+      stage: '已完成',
+      priority: 'High',
+      pipeline: 'submit-review',
+      agent: 'Antigravity',
+      customPrompt: '',
+      branch: 'handoff/sync-20261213',
       prUrl: '',
       comments: []
     }
@@ -653,7 +712,7 @@ function printSummary(hubUrl, state, mergePlan, modeLabel) {
   console.log(`既有卡片总数: ${mergePlan.existingTasksCount}（非 RH-* 卡片 100% 保留: ${mergePlan.preservedOtherTasksCount}）`);
   console.log(`合并后项目数: ${mergePlan.board.projects.length}（rehealth-ai: ${mergePlan.projectAction}）`);
   console.log(`合并后卡片总数: ${mergePlan.board.tasks.length}`);
-  console.log('\nRH-1 .. RH-8 处理明细:');
+  console.log(`\nRH-1 .. RH-${mergePlan.taskOps.length} 处理明细:`);
   for (const op of mergePlan.taskOps) {
     console.log(`  - ${op.id.padEnd(5)} [${op.action}] ${op.moduleId.padEnd(4)} -> ${op.stage}`);
   }
