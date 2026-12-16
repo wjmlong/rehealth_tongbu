@@ -238,71 +238,100 @@ function buildRehealthTasks(nowIso) {
       id: 'RH-5',
       projectId: 'rehealth-ai',
       moduleId: 'RHS0',
-      versionTag: 'P1 · 合规与保险闭环',
+      versionTag: '2026-12-16 · 合规与保险闭环',
       archived: false,
       title: '合规闭环 · 用户侧自主「撤回保险健康数据授权」接口与 App 入口',
       body:
-        '• 问题现状：rehealth_insurance_consent 已存在 revoked_at 列，但移动端 InsuranceMobilePlanController 只有 bind/bindable-policies/current/active/feedback，无 revoke/unbind 端点；App 端也无撤回入口，用户只能被动等待机构员工取消关联。\n' +
-        '• 改造范围（跨 RHS0 + RH1 + RH2）：\n' +
-        '  1) 契约先行：更新 backend/contracts/INSURANCE_BUSINESS_API.md 与 rehealth-mobile-v1.openapi.json，新增认证移动端撤回授权端点；\n' +
-        '  2) 后端：JeecgBoot 实现原子更新 revoked_at、终止对应生效绑定并写审计日志（仅当前登录用户本人可撤回）；\n' +
-        '  3) Android：在「我的」页机构计划卡增加二次确认撤回入口，撤回后立即刷新展示并停止向该租户继续上报机构反馈。',
-      owner: 'wjmlong_mac',
-      stage: '方案待审',
+        '• 代码分支：handoff/sync-20261213（提交 50226669）。\n' +
+        '• 全栈落地（跨 RHS0 + RH1 + RH2）：\n' +
+        '  1) 契约与门禁：rehealth-mobile-v1.openapi.json 升级至 v1.9.0，新增 POST /rehealth/mobile/insurance/plans/{bindingId}/revoke 及 InsurancePlanRevokeRequestDto / InsurancePlanRevokeResponseDto（零敏感禁用字段，validate_contracts.py 全部通过）；\n' +
+        '  2) 后端：InsuranceMobilePlanController + InsuranceMobilePlanService 校验当前登录用户归属（越权返回 403、不存在 404），同一事务内原子更新 plan_binding=unbound + unbound_at、在无其他活跃绑定时写入 consent.status=revoked + revoked_at 并同步 subject/enrollment.consent_status=revoked + 脱敏审计日志，重复调用幂等返回且支持后续重新绑定；\n' +
+        '  3) Android：个人页已加入机构计划卡新增「撤回健康数据授权」二次确认弹窗，撤回成功后调用 InterventionFeedbackRepository.cancelPendingForRevokedBinding 将待上传机构反馈置为 superseded 立即停报并刷新保单与有效计划。',
+      owner: 'CoderPKH_win',
+      stage: '已完成',
       priority: 'High',
-      pipeline: 'shared-contract',
-      agent: 'Default (orchestrator decides)',
+      pipeline: 'submit-review',
+      agent: 'Antigravity',
       customPrompt: '',
-      branch: '',
+      branch: 'handoff/sync-20261213',
       prUrl: '',
-      comments: []
+      comments: [
+        {
+          id: 'c-rh5-done-20261216',
+          actorId: 'CoderPKH_win',
+          color: '#0e9e8c',
+          tag: '已完成',
+          text: '已完成 OpenAPI v1.9.0 契约、JeecgBoot 原子撤回事务与 Android 二次确认撤回 + Room 待传反馈 superseded 停报闭环（提交 50226669），Maven 与 Android 单测全绿。',
+          createdAt: nowIso
+        }
+      ]
     },
     {
       id: 'RH-6',
       projectId: 'rehealth-ai',
       moduleId: 'RH4',
-      versionTag: 'P1 · 官网安全与清理',
+      versionTag: '2026-12-16 · 官网安全与工作台',
       archived: false,
-      title: '睿禾官网生产安全收敛（/api/predict* 鉴权、恢复 RWE 页面、清理 pages/ 重复副本）',
+      title: '睿禾官网生产安全收敛（/api/predict* 鉴权、生产安全门禁、恢复 RWE 页面与非阻塞轻提示）',
       body:
-        '• 独立仓库：RehealthCore_website（当前含 0a488a6 与 scripts/start-local-api.sh）。\n' +
-        '• 待处理项（对应待办清单 §1.4 / §4.3 / §4.7）：\n' +
-        '  1) 将公开接口 /api/predict 与 /api/predict_batch 收敛为需会话认证或受控限流/隔离，防止未登录直接调用模型推理；\n' +
-        '  2) 恢复「效果评估 / RWE」页面（frontend/insurer_rwe.html，后端接口已完好）；\n' +
-        '  3) 核对并清理历史 pages/ 重复页面副本，避免与 frontend/ 权威页面双写分叉；\n' +
-        '  4) 复核生产开关（确保禁止 development 模式与 DEV_SCOPE_ENABLED=true 进入生产）。',
-      owner: 'wjmlong_mac',
-      stage: '方案待审',
+        '• 独立仓库：RehealthCore_website，代码分支 handoff/sync-20261213（提交 86df96c）。\n' +
+        '• 核心落地（对应待办清单 §1.4 / §4.3 / §4.7）：\n' +
+        '  1) 公开预测接口收敛：/api/predict 与 /api/predict_batch 接入 require_predict_session（校验有效官网 Redis 会话 + POST X-CSRF-Token），消除未认证调用模型推理风险；\n' +
+        '  2) 生产启动硬门禁：settings.validate_production_safety() 在 production / staging 强制拒绝开发绕过开关（REHEALTH_PREDICT_PUBLIC_COMPAT、DEV_SCOPE 等）、不安全 Cookie 及通配 CORS；\n' +
+        '  3) 恢复「效果评估 / RWE」完整工作台（frontend/insurer_rwe.html + assets/insurer-rwe.js），直连 /api/insurer/workflow 实现研究创建、快照冻结、异步 PSM、结果审核、RWE 报告页内预览/Word 导出与结算包状态机（缺失指标严格显示“待生成 / —”，零伪造数字）；\n' +
+        '  4) 全站 14 个 HTML 页面中的阻塞式 alert(...) 统一替换为非阻塞轻提示 window.rhToast / window.rhComingSoon（确认仓库内无残留 pages/ 重复目录），Node 4/4 + Python 156/156 测试全绿。',
+      owner: 'CoderPKH_win',
+      stage: '已完成',
       priority: 'High',
-      pipeline: 'spec-first',
-      agent: 'Default (orchestrator decides)',
+      pipeline: 'submit-review',
+      agent: 'Antigravity',
       customPrompt: '',
-      branch: '',
+      branch: 'handoff/sync-20261213',
       prUrl: '',
-      comments: []
+      comments: [
+        {
+          id: 'c-rh6-done-20261216',
+          actorId: 'CoderPKH_win',
+          color: '#0e9e8c',
+          tag: '已完成',
+          text: '已在 RehealthCore_website 分支 handoff/sync-20261213 完成 /api/predict* 会话+CSRF 鉴权、production/staging 安全门禁、insurer_rwe.html 完整工作台恢复与全站非阻塞 Toast 改造（提交 86df96c）。',
+          createdAt: nowIso
+        }
+      ]
     },
     {
       id: 'RH-7',
       projectId: 'rehealth-ai',
       moduleId: 'RH2',
-      versionTag: 'P1 · 保险二期收口',
+      versionTag: '2026-12-16 · 保险二期收口',
       archived: false,
-      title: '保险服务关系二期（邀请码核销 501 转正、员工离职批量迁移、临时代理到期任务）',
+      title: '保险服务关系二期（邀请码核销 501 转正、员工离职批量迁移、临时代理到期任务、计划目录编辑停用）',
       body:
-        '• 对应待办清单 §1.1 / §3.1：\n' +
-        '  1) 邀请码核销：将 InsuranceAssignmentController POST /invite-codes 与 InsuranceMobileAssignmentController POST /redeem 从 501 占位转为真实实现；\n' +
-        '  2) 员工离职批量迁移：支持按租户+原负责人批量转移或结束全部 active user_assignment 并写逐行变更日志；\n' +
-        '  3) 临时代理到期自动失效：Quartz/定时任务将已过 end_time 的 role_type=TEMPORARY 关系自动置为 ended；\n' +
-        '  4) 补齐计划目录编辑/停用接口（PUT/PATCH）与相关单测。',
-      owner: 'wjmlong_mac',
-      stage: '待核实',
-      priority: 'Medium',
-      pipeline: 'spec-first',
-      agent: 'Default (orchestrator decides)',
+        '• 代码分支：handoff/sync-20261213（主仓提交 6dfab8be，官网仓提交 12cc878）。\n' +
+        '• 全栈落地（对应待办清单 §1.1 / §1.2 / §3.1）：\n' +
+        '  1) 一次性邀请码签发与核销：新增迁移 V20260828_1__insurance_assignment_invite_code.sql（code_hash / target_phone_hash 均为 SHA-256 ascii_bin，不落明文邀请码或手机号；已同步纳入 init-mac-databases.sh），将 POST /rehealth/insurance/v1/assignments/invite-codes 与 POST /rehealth/mobile/insurance/assignments/redeem 由 501 转为真实实现，支持已有 PRIMARY 专员二次确认换人（requiresConfirmation）；\n' +
+        '  2) 员工离职批量交接：新增 POST /rehealth/insurance/v1/assignments/offboard，支持一键将离职员工名下全部 active 服务关系批量转移（TRANSFER，自动兼容目标员工已有关系防唯一键冲突）或结束（END）并写逐行 change_log；\n' +
+        '  3) 临时代理到期自动失效：新增 InsuranceAssignmentExpiryScheduler 定时扫描 role_type=TEMPORARY 且已过 end_time 的活跃记录，幂等置为 ended 并记录 EXPIRE 变更日志；\n' +
+        '  4) 计划目录编辑与停用：新增 GET /plans?includeInactive=true 与 PATCH/PUT /rehealth/insurance/v1/plans/{planId}（停用后阻止新绑定、不影响存量绑定），并在官网 insurer_assignments.html 接通邀请码签发弹窗、离职交接弹窗与计划目录编辑/停用交互。\n' +
+        '• 验证基线：validate_contracts.py 80 accepted / 0 rejected；jeecg-module-rehealth 317 passed；官网 Node 4/4 + Python 156/156 passed。',
+      owner: 'CoderPKH_win',
+      stage: '已完成',
+      priority: 'High',
+      pipeline: 'submit-review',
+      agent: 'Antigravity',
       customPrompt: '',
-      branch: '',
+      branch: 'handoff/sync-20261213',
       prUrl: '',
-      comments: []
+      comments: [
+        {
+          id: 'c-rh7-done-20261216',
+          actorId: 'CoderPKH_win',
+          color: '#0e9e8c',
+          tag: '已完成',
+          text: '已完成 V20260828_1 迁移、邀请码签发/核销 501 转正、离职批量交接、TEMPORARY 到期定时任务、计划目录编辑/停用及官网 BFF+前端工作台闭环（主仓 6dfab8be / 官网仓 12cc878；Mac 部署执行 init-mac-databases.sh 会自动包含 V20260828_1）。',
+          createdAt: nowIso
+        }
+      ]
     },
     {
       id: 'RH-8',
@@ -365,6 +394,30 @@ function buildRehealthTasks(nowIso) {
         '  3) WP-7（d667d695）：首页上线 HomeDailyBriefing 每日主动状态简报与 3 项微行动打卡；Splash 缩短至 1.2s 可点击跳过，首次健康访谈增加「稍后填写」跳过入口；个人页对未绑保单/专员用户默认折叠保险大卡片，并将数据导出（JSON 系统分享）、数据删除（按账号清空本地 Room）、通知设置、关于与双协议弹窗 5 个菜单全量实现为真功能；\n' +
         '  4) WP-8（8274a70b）：新增纯端侧零依赖 LabReportQuickFillParser，支持一键粘贴剪贴板医院电子报告/体检文字自动跳过箭头与参考区间，提取袖带血压、空腹血糖、血脂四项、HbA1c、eGFR、腰围与报告日期回填表单。\n' +
         '• 验证基线：87 测试套件 439 unit tests 100% 通过；assembleDebug + compileReleaseKotlin + validate_contracts.py（77 accepted）全绿。（注：CoderPKH GitHub 账号若尚无 wjmlong/rehealth_tongbu 写权限，推送前需仓库管理员授权或导出 git bundle）。',
+      owner: 'CoderPKH_win',
+      stage: '已完成',
+      priority: 'High',
+      pipeline: 'submit-review',
+      agent: 'Antigravity',
+      customPrompt: '',
+      branch: 'handoff/sync-20261213',
+      prUrl: '',
+      comments: []
+    },
+    {
+      id: 'RH-11',
+      projectId: 'rehealth-ai',
+      moduleId: 'RH1',
+      versionTag: '2026-12-16 · 上架合规与交互 Wave 3',
+      archived: false,
+      title: 'Android 应用商店首次隐私合规门禁（SDK 延迟初始化）、三大主页下拉刷新与邀请码核销闭环',
+      body:
+        '• 代码分支：handoff/sync-20261213（提交 79ad9a58，已覆盖安装至 OnePlus 10T CPH2415 / Android 15 真机实测冷启动与一键游客入场零崩溃）。\n' +
+        '• 核心改造：\n' +
+        '  1) 国内应用商店首次隐私弹窗门禁：新增 PrivacyConsentStore + PrivacyConsentGateScreen + ReHealthApplication.onPrivacyConsentGranted()，全新安装未点击「同意并继续」前绝不初始化 Room、EncryptedSharedPreferences/Keystore、WorkManager 后台队列与 Veepoo 蓝牙 SDK（点击「不同意并退出」干净关闭 Activity；存量老版本用户通过纯文件存在性检测平滑升级免重复阻断；同意后登录/注册页默认勾选协议免二次点击）；\n' +
+        '  2) 三大主页原生下拉刷新：封装 Material3 ReHealthPullToRefreshBox 并接入首页（连表同步或刷新云端指标/评估）、数据页（触发当日全量体征增量同步，未连表轻提示引导）与洞察页（刷新归因与近期变化）；\n' +
+        '  3) 机构一次性邀请码核销 UI：打通 POST /rehealth/mobile/insurance/assignments/redeem（对齐 RH-7 后端契约），个人页「我的服务专员」与 ScanLinkDialog 新增「输入邀请码」分段页签及已有专员更换二次确认（CONFIRM_REPLACE）流程。\n' +
+        '• 全栈联测基线：Android 91 测试套件 459 unit tests + assembleDebug 全绿；validate_contracts.py 80 accepted；model-service / device-service / jeecg-module-rehealth（317 passed）全绿。',
       owner: 'CoderPKH_win',
       stage: '已完成',
       priority: 'High',
