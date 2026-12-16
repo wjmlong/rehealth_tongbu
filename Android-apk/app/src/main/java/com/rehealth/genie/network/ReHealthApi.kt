@@ -46,6 +46,8 @@ import com.rehealth.genie.network.dto.InsurancePlanBindRequestDto
 import com.rehealth.genie.network.dto.InsuranceMobileBindablePolicyDto
 import com.rehealth.genie.network.dto.InsurancePlanBindingDto
 import com.rehealth.genie.network.dto.InsurancePlanFeedbackRequestDto
+import com.rehealth.genie.network.dto.InsurancePlanRevokeRequestDto
+import com.rehealth.genie.network.dto.InsurancePlanRevokeResponseDto
 import com.rehealth.genie.network.dto.InsuranceServiceContactDto
 import com.rehealth.genie.network.dto.InsuranceScanRequestDto
 import com.rehealth.genie.network.dto.InsuranceScanPreviewDto
@@ -188,6 +190,12 @@ interface ReHealthApi {
         @Path("bindingId") bindingId: String,
         @Body request: InsurancePlanFeedbackRequestDto,
     ): Response<JeecgResult<Map<String, Any>>>
+
+    @POST("rehealth/mobile/insurance/plans/{bindingId}/revoke")
+    suspend fun revokeInsurancePlan(
+        @Path("bindingId") bindingId: String,
+        @Body request: InsurancePlanRevokeRequestDto = InsurancePlanRevokeRequestDto(),
+    ): Response<JeecgResult<InsurancePlanRevokeResponseDto>>
 
     @GET("rehealth/mobile/insurance/care-plans/current")
     suspend fun getCurrentInstitutionCarePlans(): Response<JeecgResult<List<InstitutionCarePlanDto>>>

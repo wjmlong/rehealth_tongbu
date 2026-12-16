@@ -243,6 +243,9 @@ internal fun ProfileScreen(
     var showRhiInputDialog by remember(avatarStorageKey) { mutableStateOf(false) }
     var showScanLinkDialog by remember(avatarStorageKey) { mutableStateOf(false) }
     var showScanner by remember(avatarStorageKey) { mutableStateOf(false) }
+    var pendingRevokeBinding by remember(avatarStorageKey) {
+        mutableStateOf<com.rehealth.genie.network.dto.InsurancePlanBindingDto?>(null)
+    }
     var showDeleteLocalDataDialog by remember(avatarStorageKey) { mutableStateOf(false) }
     var isDeletingLocalData by remember(avatarStorageKey) { mutableStateOf(false) }
     var isExportingLocalData by remember(avatarStorageKey) { mutableStateOf(false) }
@@ -395,7 +398,7 @@ internal fun ProfileScreen(
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     } else {
-                        val hasActivePlan = planBindingState.bindings.any { it.status == "ACTIVE" }
+                        val hasActivePlan = planBindingState.bindings.any { it.status.equals("active", ignoreCase = true) }
                         Text(
                             if (hasActivePlan) "机构计划生效" else "已登录",
                             color = Mint,
@@ -587,7 +590,7 @@ internal fun ProfileScreen(
                 ReHealthCardBlock {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("保险计划", color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        if (planBindingState.loading || planBindingState.binding) {
+                        if (planBindingState.loading || planBindingState.isBusy) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Mint, strokeWidth = 2.dp)
                         } else {
                             IconButton(
@@ -601,6 +604,7 @@ internal fun ProfileScreen(
                     if (planBindingState.bindings.isNotEmpty()) {
                         Text("已加入的机构计划", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
                         planBindingState.bindings.forEach { binding ->
+                            val isThisRevoking = planBindingState.revokingBindingId == binding.bindingId
                             Column(
                                 Modifier.fillMaxWidth()
                                     .padding(top = 8.dp)
@@ -622,11 +626,35 @@ internal fun ProfileScreen(
                                     modifier = Modifier.padding(top = 3.dp),
                                 )
                                 Text(
-                                    if (binding.status == "ACTIVE") "生效中" else binding.status,
+                                    if (binding.status.equals("active", ignoreCase = true)) "生效中" else binding.status,
                                     color = Mint,
                                     fontSize = 11.sp,
                                     modifier = Modifier.padding(top = 3.dp),
                                 )
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = { pendingRevokeBinding = binding },
+                                    enabled = !planBindingState.isBusy && !planBindingState.loading,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFD94C4C).copy(alpha = 0.55f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = Color(0xFFD94C4C),
+                                        disabledContentColor = Muted,
+                                    ),
+                                ) {
+                                    if (isThisRevoking) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            color = Color(0xFFD94C4C),
+                                            strokeWidth = 2.dp,
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("正在撤回授权…", fontSize = 12.sp)
+                                    } else {
+                                        Text("撤回健康数据授权", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                }
                             }
                         }
                     }
@@ -671,7 +699,7 @@ internal fun ProfileScreen(
                                 }
                                 Button(
                                     onClick = { planBindingViewModel.bindSelected(candidate) },
-                                    enabled = planBindingState.agreed && !planBindingState.binding,
+                                    enabled = planBindingState.agreed && !planBindingState.isBusy,
                                 ) {
                                     Text("加入", fontSize = 12.sp)
                                 }
@@ -991,6 +1019,50 @@ internal fun ProfileScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutDialog = false }) { Text("取消") }
+            },
+        )
+    }
+    pendingRevokeBinding?.let { target ->
+        val planDisplayName = target.planName ?: target.planId.takeUnless { it == "NONE" } ?: "健康管理授权"
+        AlertDialog(
+            onDismissRequest = { if (!planBindingState.isBusy) pendingRevokeBinding = null },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = Color.White,
+            titleContentColor = Ink,
+            textContentColor = Ink,
+            title = { Text("撤回健康数据授权", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "计划：$planDisplayName",
+                        color = Ink,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        "撤回授权后，将立即停止向该保险机构共享健康评估与关怀计划反馈数据；您保存在本机的穿戴健康数据不受影响。",
+                        color = Muted,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !planBindingState.isBusy,
+                    onClick = {
+                        pendingRevokeBinding = null
+                        planBindingViewModel.revokeSelected(target)
+                    },
+                ) {
+                    Text("确认撤回", color = Color(0xFFD94C4C), fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !planBindingState.isBusy,
+                    onClick = { pendingRevokeBinding = null },
+                ) { Text("取消") }
             },
         )
     }

@@ -89,9 +89,13 @@ private class FakeFeedbackDao : InterventionFeedbackDao {
     override suspend fun pendingUploads(ownerUserId: String, now: Long): List<InterventionFeedbackEntity> = emptyList()
     override fun observeFeedback(ownerUserId: String, feedbackId: String): Flow<InterventionFeedbackEntity?> =
         flowOf(rows.find { it.ownerUserId == ownerUserId && it.id == feedbackId })
+    override suspend fun findById(ownerUserId: String, feedbackId: String): InterventionFeedbackEntity? =
+        rows.find { it.ownerUserId == ownerUserId && it.id == feedbackId }
     override suspend fun getLatestForIntervention(ownerUserId: String, interventionId: String): InterventionFeedbackEntity? = null
     override fun observePendingFeedback(ownerUserId: String): Flow<List<InterventionFeedbackEntity>> = flowOf(emptyList())
     override suspend fun supersedeForOccurrence(ownerUserId: String, occurrenceId: String) = Unit
+    override suspend fun supersedeForBinding(ownerUserId: String, bindingId: String): Int = 0
+    override suspend fun supersedeForBindingOrTenant(ownerUserId: String, bindingId: String, tenantId: Int): Int = 0
     override suspend fun supersedeDeadLettersForIntervention(ownerUserId: String, interventionId: String) = Unit
     override suspend fun completedFeedbackSince(ownerUserId: String, since: Long): List<InterventionFeedbackEntity> =
         rows.filter { it.ownerUserId == ownerUserId && it.checkedAt >= since }

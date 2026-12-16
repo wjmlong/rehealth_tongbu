@@ -21,6 +21,9 @@ interface InterventionFeedbackDao {
     @Query("SELECT * FROM intervention_feedback_queue WHERE owner_user_id = :ownerUserId AND id = :feedbackId LIMIT 1")
     fun observeFeedback(ownerUserId: String, feedbackId: String): Flow<InterventionFeedbackEntity?>
 
+    @Query("SELECT * FROM intervention_feedback_queue WHERE owner_user_id = :ownerUserId AND id = :feedbackId LIMIT 1")
+    suspend fun findById(ownerUserId: String, feedbackId: String): InterventionFeedbackEntity?
+
     @Query("SELECT * FROM intervention_feedback_queue WHERE owner_user_id = :ownerUserId AND intervention_id = :interventionId ORDER BY created_at DESC LIMIT 1")
     suspend fun getLatestForIntervention(ownerUserId: String, interventionId: String): InterventionFeedbackEntity?
 
@@ -33,6 +36,20 @@ interface InterventionFeedbackDao {
             "AND upload_status IN ('pending', 'retry', 'failed', 'dead_letter')",
     )
     suspend fun supersedeForOccurrence(ownerUserId: String, occurrenceId: String)
+
+    @Query(
+        "UPDATE intervention_feedback_queue SET upload_status = 'superseded' " +
+            "WHERE owner_user_id = :ownerUserId AND binding_id = :bindingId " +
+            "AND upload_status IN ('pending', 'retry', 'failed', 'dead_letter')",
+    )
+    suspend fun supersedeForBinding(ownerUserId: String, bindingId: String): Int
+
+    @Query(
+        "UPDATE intervention_feedback_queue SET upload_status = 'superseded' " +
+            "WHERE owner_user_id = :ownerUserId AND (binding_id = :bindingId OR tenant_id = :tenantId) " +
+            "AND upload_status IN ('pending', 'retry', 'failed', 'dead_letter')",
+    )
+    suspend fun supersedeForBindingOrTenant(ownerUserId: String, bindingId: String, tenantId: Int): Int
 
     @Query(
         "UPDATE intervention_feedback_queue SET upload_status = 'superseded' " +

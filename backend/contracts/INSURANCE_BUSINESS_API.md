@@ -199,6 +199,7 @@ DRAFT -> SNAPSHOT_FROZEN -> JOB_QUEUED -> RUNNING
 | `GET` | `/rehealth/mobile/insurance/plans/current` | 查询当前有效计划 |
 | `GET` | `/rehealth/mobile/insurance/plans/active` | 返回当前 APP 用户在所有有效保险服务关系中的有效绑定数组（每条含 `tenantId`） |
 | `POST` | `/rehealth/mobile/insurance/plans/{bindingId}/feedback` | 幂等回传完成率、依从性和有界结果摘要 |
+| `POST` | `/rehealth/mobile/insurance/plans/{bindingId}/revoke` | 用户自主撤回健康数据授权并终止本人拥有的 `bindingId`（`status='unbound'` + `unbound_at`；当关联授权无其他活跃绑定时写 `consent.status='revoked'` / `revoked_at`，并同步 `subject/enrollment.consent_status='revoked'`），记录脱敏审计日志；重复撤回幂等返回，越权 403 / 不存在 404；撤回后可通过 `bindable-policies` + `bind` 重新授权绑定 |
 | `GET` | `/rehealth/mobile/insurance/care-plans/current` | 查询当前登录用户各机构的生效发布版本、今日任务及权威 28 日依从性 |
 | `POST` | `/rehealth/mobile/insurance/care-plan-occurrences/{occurrenceId}/feedback` | 按稳定任务实例幂等提交完成、部分完成、跳过或不适用执行事实 |
 
@@ -206,7 +207,7 @@ DRAFT -> SNAPSHOT_FROZEN -> JOB_QUEUED -> RUNNING
 
 计划绑定、当前计划查询和干预反馈还会实时检查 `sys_user_tenant`、用户账号及保险租户均处于启用状态。撤销租户成员关系或停用租户后，即使旧的投保人映射、计划绑定或 App 登录令牌仍存在，也必须拒绝继续访问；读取计划关联的保单和授权记录必须同时包含 `tenant_id`，不能使用裸主键跨租户读取。
 
-版本化计划依从性采用滚动 28 个自然日：窗口内已经到期的有效任务进入分母；当天已反馈任务即使尚未到期也进入统计。项目 `scoring_weight` 同时作用于分子、分母，完成计 1、部分完成计 0.5、跳过计 0，不适用排除。无有效分母时返回空分数，不显示 0%。Android 已接入类型化 DTO、Room v19 离线队列和归因页展示；零输入一键绑定 UI 已完成（“我的”页展示候选保单、计划名称与服务专员卡片，绑定成功后显示“已加入的机构计划”），用户撤回授权入口和真机产品验收仍待完成。
+版本化计划依从性采用滚动 28 个自然日：窗口内已经到期的有效任务进入分母；当天已反馈任务即使尚未到期也进入统计。项目 `scoring_weight` 同时作用于分子、分母，完成计 1、部分完成计 0.5、跳过计 0，不适用排除。无有效分母时返回空分数，不显示 0%。Android 已接入类型化 DTO、Room v19 离线队列和归因页展示；零输入一键绑定与自主撤回授权 UI 均已完成（“我的”页展示候选保单、计划名称、服务专员卡片及“已加入的机构计划”卡片内「撤回健康数据授权」二次确认入口，撤回后同步把该绑定/租户下待上传反馈置为 `superseded` 并停止上报），真机产品验收仍待完成。
 
 ## 7. 数据库迁移
 

@@ -3,6 +3,7 @@ package org.jeecg.modules.rehealth.insurance;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.jeecg.modules.rehealth.insurance.entity.InsuranceAuditEventEntity;
 import org.jeecg.modules.rehealth.insurance.entity.InsuranceConsentRecordEntity;
 import org.jeecg.modules.rehealth.insurance.entity.InsuranceInterventionFeedbackEntity;
 import org.jeecg.modules.rehealth.insurance.entity.InsurancePlanBindingEntity;
@@ -10,6 +11,7 @@ import org.jeecg.modules.rehealth.insurance.entity.InsurancePlanCatalogEntity;
 import org.jeecg.modules.rehealth.insurance.entity.InsurancePolicyEntity;
 import org.jeecg.modules.rehealth.insurance.entity.InsurancePolicyLinkEntity;
 import org.jeecg.modules.rehealth.insurance.entity.InsuranceSubjectEntity;
+import org.jeecg.modules.rehealth.insurance.mapper.InsuranceAuditEventMapper;
 import org.jeecg.modules.rehealth.insurance.mapper.InsuranceConsentRecordMapper;
 import org.jeecg.modules.rehealth.insurance.mapper.InsuranceInterventionFeedbackMapper;
 import org.jeecg.modules.rehealth.insurance.mapper.InsurancePlanBindingMapper;
@@ -17,6 +19,8 @@ import org.jeecg.modules.rehealth.insurance.mapper.InsurancePlanCatalogMapper;
 import org.jeecg.modules.rehealth.insurance.mapper.InsurancePolicyLinkMapper;
 import org.jeecg.modules.rehealth.insurance.mapper.InsurancePolicyMapper;
 import org.jeecg.modules.rehealth.insurance.mapper.InsuranceSubjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -36,6 +40,7 @@ import java.util.UUID;
 @Service
 @ConditionalOnProperty(name = "rehealth.software-db.enabled", havingValue = "true")
 public class InsuranceMobilePlanService {
+    private static final Logger log = LoggerFactory.getLogger(InsuranceMobilePlanService.class);
     private static final String ADHERENCE_CALCULATION_VERSION = "insurance-adherence-event-v1";
     private static final String NONE_PLAN_ID = "NONE";
     private static final Set<String> FEEDBACK_TYPES = Set.of(
@@ -54,6 +59,7 @@ public class InsuranceMobilePlanService {
     private final InsuranceInterventionFeedbackMapper feedbackMapper;
     private final ObjectMapper objectMapper;
     private final InsurancePlanCatalogMapper catalogMapper;
+    private final InsuranceAuditEventMapper auditMapper;
 
     @Autowired
     public InsuranceMobilePlanService(
@@ -64,7 +70,8 @@ public class InsuranceMobilePlanService {
             InsurancePlanBindingMapper bindingMapper,
             InsuranceInterventionFeedbackMapper feedbackMapper,
             ObjectMapper objectMapper,
-            InsurancePlanCatalogMapper catalogMapper
+            InsurancePlanCatalogMapper catalogMapper,
+            InsuranceAuditEventMapper auditMapper
     ) {
         this.subjectMapper = subjectMapper;
         this.policyMapper = policyMapper;
@@ -74,6 +81,22 @@ public class InsuranceMobilePlanService {
         this.feedbackMapper = feedbackMapper;
         this.objectMapper = objectMapper;
         this.catalogMapper = catalogMapper;
+        this.auditMapper = auditMapper;
+    }
+
+    /** Constructor kept for focused service tests without an audit mapper. */
+    public InsuranceMobilePlanService(
+            InsuranceSubjectMapper subjectMapper,
+            InsurancePolicyMapper policyMapper,
+            InsurancePolicyLinkMapper linkMapper,
+            InsuranceConsentRecordMapper consentMapper,
+            InsurancePlanBindingMapper bindingMapper,
+            InsuranceInterventionFeedbackMapper feedbackMapper,
+            ObjectMapper objectMapper,
+            InsurancePlanCatalogMapper catalogMapper
+    ) {
+        this(subjectMapper, policyMapper, linkMapper, consentMapper, bindingMapper, feedbackMapper,
+                objectMapper, catalogMapper, null);
     }
 
     /** Constructor kept for focused service tests without the plan catalog and links. */
@@ -85,7 +108,7 @@ public class InsuranceMobilePlanService {
             InsuranceInterventionFeedbackMapper feedbackMapper,
             ObjectMapper objectMapper
     ) {
-        this(subjectMapper, policyMapper, null, consentMapper, bindingMapper, feedbackMapper, objectMapper, null);
+        this(subjectMapper, policyMapper, null, consentMapper, bindingMapper, feedbackMapper, objectMapper, null, null);
     }
 
     @Transactional
@@ -155,9 +178,10 @@ public class InsuranceMobilePlanService {
             binding.setPlanId(planId);
             binding.setCreatedAt(now);
         }
+        boolean wasActive = "active".equalsIgnoreCase(binding.getStatus());
         binding.setConsentId(consent.getId());
         binding.setStatus("active");
-        binding.setBoundAt(binding.getBoundAt() == null ? now : binding.getBoundAt());
+        binding.setBoundAt(binding.getBoundAt() == null || !wasActive ? now : binding.getBoundAt());
         binding.setUnboundAt(null);
         binding.setSourceSystem("rehealth_app");
         binding.setSourceRecordId(trim(request.sourceRecordId(), 128));
@@ -170,6 +194,7 @@ public class InsuranceMobilePlanService {
         subject.setConsentedAt(now);
         subject.setUpdatedAt(now);
         subjectMapper.updateById(subject);
+        subjectMapper.grantEnrollmentConsent(tenantId, subject.getSubjectRef(), consentVersion, now, now);
         return response(binding, policy, consent);
     }
 
@@ -437,6 +462,144 @@ public class InsuranceMobilePlanService {
         if (completedCount != null) response.put("completedCount", completedCount);
         if (completionRate != null) response.put("adherenceScore", completionRate);
         return response;
+    }
+
+    /**
+     * Revokes the authenticated APP user's health data consent and terminates the
+     * owned plan binding atomically. Repeated calls on an already-terminated
+     * binding return the current terminated state idempotently.
+     */
+    @Transactional
+    public InsuranceMobilePlanRevokeResponse revoke(
+            String userId,
+            String bindingId,
+            InsuranceMobilePlanRequest.Revoke request
+    ) {
+        String normalizedUserId = required(userId, "userId", 64);
+        String normalizedBindingId = required(bindingId, "bindingId", 64);
+        String reason = request == null ? null : trim(request.reason(), 255);
+
+        InsurancePlanBindingEntity binding = bindingMapper.selectById(normalizedBindingId);
+        if (binding == null || binding.getTenantId() == null || binding.getSubjectRef() == null) {
+            throw InsuranceApiException.notFound("insurance plan binding was not found");
+        }
+        InsuranceSubjectEntity subject = subjectMapper.selectOne(
+                new LambdaQueryWrapper<InsuranceSubjectEntity>()
+                        .eq(InsuranceSubjectEntity::getTenantId, binding.getTenantId())
+                        .eq(InsuranceSubjectEntity::getSubjectRef, binding.getSubjectRef())
+                        .eq(InsuranceSubjectEntity::getRehealthUserId, normalizedUserId)
+                        .last("LIMIT 1"));
+        if (subject == null) {
+            throw InsuranceApiException.forbidden("binding does not belong to the current user");
+        }
+
+        InsuranceConsentRecordEntity consent = binding.getConsentId() == null ? null : consentMapper.selectOne(
+                new LambdaQueryWrapper<InsuranceConsentRecordEntity>()
+                        .eq(InsuranceConsentRecordEntity::getTenantId, binding.getTenantId())
+                        .eq(InsuranceConsentRecordEntity::getId, binding.getConsentId())
+                        .last("LIMIT 1"));
+
+        if (!"active".equalsIgnoreCase(binding.getStatus())) {
+            return new InsuranceMobilePlanRevokeResponse(
+                    binding.getTenantId(),
+                    binding.getId(),
+                    binding.getPlanId(),
+                    binding.getStatus(),
+                    consent == null ? null : consent.getRevokedAt(),
+                    binding.getUnboundAt(),
+                    true
+            );
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        binding.setStatus("unbound");
+        binding.setUnboundAt(now);
+        binding.setUpdatedAt(now);
+        bindingMapper.updateById(binding);
+
+        boolean consentRevoked = false;
+        LocalDateTime consentRevokedAt = consent == null ? null : consent.getRevokedAt();
+        if (consent != null) {
+            Long otherActiveUsingConsent = bindingMapper.selectCount(
+                    new LambdaQueryWrapper<InsurancePlanBindingEntity>()
+                            .eq(InsurancePlanBindingEntity::getTenantId, binding.getTenantId())
+                            .eq(InsurancePlanBindingEntity::getSubjectRef, binding.getSubjectRef())
+                            .eq(InsurancePlanBindingEntity::getConsentId, consent.getId())
+                            .eq(InsurancePlanBindingEntity::getStatus, "active")
+                            .ne(InsurancePlanBindingEntity::getId, binding.getId()));
+            if (otherActiveUsingConsent == null || otherActiveUsingConsent < 1) {
+                if (!"revoked".equalsIgnoreCase(consent.getStatus()) || consent.getRevokedAt() == null) {
+                    consent.setStatus("revoked");
+                    consent.setRevokedAt(now);
+                    consent.setUpdatedAt(now);
+                    consentMapper.updateById(consent);
+                    consentRevoked = true;
+                    consentRevokedAt = now;
+                }
+            }
+        }
+
+        Long remainingActiveBindings = bindingMapper.selectCount(
+                new LambdaQueryWrapper<InsurancePlanBindingEntity>()
+                        .eq(InsurancePlanBindingEntity::getTenantId, binding.getTenantId())
+                        .eq(InsurancePlanBindingEntity::getSubjectRef, binding.getSubjectRef())
+                        .eq(InsurancePlanBindingEntity::getStatus, "active")
+                        .ne(InsurancePlanBindingEntity::getId, binding.getId()));
+        boolean subjectConsentRevoked = false;
+        if (remainingActiveBindings == null || remainingActiveBindings < 1) {
+            subject.setConsentStatus("revoked");
+            subject.setUpdatedAt(now);
+            subjectMapper.updateById(subject);
+            subjectMapper.revokeEnrollmentConsent(binding.getTenantId(), subject.getSubjectRef(), now);
+            subjectConsentRevoked = true;
+        }
+
+        recordRevokeAudit(normalizedUserId, binding, consentRevoked, subjectConsentRevoked, reason, now);
+        log.info("Insurance plan binding consent revoked: tenantId={}, bindingId={}, consentRevoked={}, subjectConsentRevoked={}",
+                binding.getTenantId(), binding.getId(), consentRevoked, subjectConsentRevoked);
+
+        return new InsuranceMobilePlanRevokeResponse(
+                binding.getTenantId(),
+                binding.getId(),
+                binding.getPlanId(),
+                binding.getStatus(),
+                consentRevokedAt,
+                now,
+                false
+        );
+    }
+
+    private void recordRevokeAudit(
+            String actorUserId,
+            InsurancePlanBindingEntity binding,
+            boolean consentRevoked,
+            boolean subjectConsentRevoked,
+            String reason,
+            LocalDateTime now
+    ) {
+        if (auditMapper == null) {
+            return;
+        }
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("bindingId", binding.getId());
+        metadata.put("planId", binding.getPlanId());
+        metadata.put("consentId", binding.getConsentId());
+        metadata.put("consentRevoked", consentRevoked);
+        metadata.put("subjectConsentRevoked", subjectConsentRevoked);
+        metadata.put("hasReason", reason != null);
+        if (reason != null) {
+            metadata.put("reason", reason);
+        }
+        InsuranceAuditEventEntity event = new InsuranceAuditEventEntity();
+        event.setId(uuid());
+        event.setTenantId(binding.getTenantId());
+        event.setActorUserId(actorUserId);
+        event.setAction("consent.revoke");
+        event.setResourceType("insurance_plan_binding");
+        event.setResourceId(binding.getId());
+        event.setMetadataJson(json(metadata));
+        event.setCreatedAt(now);
+        auditMapper.insert(event);
     }
 
     private InsuranceMobilePlanResponse response(

@@ -44,4 +44,9 @@ public final class InsuranceMobilePlanRequest {
             String note
     ) {
     }
+
+    public record Revoke(
+            String reason
+    ) {
+    }
 }

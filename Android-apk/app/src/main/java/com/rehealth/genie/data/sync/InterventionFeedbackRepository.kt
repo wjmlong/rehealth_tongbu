@@ -83,8 +83,13 @@ class InterventionFeedbackRepository(
      * Attempt to upload pending feedback. Returns updated entity or null if 401 detected.
      */
     suspend fun uploadFeedback(feedback: InterventionFeedbackEntity): InterventionFeedbackEntity? {
-        if (feedback.ownerUserId != userIdProvider()) {
+        val currentOwner = userIdProvider()
+        if (feedback.ownerUserId != currentOwner) {
             return feedback.toDeadLetter("feedback_owner_mismatch")
+        }
+        val latestRow = currentOwner?.takeIf(String::isNotBlank)?.let { dao.findById(it, feedback.id) }
+        if (latestRow != null && latestRow.uploadStatus == "superseded") {
+            return latestRow
         }
         if (feedback.occurrenceId != null) {
             return uploadInstitutionCarePlanFeedback(feedback)
@@ -180,6 +185,24 @@ class InterventionFeedbackRepository(
 
     suspend fun getPendingUploads(): List<InterventionFeedbackEntity> =
         userIdProvider()?.takeIf(String::isNotBlank)?.let { dao.pendingUploads(it) }.orEmpty()
+
+    /**
+     * Marks any not-yet-uploaded feedback for a revoked binding (and, when no active consent
+     * remains for the tenant, all pending versioned care-plan feedback for that tenant) as
+     * `superseded` so the worker immediately stops uploading to the revoked insurer.
+     */
+    suspend fun cancelPendingForRevokedBinding(
+        bindingId: String,
+        tenantId: Int,
+        includeTenant: Boolean = true,
+    ): Int {
+        val ownerUserId = userIdProvider()?.takeIf(String::isNotBlank) ?: return 0
+        return if (includeTenant) {
+            dao.supersedeForBindingOrTenant(ownerUserId, bindingId, tenantId)
+        } else {
+            dao.supersedeForBinding(ownerUserId, bindingId)
+        }
+    }
 
     suspend fun saveFeedback(feedback: InterventionFeedbackEntity) = dao.update(feedback)
 

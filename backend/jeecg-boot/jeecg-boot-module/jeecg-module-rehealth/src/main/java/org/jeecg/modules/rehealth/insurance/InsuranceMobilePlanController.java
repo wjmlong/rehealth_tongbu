@@ -74,6 +74,15 @@ public class InsuranceMobilePlanController {
         return respond(() -> service.feedback(currentUserId(), bindingId, request));
     }
 
+    @PostMapping("/plans/{bindingId}/revoke")
+    @Operation(summary = "Revoke health data consent and terminate the owned insurance plan binding")
+    public ResponseEntity<Result<InsuranceMobilePlanRevokeResponse>> revoke(
+            @PathVariable String bindingId,
+            @RequestBody(required = false) InsuranceMobilePlanRequest.Revoke request
+    ) {
+        return respond(() -> service.revoke(currentUserId(), bindingId, request));
+    }
+
     @GetMapping("/care-plans/current")
     @Operation(summary = "List current institution-authored care plans, today's tasks, and rolling 28-day adherence")
     public ResponseEntity<Result<List<InsuranceMobileCarePlanResponse.Plan>>> currentCarePlans() {

@@ -45,7 +45,7 @@ http://localhost:8080/jeecg-boot/rehealth/mobile
 
 只有 `GET /rehealth/mobile/health` 标记了 `@IgnoreAuth`。所有生产型移动端点都使用 JeecgBoot 常规认证流程。
 
-保险计划接口同样只接受当前 Jeecg 登录身份。APP 服务用户不加入机构后台的 `sys_user_tenant` 成员目录；服务端以当前登录用户在 `rehealth_insurance_subject` 中的有效服务关系为入口，并继续校验保险租户、保单、授权和计划绑定均有效。一个 APP 用户可以同时拥有多家机构的有效绑定，`GET /insurance/plans/active` 返回全部绑定。保险反馈必须带稳定的计划项标识和完成事实，服务端忽略客户端自报的依从分，统一按 `completedCount / expectedCount` 计算。App 只回传计划、授权、完成事实、验证方式和有界结果摘要；原始心率、血压、睡眠、ECG、手机号和身份证号不得进入保险接口。Android 已接入按用户与机构绑定隔离的 Room v18 离线反馈队列，Room v19 再为版本化机构计划任务增加稳定 `occurrence_id` 并接入归因页执行入口；授权/撤回 UI 仍待完成。
+保险计划接口同样只接受当前 Jeecg 登录身份。APP 服务用户不加入机构后台的 `sys_user_tenant` 成员目录；服务端以当前登录用户在 `rehealth_insurance_subject` 中的有效服务关系为入口，并继续校验保险租户、保单、授权和计划绑定均有效。一个 APP 用户可以同时拥有多家机构的有效绑定，`GET /insurance/plans/active` 返回全部绑定。保险反馈必须带稳定的计划项标识和完成事实，服务端忽略客户端自报的依从分，统一按 `completedCount / expectedCount` 计算。App 只回传计划、授权、完成事实、验证方式和有界结果摘要；原始心率、血压、睡眠、ECG、手机号和身份证号不得进入保险接口。Android 已接入按用户与机构绑定隔离的 Room v18 离线反馈队列，Room v19 再为版本化机构计划任务增加稳定 `occurrence_id` 并接入归因页执行入口，个人中心「已加入的机构计划」卡片已接入「撤回健康数据授权」二次确认入口（撤回成功后立即将对应绑定/租户下待上传反馈置为 `superseded` 并停止上报）。
 
 ## 端点
 
@@ -63,6 +63,7 @@ http://localhost:8080/jeecg-boot/rehealth/mobile
 | `GET` | `/rehealth/mobile/insurance/plans/current` | 返回当前认证用户的有效保险计划绑定；没有绑定时返回 `null`。 |
 | `GET` | `/rehealth/mobile/insurance/plans/active` | 返回当前认证 APP 用户在全部有效保险服务关系中的有效计划绑定；每条包含 `tenantId`，不依赖后台机构成员关系。 |
 | `POST` | `/rehealth/mobile/insurance/plans/{bindingId}/feedback` | 按 `sourceRecordId` 幂等回传计划项完成事实。`feedbackType` 限 `completed`、`partially_completed`、`skipped`、`not_applicable`；`verificationType` 限 `self_report`、`device_verified`、`staff_confirmed`。除不适用外必须有 `planItemId`，服务端以最多 366 的正数 `expectedCount` 和不超过它的 `completedCount` 计算依从性，客户端 `completionRate/adherenceScore` 不作为权威值。 |
+| `POST` | `/rehealth/mobile/insurance/plans/{bindingId}/revoke` | 校验当前登录用户对 `bindingId` 的所有权（不存在 404、非本人 403），在同一事务内终止绑定（`status='unbound'` + `unbound_at`）、为无其他活跃绑定的授权写 `status='revoked'` 与 `revoked_at` 并同步 `subject/enrollment.consent_status='revoked'`，写入脱敏审计日志；重复撤回幂等返回当前终止状态。 |
 | `POST` | `/rehealth/mobile/viomi/bind` | 使用服务端云米账号验证 IMEI，并持久化哈希后的 ReHealth 绑定。 |
 | `POST` | `/rehealth/mobile/viomi/sync` | 在最长 31 天的 Epoch 毫秒时间窗内拉取心率、血压和血氧历史；将无偏移量的厂商时间戳按 Asia/Shanghai 解释，拒绝无效生理值，通过硬件接入完成持久化后返回规范化记录。 |
 | `POST` | `/rehealth/mobile/measurements/batch` | 经 Gateway 路由的 Device Service 权威端校验 `telemetry-v2`，并在事务中将测量、睡眠、活动和饮食记录写入 TimescaleDB；重复重试返回现有收据。 |

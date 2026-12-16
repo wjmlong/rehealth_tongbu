@@ -3,6 +3,11 @@
 > 最后核对：2026-12-16。本文档是仓库唯一的当前状态入口；历史验收记录只保存在
 > `docs/archive/acceptance/`，不得作为当前实现或发布状态的依据。
 
+## 2026-12-16 RH-5 用户侧自主撤回保险健康数据授权闭环
+
+- **后端认证撤回端点**：`InsuranceMobilePlanController` 新增 `POST /rehealth/mobile/insurance/plans/{bindingId}/revoke`，仅允许 `bindingId` 归属的当前登录用户本人撤回（不存在返回 404、越权返回 403），重复撤回幂等返回；同一事务内终止 `rehealth_insurance_plan_binding`（`status='unbound'` + `unbound_at`）、为关联生效 `rehealth_insurance_consent` 补写 `status='revoked'` 与 `revoked_at`、同步 `rehealth_insurance_subject`/`rehealth_insurance_enrollment.consent_status='revoked'`（无剩余活跃绑定时），并记录脱敏审计事件（`rehealth_insurance_audit_event` + SLF4J 无 PII 日志）；撤回后不再出现在 `active()`/`current()` 中，且后续仍可通过 `bindable-policies` + `bind` 重新授权绑定。契约已同步至 `rehealth-mobile-v1.openapi.json`（v1.9.0）、`INSURANCE_BUSINESS_API.md` 与 `MOBILE_API.md`。
+- **Android 端撤回入口与队列停报**：接入 `ReHealthApi`/`ReHealthMobileApi`/`AuthenticatedApiClient` 及 `InsurancePlanRevokeRequestDto`/`ResponseDto`；`ProfileScreen`「已加入的机构计划」卡片内新增「撤回健康数据授权」按钮与二次确认弹窗（明确提示仅停止向该保险机构共享评估与关怀计划反馈数据、本机穿戴健康数据不受影响）；撤回成功后通过 `InterventionFeedbackRepository.cancelPendingForRevokedBinding` 将该绑定/租户下待上传机构干预反馈置为 `superseded` 并停止上报，同时刷新有效计划/候选保单与洞察页绑定状态。
+
 ## 2026-12-16 Android 穿戴体验与产品主流程重构
 
 已完成 Android 端 WP-1 ～ WP-8 阶段重构并通过本地单元测试与 Debug/Release 构建校验：

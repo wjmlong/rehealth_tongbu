@@ -8,6 +8,8 @@ import com.rehealth.genie.network.dto.InterventionFeedbackRequest
 import com.rehealth.genie.network.dto.InterventionGenerateRequestDto
 import com.rehealth.genie.network.dto.InsurancePlanBindRequestDto
 import com.rehealth.genie.network.dto.InsurancePlanFeedbackRequestDto
+import com.rehealth.genie.network.dto.InsurancePlanRevokeRequestDto
+import com.rehealth.genie.network.dto.InsurancePlanRevokeResponseDto
 import com.rehealth.genie.network.dto.InstitutionCarePlanFeedbackRequestDto
 import com.rehealth.genie.network.dto.HealthInterviewAnswerDto
 import com.rehealth.genie.network.dto.HealthInterviewSubmitRequestDto
@@ -164,6 +166,42 @@ class ReHealthMobileApiRouteContractTest {
             ),
         )
         assertRequest("/jeecg-boot/rehealth/mobile/insurance/plans/binding-1/feedback", "POST")
+    }
+
+    @Test
+    fun `revokes insurance plan consent on binding revoke route`() = runTest {
+        server.start()
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"success":true,"code":200,"result":{"tenantId":1000,"bindingId":"binding-1","planId":"PLAN-1","status":"unbound","consentRevokedAt":"2026-12-16T10:00:00","unboundAt":"2026-12-16T10:00:00","idempotentReplay":false}}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"success":true,"code":200,"result":{"tenantId":1000,"bindingId":"binding-1","planId":"PLAN-1","status":"unbound","consentRevokedAt":"2026-12-16T10:00:00","unboundAt":"2026-12-16T10:00:00","idempotentReplay":true}}""",
+            ),
+        )
+        val api = ReHealthMobileApi(
+            baseUrl = server.url("/jeecg-boot/").toString(),
+            httpClient = OkHttpClient(),
+            apiToken = "synthetic-test-token",
+        )
+
+        val first = assertIs<RemotePhmOutcome.Success<*>>(
+            api.revokeInsurancePlan("binding-1", InsurancePlanRevokeRequestDto(reason = "用户主动撤回")),
+        ).data as InsurancePlanRevokeResponseDto
+        assertEquals(1000, first.tenantId)
+        assertEquals("binding-1", first.bindingId)
+        assertEquals("unbound", first.status)
+        assertEquals(false, first.idempotentReplay)
+        val firstReq = assertRequest("/jeecg-boot/rehealth/mobile/insurance/plans/binding-1/revoke", "POST")
+        assertTrue(firstReq.body.readUtf8().contains("用户主动撤回"))
+
+        val replay = assertIs<RemotePhmOutcome.Success<*>>(
+            api.revokeInsurancePlan("binding-1"),
+        ).data as InsurancePlanRevokeResponseDto
+        assertEquals(true, replay.idempotentReplay)
+        assertRequest("/jeecg-boot/rehealth/mobile/insurance/plans/binding-1/revoke", "POST")
     }
 
     @Test

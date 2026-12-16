@@ -205,6 +205,13 @@ class AuthenticatedApiClient internal constructor(
         mobileApi.submitInsurancePlanFeedback(bindingId, request)
     }
 
+    suspend fun revokeInsurancePlan(
+        bindingId: String,
+        request: InsurancePlanRevokeRequestDto = InsurancePlanRevokeRequestDto(),
+    ): ApiResult<InsurancePlanRevokeResponseDto> = executeWithAuth(businessErrorsAsInvalidRequest = true) {
+        mobileApi.revokeInsurancePlan(bindingId, request)
+    }
+
     suspend fun getCurrentInstitutionCarePlans(): ApiResult<List<InstitutionCarePlanDto>> = executeWithAuth {
         mobileApi.getCurrentInstitutionCarePlans()
     }

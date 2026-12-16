@@ -174,6 +174,8 @@ fun AttributionScreen(
 
     LaunchedEffect(behaviorOwnerKey) {
         behaviorViewModel.refreshToday()
+        feedbackViewModel.refreshActiveBindings()
+        feedbackViewModel.refreshInstitutionCarePlans()
     }
 
     var selectedPeriod by remember(behaviorOwnerKey) { mutableStateOf(AttributionPeriod.DAYS_7) }

@@ -43,6 +43,22 @@ data class InsurancePlanBindingDto(
     val boundAt: String,
 )
 
+@JsonClass(generateAdapter = true)
+data class InsurancePlanRevokeRequestDto(
+    val reason: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class InsurancePlanRevokeResponseDto(
+    val tenantId: Int,
+    val bindingId: String,
+    val planId: String,
+    val status: String,
+    val consentRevokedAt: String? = null,
+    val unboundAt: String? = null,
+    val idempotentReplay: Boolean = false,
+)
+
 /**
  * 当前 App 用户的服务专员信息（保险侧服务关系）。
  * 无服务关系时服务端返回 null，客户端展示“暂无专属服务专员”。
