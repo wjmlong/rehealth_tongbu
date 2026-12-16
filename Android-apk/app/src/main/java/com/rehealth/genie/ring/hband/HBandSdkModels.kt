@@ -10,6 +10,8 @@ import com.rehealth.genie.ring.RingFeatureType
 import com.rehealth.genie.ring.RingEcgContactStatus
 import com.rehealth.genie.ring.RingEcgLead
 import com.rehealth.genie.ring.RingEcgLiveState
+import com.rehealth.genie.ring.WearableDailySettingToggle
+import com.rehealth.genie.ring.WearableDailySettings
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
@@ -39,6 +41,9 @@ internal data class HBandCapabilities(
     val bodyComposition: Boolean = false,
     val bloodGlucoseCalibration: Boolean = false,
     val womensHealth: Boolean = false,
+    val raiseToWake: Boolean = false,
+    val sedentaryReminder: Boolean = false,
+    val findDeviceByPhone: Boolean = false,
 ) {
     val supportedMetrics: Set<RingMetricType>
         get() = buildSet {
@@ -92,6 +97,9 @@ internal data class HBandCapabilityPatch(
     val bodyComposition: Boolean? = null,
     val bloodGlucoseCalibration: Boolean? = null,
     val womensHealth: Boolean? = null,
+    val raiseToWake: Boolean? = null,
+    val sedentaryReminder: Boolean? = null,
+    val findDeviceByPhone: Boolean? = null,
 )
 
 internal fun supportsHBandHrvHistory(deviceFeature: Boolean, hrvType: Int): Boolean =
@@ -131,6 +139,9 @@ internal fun HBandCapabilities.apply(patch: HBandCapabilityPatch): HBandCapabili
     bodyComposition = patch.bodyComposition ?: bodyComposition,
     bloodGlucoseCalibration = patch.bloodGlucoseCalibration ?: bloodGlucoseCalibration,
     womensHealth = patch.womensHealth ?: womensHealth,
+    raiseToWake = patch.raiseToWake ?: raiseToWake,
+    sedentaryReminder = patch.sedentaryReminder ?: sedentaryReminder,
+    findDeviceByPhone = patch.findDeviceByPhone ?: findDeviceByPhone,
 )
 
 internal fun HBandCapabilities.supportsDirectMeasurement(type: RingMetricType): Boolean = when (type) {
@@ -331,6 +342,65 @@ internal data class HBandSyncOptions(
 )
 
 private val emptyHBandBatteryInfo: StateFlow<RingBatteryInfo?> = MutableStateFlow(null)
+private val emptyHBandDailySettings: StateFlow<WearableDailySettings> =
+    MutableStateFlow(WearableDailySettings())
+
+internal data class HBandCustomSettingSnapshot(
+    val supportsAutoHeartRate: Boolean,
+    val autoHeartRateEnabled: Boolean,
+    val supportsAutoBloodPressure: Boolean,
+    val autoBloodPressureEnabled: Boolean,
+    val is24Hour: Boolean,
+)
+
+internal data class HBandDailySettingSnapshot(
+    val connected: Boolean,
+    val capabilities: HBandCapabilities,
+    val isLoading: Boolean = false,
+    val custom: HBandCustomSettingSnapshot? = null,
+    val raiseToWakeEnabled: Boolean? = null,
+    val sedentaryReminderEnabled: Boolean? = null,
+    val sedentaryThresholdMinutes: Int? = null,
+    val autoBloodOxygenEnabled: Boolean? = null,
+)
+
+internal fun mapHBandDailySettings(snapshot: HBandDailySettingSnapshot): WearableDailySettings {
+    if (!snapshot.connected) return WearableDailySettings()
+    val supportsAutoHeartRate = snapshot.custom?.supportsAutoHeartRate == true
+    val supportsAutoBloodPressure = snapshot.custom?.supportsAutoBloodPressure == true
+    val supportsAutoBloodOxygen = snapshot.capabilities.bloodOxygen && snapshot.autoBloodOxygenEnabled != null
+    val supportsRaiseToWake = snapshot.capabilities.raiseToWake || snapshot.raiseToWakeEnabled != null
+    val supportsSedentaryReminder =
+        snapshot.capabilities.sedentaryReminder || snapshot.sedentaryReminderEnabled != null
+    val supportsTimeFormat24h = snapshot.custom != null
+    val supportsFindDevice = snapshot.capabilities.findDeviceByPhone
+    val isSupported = supportsAutoHeartRate ||
+        supportsAutoBloodPressure ||
+        supportsAutoBloodOxygen ||
+        supportsRaiseToWake ||
+        supportsSedentaryReminder ||
+        supportsTimeFormat24h ||
+        supportsFindDevice
+    return WearableDailySettings(
+        isSupported = isSupported,
+        isLoading = snapshot.isLoading,
+        supportsAutoHeartRate = supportsAutoHeartRate,
+        autoHeartRateEnabled = snapshot.custom?.takeIf { supportsAutoHeartRate }?.autoHeartRateEnabled,
+        supportsAutoBloodPressure = supportsAutoBloodPressure,
+        autoBloodPressureEnabled = snapshot.custom?.takeIf { supportsAutoBloodPressure }?.autoBloodPressureEnabled,
+        supportsAutoBloodOxygen = supportsAutoBloodOxygen,
+        autoBloodOxygenEnabled = snapshot.autoBloodOxygenEnabled.takeIf { supportsAutoBloodOxygen },
+        supportsRaiseToWake = supportsRaiseToWake,
+        raiseToWakeEnabled = snapshot.raiseToWakeEnabled,
+        supportsSedentaryReminder = supportsSedentaryReminder,
+        sedentaryReminderEnabled = snapshot.sedentaryReminderEnabled,
+        sedentaryThresholdMinutes = snapshot.sedentaryThresholdMinutes?.takeIf { it > 0 }
+            ?: WearableDailySettings.DEFAULT_SEDENTARY_THRESHOLD_MINUTES,
+        supportsTimeFormat24h = supportsTimeFormat24h,
+        timeFormat24hEnabled = snapshot.custom?.is24Hour,
+        supportsFindDevice = supportsFindDevice,
+    )
+}
 
 internal fun mapHBandBatteryData(
     isPercent: Boolean,
@@ -355,6 +425,8 @@ internal interface HBandSdkGateway {
     val connectedDevice: StateFlow<RingDevice?>
     val batteryInfo: StateFlow<RingBatteryInfo?>
         get() = emptyHBandBatteryInfo
+    val dailySettings: StateFlow<WearableDailySettings>
+        get() = emptyHBandDailySettings
     val capabilities: StateFlow<HBandCapabilities>
     val liveEcg: StateFlow<RingEcgLiveState>
 
@@ -376,4 +448,7 @@ internal interface HBandSdkGateway {
     suspend fun measure(type: RingMetricType, allowHistoryFallback: Boolean = false): HBandPayload
     suspend fun setBloodGlucoseCalibration(config: BloodGlucoseCalibration): Boolean = false
     suspend fun setMenstrualCycle(config: MenstrualCycleConfig): Boolean = false
+    suspend fun refreshDailySettings(): WearableDailySettings = WearableDailySettings()
+    suspend fun setDailySetting(toggle: WearableDailySettingToggle, enabled: Boolean): Boolean = false
+    suspend fun findWearableDevice(): Boolean = false
 }

@@ -57,6 +57,49 @@ data class MenstrualCycleConfig(
     val lastPeriodStartAt: Long,
 )
 
+enum class WearableDailySettingToggle {
+    AUTO_HEART_RATE,
+    AUTO_BLOOD_PRESSURE,
+    AUTO_BLOOD_OXYGEN,
+    RAISE_TO_WAKE,
+    SEDENTARY_REMINDER,
+    TIME_FORMAT_24H,
+}
+
+data class WearableDailySettings(
+    val isSupported: Boolean = false,
+    val isLoading: Boolean = false,
+    val supportsAutoHeartRate: Boolean = false,
+    val autoHeartRateEnabled: Boolean? = null,
+    val supportsAutoBloodPressure: Boolean = false,
+    val autoBloodPressureEnabled: Boolean? = null,
+    val supportsAutoBloodOxygen: Boolean = false,
+    val autoBloodOxygenEnabled: Boolean? = null,
+    val supportsRaiseToWake: Boolean = false,
+    val raiseToWakeEnabled: Boolean? = null,
+    val supportsSedentaryReminder: Boolean = false,
+    val sedentaryReminderEnabled: Boolean? = null,
+    val sedentaryThresholdMinutes: Int = DEFAULT_SEDENTARY_THRESHOLD_MINUTES,
+    val supportsTimeFormat24h: Boolean = false,
+    val timeFormat24hEnabled: Boolean? = null,
+    val supportsFindDevice: Boolean = false,
+) {
+    val hasAnyControl: Boolean
+        get() = isSupported && (
+            supportsAutoHeartRate ||
+                supportsAutoBloodPressure ||
+                supportsAutoBloodOxygen ||
+                supportsRaiseToWake ||
+                supportsSedentaryReminder ||
+                supportsTimeFormat24h ||
+                supportsFindDevice
+            )
+
+    companion object {
+        const val DEFAULT_SEDENTARY_THRESHOLD_MINUTES = 60
+    }
+}
+
 enum class RingConnectionState {
     UNSUPPORTED,
     PERMISSION_REQUIRED,

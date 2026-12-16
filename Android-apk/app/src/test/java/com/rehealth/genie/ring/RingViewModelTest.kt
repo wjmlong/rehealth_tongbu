@@ -460,6 +460,75 @@ class RingViewModelTest {
         assertFalse(vm.uiState.value.cloudBindingFailed)
     }
 
+    @Test
+    fun `daily settings refresh automatically after sync and support toggles find watch and disconnect reset`() =
+        runTest(dispatcher) {
+            val repo = FakeViewModelRingRepository().apply {
+                dailySettingsOnConnect = WearableDailySettings(
+                    isSupported = true,
+                    supportsAutoHeartRate = true,
+                    autoHeartRateEnabled = false,
+                    supportsRaiseToWake = true,
+                    raiseToWakeEnabled = true,
+                    supportsSedentaryReminder = true,
+                    sedentaryReminderEnabled = false,
+                    supportsTimeFormat24h = true,
+                    timeFormat24hEnabled = true,
+                    supportsFindDevice = true,
+                )
+            }
+            val vm = RingViewModel(
+                repository = repo,
+                dao = FakeViewModelRingDao(),
+                currentUserIdProvider = { "user-1" },
+                reconnectDelaysMillis = emptyList(),
+            )
+
+            vm.connect(TEST_DEVICE)
+            advanceUntilIdle()
+
+            assertEquals(1, repo.refreshDailySettingsCalls)
+            assertEquals(false, vm.uiState.value.wearableDailySettings.autoHeartRateEnabled)
+            assertEquals(true, vm.uiState.value.wearableDailySettings.raiseToWakeEnabled)
+
+            val toggleGate = CompletableDeferred<Unit>()
+            repo.dailySettingGate = toggleGate
+            vm.setWearableDailySetting(WearableDailySettingToggle.AUTO_HEART_RATE, true)
+            runCurrent()
+            assertEquals(WearableDailySettingToggle.AUTO_HEART_RATE, vm.uiState.value.configuringDailySetting)
+            // Concurrent toggles and find-device calls are ignored while a write is in flight.
+            vm.setWearableDailySetting(WearableDailySettingToggle.RAISE_TO_WAKE, false)
+            vm.findWearableDevice()
+            runCurrent()
+            assertEquals(1, repo.setDailySettingCalls)
+            assertEquals(0, repo.findDeviceCalls)
+
+            toggleGate.complete(Unit)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.configuringDailySetting)
+            assertEquals(true, vm.uiState.value.wearableDailySettings.autoHeartRateEnabled)
+            assertEquals("已开启手表自动心率监测", vm.uiState.value.message)
+
+            repo.nextFindDeviceResult = true
+            vm.findWearableDevice()
+            advanceUntilIdle()
+            assertEquals(1, repo.findDeviceCalls)
+            assertFalse(vm.uiState.value.isFindingWearableDevice)
+            assertEquals("手表已震动提醒，请留意身边设备", vm.uiState.value.message)
+
+            repo.nextDailySettingResult = false
+            vm.setWearableDailySetting(WearableDailySettingToggle.SEDENTARY_REMINDER, true)
+            advanceUntilIdle()
+            assertEquals(false, vm.uiState.value.wearableDailySettings.sedentaryReminderEnabled)
+            assertEquals("久坐提醒设置未生效，请确认手表保持连接后重试", vm.uiState.value.message)
+
+            vm.disconnect()
+            advanceUntilIdle()
+            assertEquals(WearableDailySettings(), vm.uiState.value.wearableDailySettings)
+            assertNull(vm.uiState.value.configuringDailySetting)
+            assertFalse(vm.uiState.value.isFindingWearableDevice)
+        }
+
     private fun createWearableManager(
         scope: CoroutineScope,
         repository: RingRepository,
@@ -497,11 +566,19 @@ private class FakeViewModelRingRepository : RingRepository {
     private val mutableConnectionState = MutableStateFlow(RingConnectionState.DISCONNECTED)
     private val mutableConnectedDevice = MutableStateFlow<RingDevice?>(null)
     private val mutableBatteryInfo = MutableStateFlow<RingBatteryInfo?>(null)
+    private val mutableDailySettings = MutableStateFlow(WearableDailySettings())
 
     var connectGate: CompletableDeferred<Unit>? = null
+    var dailySettingGate: CompletableDeferred<Unit>? = null
     var batteryOnConnect: RingBatteryInfo? = null
+    var dailySettingsOnConnect: WearableDailySettings = WearableDailySettings()
     var syncRecordsWritten = 0
     var syncCalls = 0
+    var refreshDailySettingsCalls = 0
+    var setDailySettingCalls = 0
+    var findDeviceCalls = 0
+    var nextDailySettingResult = true
+    var nextFindDeviceResult = true
     var lastSyncMetrics: Set<RingMetricType> = emptySet()
     var autoConnectCalls = 0
     val autoConnectResults = ArrayDeque<Boolean>()
@@ -510,6 +587,7 @@ private class FakeViewModelRingRepository : RingRepository {
     override val connectionState: StateFlow<RingConnectionState> = mutableConnectionState
     override val connectedDevice: StateFlow<RingDevice?> = mutableConnectedDevice
     override val batteryInfo: StateFlow<RingBatteryInfo?> = mutableBatteryInfo
+    override val wearableDailySettings: StateFlow<WearableDailySettings> = mutableDailySettings
     override val supportedMetrics: Set<RingMetricType> = setOf(
         RingMetricType.SLEEP,
         RingMetricType.STEPS,
@@ -530,6 +608,7 @@ private class FakeViewModelRingRepository : RingRepository {
         lastDevice = device
         mutableConnectedDevice.value = device
         mutableBatteryInfo.value = batteryOnConnect
+        mutableDailySettings.value = dailySettingsOnConnect
         mutableConnectionState.value = RingConnectionState.CONNECTED
     }
 
@@ -539,6 +618,7 @@ private class FakeViewModelRingRepository : RingRepository {
         if (next) {
             mutableConnectedDevice.value = lastDevice
             mutableBatteryInfo.value = batteryOnConnect
+            mutableDailySettings.value = dailySettingsOnConnect
             mutableConnectionState.value = RingConnectionState.CONNECTED
         }
         return next
@@ -547,12 +627,14 @@ private class FakeViewModelRingRepository : RingRepository {
     override suspend fun disconnect() {
         mutableConnectedDevice.value = null
         mutableBatteryInfo.value = null
+        mutableDailySettings.value = WearableDailySettings()
         mutableConnectionState.value = RingConnectionState.DISCONNECTED
     }
 
     fun simulateUnexpectedDisconnect() {
         mutableConnectedDevice.value = null
         mutableBatteryInfo.value = null
+        mutableDailySettings.value = WearableDailySettings()
         mutableConnectionState.value = RingConnectionState.DISCONNECTED
     }
 
@@ -577,6 +659,40 @@ private class FakeViewModelRingRepository : RingRepository {
         RingSyncResult(emptySet(), 0, 1_700_000_000_000L)
 
     override suspend fun sendCommand(data: ByteArray): Boolean = false
+
+    override suspend fun refreshWearableDailySettings(): WearableDailySettings {
+        refreshDailySettingsCalls += 1
+        return mutableDailySettings.value
+    }
+
+    override suspend fun setWearableDailySetting(
+        toggle: WearableDailySettingToggle,
+        enabled: Boolean,
+    ): Boolean {
+        setDailySettingCalls += 1
+        dailySettingGate?.await()
+        if (!nextDailySettingResult) return false
+        mutableDailySettings.value = when (toggle) {
+            WearableDailySettingToggle.AUTO_HEART_RATE ->
+                mutableDailySettings.value.copy(autoHeartRateEnabled = enabled)
+            WearableDailySettingToggle.AUTO_BLOOD_PRESSURE ->
+                mutableDailySettings.value.copy(autoBloodPressureEnabled = enabled)
+            WearableDailySettingToggle.AUTO_BLOOD_OXYGEN ->
+                mutableDailySettings.value.copy(autoBloodOxygenEnabled = enabled)
+            WearableDailySettingToggle.RAISE_TO_WAKE ->
+                mutableDailySettings.value.copy(raiseToWakeEnabled = enabled)
+            WearableDailySettingToggle.SEDENTARY_REMINDER ->
+                mutableDailySettings.value.copy(sedentaryReminderEnabled = enabled)
+            WearableDailySettingToggle.TIME_FORMAT_24H ->
+                mutableDailySettings.value.copy(timeFormat24hEnabled = enabled)
+        }
+        return true
+    }
+
+    override suspend fun findWearableDevice(): Boolean {
+        findDeviceCalls += 1
+        return nextFindDeviceResult
+    }
 }
 
 private class FakeBindingStore(

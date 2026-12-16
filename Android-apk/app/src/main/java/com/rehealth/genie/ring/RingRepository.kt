@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 private val emptyBatteryInfo: StateFlow<RingBatteryInfo?> = MutableStateFlow(null)
+private val emptyWearableDailySettings: StateFlow<WearableDailySettings> =
+    MutableStateFlow(WearableDailySettings())
 
 interface RingRepository {
     val acquisitionMode: RingAcquisitionMode
@@ -12,6 +14,8 @@ interface RingRepository {
     val connectedDevice: StateFlow<RingDevice?>
     val batteryInfo: StateFlow<RingBatteryInfo?>
         get() = emptyBatteryInfo
+    val wearableDailySettings: StateFlow<WearableDailySettings>
+        get() = emptyWearableDailySettings
     val supportedMetrics: Set<RingMetricType>
     val manuallyMeasurableMetrics: Set<RingMetricType>
         get() = supportedMetrics
@@ -34,6 +38,9 @@ interface RingRepository {
     }
     suspend fun measure(type: RingMetricType): RingSyncResult
     suspend fun sendCommand(data: ByteArray): Boolean
+    suspend fun refreshWearableDailySettings(): WearableDailySettings = WearableDailySettings()
+    suspend fun setWearableDailySetting(toggle: WearableDailySettingToggle, enabled: Boolean): Boolean = false
+    suspend fun findWearableDevice(): Boolean = false
 }
 
 /** Optional capability-gated device settings. These operations do not create health measurements. */

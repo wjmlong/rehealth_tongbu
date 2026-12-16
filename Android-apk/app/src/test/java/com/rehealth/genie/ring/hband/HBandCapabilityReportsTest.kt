@@ -1,6 +1,7 @@
 package com.rehealth.genie.ring.hband
 
 import com.rehealth.genie.ring.RingMetricType
+import com.rehealth.genie.ring.WearableDailySettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -192,5 +193,77 @@ class HBandCapabilityReportsTest {
 
         assertTrue(capabilities.heartRate)
         assertFalse(capabilities.ecg)
+    }
+
+    @Test
+    fun `numbered packages merge daily control capabilities`() = runTest {
+        val reports = HBandCapabilityReports(quietPeriodMillis = 0)
+        reports.reportAggregate(HBandCapabilities(heartRate = true, bloodOxygen = true))
+        reports.reportPackage(1, HBandCapabilityPatch(raiseToWake = true, sedentaryReminder = true))
+        reports.reportPackage(3, HBandCapabilityPatch(findDeviceByPhone = true))
+
+        val capabilities = reports.awaitSettled()
+
+        assertTrue(capabilities.raiseToWake)
+        assertTrue(capabilities.sedentaryReminder)
+        assertTrue(capabilities.findDeviceByPhone)
+    }
+
+    @Test
+    fun `mapHBandDailySettings hides controls when disconnected and maps supported snapshots`() {
+        assertEquals(
+            WearableDailySettings(),
+            mapHBandDailySettings(
+                HBandDailySettingSnapshot(
+                    connected = false,
+                    capabilities = HBandCapabilities(
+                        raiseToWake = true,
+                        sedentaryReminder = true,
+                        findDeviceByPhone = true,
+                    ),
+                    raiseToWakeEnabled = true,
+                ),
+            ),
+        )
+
+        val mapped = mapHBandDailySettings(
+            HBandDailySettingSnapshot(
+                connected = true,
+                capabilities = HBandCapabilities(
+                    bloodOxygen = true,
+                    raiseToWake = true,
+                    sedentaryReminder = true,
+                    findDeviceByPhone = true,
+                ),
+                custom = HBandCustomSettingSnapshot(
+                    supportsAutoHeartRate = true,
+                    autoHeartRateEnabled = true,
+                    supportsAutoBloodPressure = false,
+                    autoBloodPressureEnabled = false,
+                    is24Hour = true,
+                ),
+                raiseToWakeEnabled = true,
+                sedentaryReminderEnabled = false,
+                sedentaryThresholdMinutes = 45,
+                autoBloodOxygenEnabled = true,
+            ),
+        )
+
+        assertTrue(mapped.isSupported)
+        assertTrue(mapped.hasAnyControl)
+        assertTrue(mapped.supportsAutoHeartRate)
+        assertEquals(true, mapped.autoHeartRateEnabled)
+        assertFalse(mapped.supportsAutoBloodPressure)
+        assertEquals(null, mapped.autoBloodPressureEnabled)
+        assertTrue(mapped.supportsAutoBloodOxygen)
+        assertEquals(true, mapped.autoBloodOxygenEnabled)
+        assertTrue(mapped.supportsRaiseToWake)
+        assertEquals(true, mapped.raiseToWakeEnabled)
+        assertTrue(mapped.supportsSedentaryReminder)
+        assertEquals(false, mapped.sedentaryReminderEnabled)
+        assertEquals(45, mapped.sedentaryThresholdMinutes)
+        assertTrue(mapped.supportsTimeFormat24h)
+        assertEquals(true, mapped.timeFormat24hEnabled)
+        assertTrue(mapped.supportsFindDevice)
     }
 }

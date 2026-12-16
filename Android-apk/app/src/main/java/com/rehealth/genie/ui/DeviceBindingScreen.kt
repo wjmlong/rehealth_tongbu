@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.outlined.Watch
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +46,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,6 +75,8 @@ import com.rehealth.genie.ring.RingAcquisitionMode
 import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingDevice
 import com.rehealth.genie.ring.RingUiState
+import com.rehealth.genie.ring.WearableDailySettingToggle
+import com.rehealth.genie.ring.WearableDailySettings
 import com.rehealth.genie.ui.theme.Canvas
 import com.rehealth.genie.ui.theme.Ink
 import com.rehealth.genie.ui.theme.Mint
@@ -150,6 +155,21 @@ internal fun shouldShowCloudBindingRetry(state: RingUiState): Boolean =
         state.connectedDevice != null &&
         state.cloudBindingFailed
 
+internal fun shouldShowWearableDailySettingsCard(state: RingUiState): Boolean =
+    state.acquisitionMode == RingAcquisitionMode.BLUETOOTH &&
+        state.connectedDevice != null &&
+        state.wearableDailySettings.hasAnyControl
+
+internal fun formatSedentaryReminderSubtitle(thresholdMinutes: Int): String {
+    val resolved = thresholdMinutes.takeIf { it > 0 }
+        ?: WearableDailySettings.DEFAULT_SEDENTARY_THRESHOLD_MINUTES
+    return if (resolved % 60 == 0) {
+        "久坐超过 ${resolved / 60} 小时震动提醒活动"
+    } else {
+        "久坐超过 $resolved 分钟震动提醒活动"
+    }
+}
+
 @Composable
 internal fun DeviceBindingScreen(
     state: RingUiState,
@@ -161,6 +181,9 @@ internal fun DeviceBindingScreen(
     onDisconnect: () -> Unit,
     onConfirmCloudBinding: () -> Unit,
     onSync: () -> Unit,
+    onRefreshDailySettings: () -> Unit = {},
+    onToggleDailySetting: (WearableDailySettingToggle, Boolean) -> Unit = { _, _ -> },
+    onFindWearableDevice: () -> Unit = {},
     onStartBackgroundCollection: () -> Unit = {},
     onStopBackgroundCollection: () -> Unit = {},
     onMeasurementIntervalChanged: (Int) -> Unit = {},
@@ -179,10 +202,14 @@ internal fun DeviceBindingScreen(
     var permissionGranted by remember {
         mutableStateOf(hasBluetoothPermission(context))
     }
+    var ignoringBatteryOptimizations by remember {
+        mutableStateOf(isIgnoringBatteryOptimizations(context))
+    }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permissionGranted = hasBluetoothPermission(context)
+                ignoringBatteryOptimizations = isIgnoringBatteryOptimizations(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -318,6 +345,20 @@ internal fun DeviceBindingScreen(
                 onRetryCloudBinding = onConfirmCloudBinding,
             )
         }
+        if (shouldShowWearableDailySettingsCard(state)) {
+            item {
+                WearableDailySettingsCard(
+                    state = state,
+                    busy = busyBluetoothOperation ||
+                        state.connectionState != RingConnectionState.CONNECTED ||
+                        state.configuringDailySetting != null ||
+                        state.isFindingWearableDevice,
+                    onRefresh = onRefreshDailySettings,
+                    onToggle = onToggleDailySetting,
+                    onFindDevice = onFindWearableDevice,
+                )
+            }
+        }
         if (state.acquisitionMode == RingAcquisitionMode.CLOUD) {
             item {
                 ViomiBindingCard(
@@ -412,6 +453,21 @@ internal fun DeviceBindingScreen(
                 )
             }
         }
+        if (state.acquisitionMode == RingAcquisitionMode.BLUETOOTH) {
+            item {
+                val keepAliveGuide = remember(ignoringBatteryOptimizations) {
+                    resolveRomKeepAliveGuide(
+                        manufacturer = Build.MANUFACTURER,
+                        brand = Build.BRAND,
+                        isIgnoringBatteryOptimizations = ignoringBatteryOptimizations,
+                    )
+                }
+                BackgroundKeepAliveGuideCard(
+                    guide = keepAliveGuide,
+                    onOpenSettings = { openAppKeepAliveSettings(context) },
+                )
+            }
+        }
         if (onboarding) {
             item {
                 OnboardingActionBlock(
@@ -420,6 +476,184 @@ internal fun DeviceBindingScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun WearableDailySettingsCard(
+    state: RingUiState,
+    busy: Boolean,
+    onRefresh: () -> Unit,
+    onToggle: (WearableDailySettingToggle, Boolean) -> Unit,
+    onFindDevice: () -> Unit,
+) {
+    val settings = state.wearableDailySettings
+    ReHealthCardBlock {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "手表日常设置",
+                    color = Ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    when {
+                        state.configuringDailySetting != null -> "正在写入手表设置，请稍候…"
+                        settings.isLoading -> "正在读取手表当前开关状态…"
+                        else -> "开关状态与手表同步，无需额外安装其他应用"
+                    },
+                    color = Muted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            TextButton(
+                onClick = onRefresh,
+                enabled = !busy && !settings.isLoading,
+            ) {
+                Text("刷新", color = Mint, fontSize = 12.sp)
+            }
+        }
+
+        val toggleItems = listOfNotNull(
+            settings.takeIf { it.supportsAutoHeartRate }?.let {
+                DailyToggleRowSpec(
+                    toggle = WearableDailySettingToggle.AUTO_HEART_RATE,
+                    title = "手表自动心率监测",
+                    subtitle = "佩戴时由手表固件自动定时记录心率，连接即同步",
+                    checked = it.autoHeartRateEnabled,
+                )
+            },
+            settings.takeIf { it.supportsAutoBloodPressure }?.let {
+                DailyToggleRowSpec(
+                    toggle = WearableDailySettingToggle.AUTO_BLOOD_PRESSURE,
+                    title = "手表自动血压监测",
+                    subtitle = "佩戴时由手表固件自动记录血压变化",
+                    checked = it.autoBloodPressureEnabled,
+                )
+            },
+            settings.takeIf { it.supportsAutoBloodOxygen }?.let {
+                DailyToggleRowSpec(
+                    toggle = WearableDailySettingToggle.AUTO_BLOOD_OXYGEN,
+                    title = "夜间自动血氧监测",
+                    subtitle = "夜间佩戴时自动监测血氧波动",
+                    checked = it.autoBloodOxygenEnabled,
+                )
+            },
+            settings.takeIf { it.supportsRaiseToWake }?.let {
+                DailyToggleRowSpec(
+                    toggle = WearableDailySettingToggle.RAISE_TO_WAKE,
+                    title = "抬腕亮屏",
+                    subtitle = "抬起手腕自动点亮表盘",
+                    checked = it.raiseToWakeEnabled,
+                )
+            },
+            settings.takeIf { it.supportsSedentaryReminder }?.let {
+                DailyToggleRowSpec(
+                    toggle = WearableDailySettingToggle.SEDENTARY_REMINDER,
+                    title = "久坐提醒",
+                    subtitle = formatSedentaryReminderSubtitle(it.sedentaryThresholdMinutes),
+                    checked = it.sedentaryReminderEnabled,
+                )
+            },
+            settings.takeIf { it.supportsTimeFormat24h }?.let {
+                DailyToggleRowSpec(
+                    toggle = WearableDailySettingToggle.TIME_FORMAT_24H,
+                    title = "24 小时制",
+                    subtitle = "切换表盘时间显示格式",
+                    checked = it.timeFormat24hEnabled,
+                )
+            },
+        )
+
+        Column(
+            modifier = Modifier.padding(top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            toggleItems.forEach { item ->
+                DailySettingSwitchRow(
+                    title = item.title,
+                    subtitle = item.subtitle,
+                    checked = item.checked == true,
+                    enabled = !busy && !settings.isLoading && item.checked != null,
+                    onCheckedChange = { checked -> onToggle(item.toggle, checked) },
+                )
+            }
+        }
+
+        if (settings.supportsFindDevice) {
+            OutlinedButton(
+                onClick = onFindDevice,
+                enabled = !busy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, if (busy) Color(0xFFD6E0DD) else Mint),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Mint),
+            ) {
+                Icon(
+                    Icons.Outlined.Vibration,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    if (state.isFindingWearableDevice) "正在呼叫手表震动…" else "查找手表",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+private data class DailyToggleRowSpec(
+    val toggle: WearableDailySettingToggle,
+    val title: String,
+    val subtitle: String,
+    val checked: Boolean?,
+)
+
+@Composable
+private fun DailySettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(
+                subtitle,
+                color = Muted,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Mint,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Color(0xFFD6E0DD),
+                uncheckedBorderColor = Color.Transparent,
+            ),
+        )
     }
 }
 

@@ -14,6 +14,8 @@ import com.rehealth.genie.ring.RingFeatureRepository
 import com.rehealth.genie.ring.RingFeatureType
 import com.rehealth.genie.ring.RingEcgRepository
 import com.rehealth.genie.ring.RingEcgLiveState
+import com.rehealth.genie.ring.WearableDailySettingToggle
+import com.rehealth.genie.ring.WearableDailySettings
 import com.rehealth.genie.ring.WearableUserProfileSink
 import com.rehealth.genie.ring.data.guestWatchOwner
 import com.rehealth.genie.ring.data.guestWriteMutex
@@ -41,6 +43,7 @@ class HBandRingRepository internal constructor(
     override val connectionState: StateFlow<RingConnectionState> = gateway.connectionState
     override val connectedDevice: StateFlow<RingDevice?> = gateway.connectedDevice
     override val batteryInfo: StateFlow<RingBatteryInfo?> = gateway.batteryInfo
+    override val wearableDailySettings: StateFlow<WearableDailySettings> = gateway.dailySettings
     override val liveEcg: StateFlow<RingEcgLiveState> = gateway.liveEcg
     override val supportedMetrics: Set<RingMetricType>
         get() {
@@ -163,6 +166,24 @@ class HBandRingRepository internal constructor(
     }
 
     override suspend fun sendCommand(data: ByteArray): Boolean = false
+
+    override suspend fun refreshWearableDailySettings(): WearableDailySettings {
+        if (!gateway.transportConnected) return WearableDailySettings()
+        return gateway.refreshDailySettings()
+    }
+
+    override suspend fun setWearableDailySetting(
+        toggle: WearableDailySettingToggle,
+        enabled: Boolean,
+    ): Boolean {
+        if (!gateway.transportConnected) return false
+        return gateway.setDailySetting(toggle, enabled)
+    }
+
+    override suspend fun findWearableDevice(): Boolean {
+        if (!gateway.transportConnected) return false
+        return gateway.findWearableDevice()
+    }
 
     override suspend fun setBloodGlucoseCalibration(config: BloodGlucoseCalibration): Boolean {
         if (RingFeatureType.BLOOD_GLUCOSE_CALIBRATION !in supportedFeatures) return false

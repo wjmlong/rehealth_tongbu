@@ -50,6 +50,8 @@ data class RingUiState(
     val isSyncing: Boolean = false,
     val measuringMetric: RingMetricType? = null,
     val configuringFeature: RingFeatureType? = null,
+    val configuringDailySetting: WearableDailySettingToggle? = null,
+    val isFindingWearableDevice: Boolean = false,
     val syncProgress: Int = 0,
     val lastSyncAt: Long? = null,
     val message: String? = null,
@@ -76,6 +78,7 @@ data class RingUiState(
     val activeProductCode: String? = null,
     val batteryLevel: Int? = null,
     val isBatteryCharging: Boolean = false,
+    val wearableDailySettings: WearableDailySettings = WearableDailySettings(),
     val hasBoundBluetoothDevice: Boolean = false,
     val cloudBindingFailed: Boolean = false,
     val backgroundCollectionEnabled: Boolean = false,
@@ -93,6 +96,8 @@ internal fun RingUiState.clearedForPatientSession(): RingUiState = copy(
     isSyncing = false,
     measuringMetric = null,
     configuringFeature = null,
+    configuringDailySetting = null,
+    isFindingWearableDevice = false,
     syncProgress = 0,
     lastSyncAt = null,
     message = null,
@@ -107,6 +112,7 @@ internal fun RingUiState.clearedForPatientSession(): RingUiState = copy(
     interventionGenerationError = null,
     batteryLevel = null,
     isBatteryCharging = false,
+    wearableDailySettings = WearableDailySettings(),
     hasBoundBluetoothDevice = false,
     cloudBindingFailed = false,
     backgroundCollectionEnabled = false,
@@ -218,6 +224,7 @@ class RingViewModel internal constructor(
     private var restoreConnectionJob: Job? = null
     private var autoReconnectJob: Job? = null
     private var syncJob: Job? = null
+    private var dailySettingsJob: Job? = null
     private var patientRefreshJob: Job? = null
     @Volatile
     private var userInitiatedDisconnect: Boolean = false
@@ -324,6 +331,13 @@ class RingViewModel internal constructor(
                         isBatteryCharging = battery?.isCharging ?: false,
                     )
                 }
+            }
+        }
+        viewModelScope.launch {
+            combine(repository.connectedDevice, repository.wearableDailySettings) { device, settings ->
+                if (device == null) WearableDailySettings() else settings
+            }.collect { settings ->
+                mutableUiState.update { it.copy(wearableDailySettings = settings) }
             }
         }
         viewModelScope.launch {
@@ -631,6 +645,9 @@ class RingViewModel internal constructor(
                     },
                 )
             }
+            if (connected && repository.acquisitionMode == RingAcquisitionMode.BLUETOOTH) {
+                refreshWearableDailySettings(silent = true)
+            }
         }
     }
 
@@ -678,6 +695,9 @@ class RingViewModel internal constructor(
                             connectionState = repository.connectionState.value,
                             message = "设备已自动重连",
                         )
+                    }
+                    if (repository.acquisitionMode == RingAcquisitionMode.BLUETOOTH) {
+                        refreshWearableDailySettings(silent = true)
                     }
                     return@launch
                 }
@@ -835,6 +855,8 @@ class RingViewModel internal constructor(
         restoreConnectionJob = null
         autoReconnectJob?.cancel()
         autoReconnectJob = null
+        dailySettingsJob?.cancel()
+        dailySettingsJob = null
         viewModelScope.launch {
             runCatching { repository.disconnect() }
                 .onSuccess {
@@ -842,9 +864,12 @@ class RingViewModel internal constructor(
                         it.copy(
                             isSyncing = false,
                             measuringMetric = null,
+                            configuringDailySetting = null,
+                            isFindingWearableDevice = false,
                             syncProgress = 0,
                             batteryLevel = null,
                             isBatteryCharging = false,
+                            wearableDailySettings = WearableDailySettings(),
                             cloudBindingFailed = false,
                             message = "设备已断开",
                         )
@@ -943,6 +968,9 @@ class RingViewModel internal constructor(
                             },
                         )
                     }
+                    if (!cloudMode && repository.connectedDevice.value != null) {
+                        refreshWearableDailySettings(silent = true)
+                    }
                 }
                 .onFailure { error ->
                     progressJob.cancel()
@@ -953,6 +981,9 @@ class RingViewModel internal constructor(
                             syncProgress = 0,
                             message = error.message ?: "同步失败",
                         )
+                    }
+                    if (!cloudMode && repository.connectedDevice.value != null) {
+                        refreshWearableDailySettings(silent = true)
                     }
                 }
         }
@@ -1042,6 +1073,8 @@ class RingViewModel internal constructor(
         autoReconnectJob = null
         syncJob?.cancel()
         syncJob = null
+        dailySettingsJob?.cancel()
+        dailySettingsJob = null
         patientRefreshJob?.cancel()
         patientRefreshJob = null
         userInitiatedDisconnect = true
@@ -1303,6 +1336,143 @@ class RingViewModel internal constructor(
             repository.setMenstrualCycle(
                 MenstrualCycleConfig(periodLengthDays, cycleLengthDays, lastPeriodStartAt),
             )
+        }
+    }
+
+    fun refreshWearableDailySettingsIfNeeded() {
+        val currentState = mutableUiState.value
+        if (repository.acquisitionMode != RingAcquisitionMode.BLUETOOTH ||
+            currentState.connectedDevice == null ||
+            currentState.isSyncing ||
+            currentState.configuringDailySetting != null ||
+            currentState.isFindingWearableDevice
+        ) {
+            return
+        }
+        refreshWearableDailySettings(silent = true)
+    }
+
+    fun refreshWearableDailySettings(silent: Boolean = false) {
+        if (repository.acquisitionMode != RingAcquisitionMode.BLUETOOTH ||
+            repository.connectedDevice.value == null
+        ) {
+            return
+        }
+        if (dailySettingsJob?.isActive == true) return
+        dailySettingsJob = viewModelScope.launch {
+            if (!silent) {
+                mutableUiState.update { it.copy(message = "正在读取手表日常设置") }
+            }
+            runCatching { repository.refreshWearableDailySettings() }
+                .onSuccess { settings ->
+                    if (!silent) {
+                        mutableUiState.update { state ->
+                            state.copy(
+                                message = if (settings.hasAnyControl) {
+                                    "手表日常设置已同步"
+                                } else {
+                                    "当前设备暂未返回可调日常设置"
+                                },
+                            )
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    Log.w(TAG, "daily settings refresh skipped", error)
+                    if (!silent) {
+                        mutableUiState.update { it.copy(message = "读取手表日常设置失败，请稍后重试") }
+                    }
+                }
+        }
+    }
+
+    fun setWearableDailySetting(toggle: WearableDailySettingToggle, enabled: Boolean) {
+        val currentState = mutableUiState.value
+        if (repository.acquisitionMode != RingAcquisitionMode.BLUETOOTH ||
+            currentState.connectedDevice == null ||
+            currentState.connectionState != RingConnectionState.CONNECTED ||
+            currentState.isSyncing ||
+            currentState.isScanning ||
+            currentState.configuringDailySetting != null ||
+            currentState.isFindingWearableDevice
+        ) {
+            return
+        }
+        viewModelScope.launch {
+            mutableUiState.update {
+                it.copy(
+                    configuringDailySetting = toggle,
+                    message = "正在更新${toggle.displayName()}...",
+                )
+            }
+            runCatching { repository.setWearableDailySetting(toggle, enabled) }
+                .onSuccess { success ->
+                    mutableUiState.update {
+                        it.copy(
+                            configuringDailySetting = null,
+                            message = if (success) {
+                                "${if (enabled) "已开启" else "已关闭"}${toggle.displayName()}"
+                            } else {
+                                "${toggle.displayName()}设置未生效，请确认手表保持连接后重试"
+                            },
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    mutableUiState.update {
+                        it.copy(
+                            configuringDailySetting = null,
+                            message = error.message ?: "${toggle.displayName()}设置失败",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun findWearableDevice() {
+        val currentState = mutableUiState.value
+        if (repository.acquisitionMode != RingAcquisitionMode.BLUETOOTH ||
+            currentState.connectedDevice == null ||
+            !currentState.wearableDailySettings.supportsFindDevice ||
+            currentState.connectionState != RingConnectionState.CONNECTED ||
+            currentState.isSyncing ||
+            currentState.isScanning ||
+            currentState.configuringDailySetting != null ||
+            currentState.isFindingWearableDevice
+        ) {
+            return
+        }
+        viewModelScope.launch {
+            mutableUiState.update {
+                it.copy(
+                    isFindingWearableDevice = true,
+                    message = "正在呼叫手表震动提醒...",
+                )
+            }
+            runCatching { repository.findWearableDevice() }
+                .onSuccess { success ->
+                    mutableUiState.update {
+                        it.copy(
+                            isFindingWearableDevice = false,
+                            message = if (success) {
+                                "手表已震动提醒，请留意身边设备"
+                            } else {
+                                "手表暂未响应查找指令，请确认距离不要太远"
+                            },
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    mutableUiState.update {
+                        it.copy(
+                            isFindingWearableDevice = false,
+                            message = error.message ?: "查找手表失败",
+                        )
+                    }
+                }
         }
     }
 
@@ -1569,6 +1739,15 @@ internal fun collapseViomiProductOptions(
 }
 
 private const val VIOMI_PRODUCT_CODE_PREFIX = "RH-VM-"
+
+private fun WearableDailySettingToggle.displayName(): String = when (this) {
+    WearableDailySettingToggle.AUTO_HEART_RATE -> "手表自动心率监测"
+    WearableDailySettingToggle.AUTO_BLOOD_PRESSURE -> "手表自动血压监测"
+    WearableDailySettingToggle.AUTO_BLOOD_OXYGEN -> "夜间自动血氧监测"
+    WearableDailySettingToggle.RAISE_TO_WAKE -> "抬腕亮屏"
+    WearableDailySettingToggle.SEDENTARY_REMINDER -> "久坐提醒"
+    WearableDailySettingToggle.TIME_FORMAT_24H -> "24 小时制"
+}
 
 private fun RingMetricType.displayName(): String = when (this) {
     RingMetricType.HEART_RATE -> "心率"

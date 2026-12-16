@@ -5,6 +5,7 @@ import com.rehealth.genie.ring.RingAcquisitionMode
 import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingDevice
 import com.rehealth.genie.ring.RingUiState
+import com.rehealth.genie.ring.WearableDailySettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -222,5 +223,60 @@ class DeviceBindingScreenTest {
                 RingUiState(connectionState = RingConnectionState.CONNECTING),
             ),
         )
+    }
+
+    @Test
+    fun wearableDailySettingsCardVisibilityRequiresConnectedBluetoothAndSupportedControl() {
+        val device = RingDevice("AA:BB", "MT116", -48)
+        val supported = WearableDailySettings(
+            isSupported = true,
+            supportsAutoHeartRate = true,
+            autoHeartRateEnabled = true,
+        )
+
+        assertTrue(
+            shouldShowWearableDailySettingsCard(
+                RingUiState(
+                    acquisitionMode = RingAcquisitionMode.BLUETOOTH,
+                    connectedDevice = device,
+                    wearableDailySettings = supported,
+                ),
+            ),
+        )
+        assertFalse(
+            shouldShowWearableDailySettingsCard(
+                RingUiState(
+                    acquisitionMode = RingAcquisitionMode.BLUETOOTH,
+                    connectedDevice = null,
+                    wearableDailySettings = supported,
+                ),
+            ),
+        )
+        assertFalse(
+            shouldShowWearableDailySettingsCard(
+                RingUiState(
+                    acquisitionMode = RingAcquisitionMode.CLOUD,
+                    connectedDevice = device,
+                    wearableDailySettings = supported,
+                ),
+            ),
+        )
+        assertFalse(
+            shouldShowWearableDailySettingsCard(
+                RingUiState(
+                    acquisitionMode = RingAcquisitionMode.BLUETOOTH,
+                    connectedDevice = device,
+                    wearableDailySettings = WearableDailySettings(isSupported = true),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun sedentaryReminderSubtitleFormatsHoursOrMinutes() {
+        assertEquals("久坐超过 1 小时震动提醒活动", formatSedentaryReminderSubtitle(60))
+        assertEquals("久坐超过 2 小时震动提醒活动", formatSedentaryReminderSubtitle(120))
+        assertEquals("久坐超过 45 分钟震动提醒活动", formatSedentaryReminderSubtitle(45))
+        assertEquals("久坐超过 1 小时震动提醒活动", formatSedentaryReminderSubtitle(0))
     }
 }

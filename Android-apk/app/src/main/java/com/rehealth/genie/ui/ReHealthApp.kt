@@ -289,6 +289,7 @@ private fun MainShell(
     var initialDetailMetric by remember(ownerKey) { mutableStateOf<RingMetricType?>(null) }
     val openDeviceBinding: () -> Unit = {
         ringViewModel.refreshBackgroundCollectionState(application)
+        ringViewModel.refreshWearableDailySettingsIfNeeded()
         showDeviceBinding = true
     }
     BackHandler(
@@ -343,6 +344,9 @@ private fun MainShell(
             onDisconnect = onDisconnect,
             onConfirmCloudBinding = ringViewModel::confirmCloudBinding,
             onSync = onSync,
+            onRefreshDailySettings = { ringViewModel.refreshWearableDailySettings() },
+            onToggleDailySetting = ringViewModel::setWearableDailySetting,
+            onFindWearableDevice = ringViewModel::findWearableDevice,
             onStartBackgroundCollection = { ringViewModel.startBackgroundCollection(application) },
             onStopBackgroundCollection = { ringViewModel.stopBackgroundCollection(application) },
             onMeasurementIntervalChanged = { ringViewModel.setMeasurementInterval(application, it) },

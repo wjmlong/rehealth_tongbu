@@ -7,12 +7,15 @@ import com.rehealth.genie.ring.RingDevice
 import com.rehealth.genie.ring.RingMetricType
 import com.rehealth.genie.ring.RingRepository
 import com.rehealth.genie.ring.RingSyncResult
+import com.rehealth.genie.ring.WearableDailySettingToggle
+import com.rehealth.genie.ring.WearableDailySettings
 import com.rehealth.genie.ring.WearableUserProfileSink
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -216,6 +219,44 @@ class ActiveRingRepositoryTest {
         assertEquals(RingBatteryInfo(95, isCharging = true), routed.batteryInfo.value)
     }
 
+    @Test
+    fun wearableDailySettingsAndFindDeviceRouteThroughActiveVendor() = runTest {
+        val mrdProfile = profile(DEFAULT_MRD_PRODUCT_CODE, WearableVendor.MRD)
+        val hbandProfile = profile(HBAND_PRODUCT_CODE, WearableVendor.HBAND)
+        val store = FakeBindingStore(mrdProfile)
+        val mrd = FakeRingRepository("MRD")
+        val hband = FakeRingRepository("HBAND").apply {
+            setDailySettings(
+                WearableDailySettings(
+                    isSupported = true,
+                    supportsAutoHeartRate = true,
+                    autoHeartRateEnabled = false,
+                    supportsFindDevice = true,
+                ),
+            )
+        }
+        val registry = RingProviderRegistry(
+            mapOf(WearableVendor.MRD to { mrd }, WearableVendor.HBAND to { hband }),
+        )
+        val routed = ActiveRingRepository(backgroundScope, store, registry)
+
+        testScheduler.runCurrent()
+        assertEquals(WearableDailySettings(), routed.wearableDailySettings.value)
+        assertFalse(routed.findWearableDevice())
+
+        routed.switchProduct(hbandProfile)
+        testScheduler.runCurrent()
+        assertEquals(false, routed.wearableDailySettings.value.autoHeartRateEnabled)
+
+        routed.refreshWearableDailySettings()
+        assertEquals(1, hband.refreshDailySettingsCalls)
+        routed.setWearableDailySetting(WearableDailySettingToggle.AUTO_HEART_RATE, true)
+        testScheduler.runCurrent()
+        assertEquals(true, routed.wearableDailySettings.value.autoHeartRateEnabled)
+        assertTrue(routed.findWearableDevice())
+        assertEquals(1, hband.findDeviceCalls)
+    }
+
     private fun profile(productCode: String, vendor: WearableVendor) = WearableProductProfile(
         productCode = productCode,
         vendor = vendor,
@@ -308,16 +349,46 @@ private class FakeRingRepository(private val label: String) : RingRepository, We
     private val mutableConnectionState = MutableStateFlow(RingConnectionState.DISCONNECTED)
     private val mutableConnectedDevice = MutableStateFlow<RingDevice?>(null)
     private val mutableBatteryInfo = MutableStateFlow<RingBatteryInfo?>(null)
+    private val mutableDailySettings = MutableStateFlow(WearableDailySettings())
     var disconnectCalls = 0
+    var refreshDailySettingsCalls = 0
+    var findDeviceCalls = 0
     override var wearableUserProfile: BaselineHealthProfile? = null
 
     override val connectionState: StateFlow<RingConnectionState> = mutableConnectionState
     override val connectedDevice: StateFlow<RingDevice?> = mutableConnectedDevice
     override val batteryInfo: StateFlow<RingBatteryInfo?> = mutableBatteryInfo
+    override val wearableDailySettings: StateFlow<WearableDailySettings> = mutableDailySettings
     override val supportedMetrics: Set<RingMetricType> = setOf(RingMetricType.HEART_RATE)
 
     fun setBattery(info: RingBatteryInfo?) {
         mutableBatteryInfo.value = info
+    }
+
+    fun setDailySettings(settings: WearableDailySettings) {
+        mutableDailySettings.value = settings
+    }
+
+    override suspend fun refreshWearableDailySettings(): WearableDailySettings {
+        refreshDailySettingsCalls += 1
+        return mutableDailySettings.value
+    }
+
+    override suspend fun setWearableDailySetting(
+        toggle: WearableDailySettingToggle,
+        enabled: Boolean,
+    ): Boolean {
+        if (!mutableDailySettings.value.isSupported) return false
+        if (toggle == WearableDailySettingToggle.AUTO_HEART_RATE) {
+            mutableDailySettings.value = mutableDailySettings.value.copy(autoHeartRateEnabled = enabled)
+        }
+        return true
+    }
+
+    override suspend fun findWearableDevice(): Boolean {
+        if (!mutableDailySettings.value.supportsFindDevice) return false
+        findDeviceCalls += 1
+        return true
     }
 
     override suspend fun scan(): List<RingDevice> = listOf(RingDevice(label, label, null))

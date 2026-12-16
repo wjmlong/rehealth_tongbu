@@ -13,6 +13,8 @@ import com.rehealth.genie.ring.RingAcquisitionMode
 import com.rehealth.genie.ring.RingSyncResult
 import com.rehealth.genie.ring.RingEcgLiveState
 import com.rehealth.genie.ring.RingEcgRepository
+import com.rehealth.genie.ring.WearableDailySettingToggle
+import com.rehealth.genie.ring.WearableDailySettings
 import com.rehealth.genie.ring.WearableUserProfileSink
 import com.rehealth.genie.features.BaselineHealthProfile
 import kotlinx.coroutines.CoroutineScope
@@ -65,6 +67,14 @@ class ActiveRingRepository(
             initialValue = provider().batteryInfo.value,
         )
 
+    override val wearableDailySettings: StateFlow<WearableDailySettings> = store.activeBinding
+        .flatMapLatest { binding -> provider(binding.vendor).wearableDailySettings }
+        .stateIn(
+            scope = appScope,
+            started = SharingStarted.Eagerly,
+            initialValue = provider().wearableDailySettings.value,
+        )
+
     override val liveEcg: StateFlow<RingEcgLiveState> = store.activeBinding
         .flatMapLatest { binding ->
             (provider(binding.vendor) as? RingEcgRepository)?.liveEcg ?: unsupportedLiveEcg
@@ -108,6 +118,21 @@ class ActiveRingRepository(
 
     override suspend fun sendCommand(data: ByteArray): Boolean = operationMutex.withLock {
         provider().sendCommand(data)
+    }
+
+    override suspend fun refreshWearableDailySettings(): WearableDailySettings = operationMutex.withLock {
+        provider().refreshWearableDailySettings()
+    }
+
+    override suspend fun setWearableDailySetting(
+        toggle: WearableDailySettingToggle,
+        enabled: Boolean,
+    ): Boolean = operationMutex.withLock {
+        provider().setWearableDailySetting(toggle, enabled)
+    }
+
+    override suspend fun findWearableDevice(): Boolean = operationMutex.withLock {
+        provider().findWearableDevice()
     }
 
     override suspend fun setBloodGlucoseCalibration(config: BloodGlucoseCalibration): Boolean =

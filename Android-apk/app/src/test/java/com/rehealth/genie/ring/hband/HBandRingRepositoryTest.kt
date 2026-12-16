@@ -10,6 +10,8 @@ import com.rehealth.genie.ring.BloodGlucoseCalibration
 import com.rehealth.genie.ring.MenstrualCycleConfig
 import com.rehealth.genie.ring.RingFeatureType
 import com.rehealth.genie.ring.RingEcgLiveState
+import com.rehealth.genie.ring.WearableDailySettingToggle
+import com.rehealth.genie.ring.WearableDailySettings
 import com.rehealth.genie.ring.data.RingActivityEntity
 import com.rehealth.genie.ring.data.RingDataDao
 import com.rehealth.genie.ring.data.RingMeasurementEntity
@@ -537,6 +539,53 @@ class HBandRingRepositoryTest {
         assertEquals(0, unsupportedGateway.bloodGlucoseSettingCalls)
     }
 
+    @Test
+    fun wearableDailySettingsAndFindDeviceFlowThroughGatewayAndResetOnDisconnect() = runTest {
+        val gateway = FakeHBandGateway(
+            capabilitiesValue = HBandCapabilities(
+                ecg = true,
+                raiseToWake = true,
+                sedentaryReminder = true,
+                findDeviceByPhone = true,
+            ),
+        ).apply {
+            dailySettingsOnConnect = WearableDailySettings(
+                isSupported = true,
+                supportsAutoHeartRate = true,
+                autoHeartRateEnabled = true,
+                supportsRaiseToWake = true,
+                raiseToWakeEnabled = false,
+                supportsSedentaryReminder = true,
+                sedentaryReminderEnabled = true,
+                supportsTimeFormat24h = true,
+                timeFormat24hEnabled = true,
+                supportsFindDevice = true,
+            )
+        }
+        val repository = repository(FakeHBandDao(), HBandBindingStore(), gateway).apply {
+            wearableUserProfile = BaselineHealthProfile(35, "female", 165.0, 55.0)
+        }
+
+        // Disconnected operations do not hit SDK.
+        assertEquals(WearableDailySettings(), repository.refreshWearableDailySettings())
+        assertTrue(!repository.setWearableDailySetting(WearableDailySettingToggle.RAISE_TO_WAKE, true))
+        assertTrue(!repository.findWearableDevice())
+        assertEquals(0, gateway.refreshDailySettingsCalls)
+
+        repository.connect(DEVICE)
+        val refreshed = repository.refreshWearableDailySettings()
+        assertEquals(true, refreshed.autoHeartRateEnabled)
+        assertEquals(false, repository.wearableDailySettings.value.raiseToWakeEnabled)
+
+        assertTrue(repository.setWearableDailySetting(WearableDailySettingToggle.RAISE_TO_WAKE, true))
+        assertEquals(true, repository.wearableDailySettings.value.raiseToWakeEnabled)
+        assertTrue(repository.findWearableDevice())
+        assertEquals(1, gateway.findDeviceCalls)
+
+        repository.disconnect()
+        assertEquals(WearableDailySettings(), repository.wearableDailySettings.value)
+    }
+
     private fun repository(dao: RingDataDao, store: ActiveWearableBindingStore, gateway: HBandSdkGateway, owner: () -> String? = { "local-device" }) =
         HBandRingRepository(
             dao,
@@ -573,9 +622,11 @@ private class FakeHBandGateway(
     private val state = MutableStateFlow(RingConnectionState.DISCONNECTED)
     private val device = MutableStateFlow<RingDevice?>(null)
     private val battery = MutableStateFlow<RingBatteryInfo?>(null)
+    private val dailySettingsState = MutableStateFlow(WearableDailySettings())
     private val capabilityState = MutableStateFlow(capabilitiesValue)
     private val liveEcgState = MutableStateFlow(RingEcgLiveState())
     var batteryOnConnect: RingBatteryInfo? = null
+    var dailySettingsOnConnect: WearableDailySettings = WearableDailySettings()
     var lastProfile: HBandUserProfile? = null
     var connectCalls = 0
     var connectFailuresRemaining = 0
@@ -587,9 +638,12 @@ private class FakeHBandGateway(
     var lastConnectedAddress: String? = null
     var bloodGlucoseSettingCalls = 0
     var menstrualSettingCalls = 0
+    var refreshDailySettingsCalls = 0
+    var findDeviceCalls = 0
     override val connectionState: StateFlow<RingConnectionState> = state
     override val connectedDevice: StateFlow<RingDevice?> = device
     override val batteryInfo: StateFlow<RingBatteryInfo?> = battery
+    override val dailySettings: StateFlow<WearableDailySettings> = dailySettingsState
     override val capabilities: StateFlow<HBandCapabilities> = capabilityState
     override val liveEcg: StateFlow<RingEcgLiveState> = liveEcgState
     override suspend fun scan() = emptyList<RingDevice>()
@@ -604,17 +658,20 @@ private class FakeHBandGateway(
         lastConnectedAddress = device.address
         this.device.value = device
         battery.value = batteryOnConnect
+        dailySettingsState.value = dailySettingsOnConnect
         state.value = RingConnectionState.CONNECTED
         return HBandConnectionInfo(device, "device:1", "1.0", capabilityState.value)
     }
     override suspend fun disconnect() {
         device.value = null
         battery.value = null
+        dailySettingsState.value = WearableDailySettings()
         state.value = RingConnectionState.DISCONNECTED
     }
     fun simulateAsyncDisconnect() {
         device.value = null
         battery.value = null
+        dailySettingsState.value = WearableDailySettings()
         state.value = RingConnectionState.DISCONNECTED
     }
     var lastSyncOptions: HBandSyncOptions? = null
@@ -636,6 +693,31 @@ private class FakeHBandGateway(
     }
     override suspend fun setMenstrualCycle(config: MenstrualCycleConfig): Boolean {
         menstrualSettingCalls++
+        return true
+    }
+    override suspend fun refreshDailySettings(): WearableDailySettings {
+        refreshDailySettingsCalls++
+        return dailySettingsState.value
+    }
+    override suspend fun setDailySetting(toggle: WearableDailySettingToggle, enabled: Boolean): Boolean {
+        dailySettingsState.value = when (toggle) {
+            WearableDailySettingToggle.AUTO_HEART_RATE ->
+                dailySettingsState.value.copy(autoHeartRateEnabled = enabled)
+            WearableDailySettingToggle.AUTO_BLOOD_PRESSURE ->
+                dailySettingsState.value.copy(autoBloodPressureEnabled = enabled)
+            WearableDailySettingToggle.AUTO_BLOOD_OXYGEN ->
+                dailySettingsState.value.copy(autoBloodOxygenEnabled = enabled)
+            WearableDailySettingToggle.RAISE_TO_WAKE ->
+                dailySettingsState.value.copy(raiseToWakeEnabled = enabled)
+            WearableDailySettingToggle.SEDENTARY_REMINDER ->
+                dailySettingsState.value.copy(sedentaryReminderEnabled = enabled)
+            WearableDailySettingToggle.TIME_FORMAT_24H ->
+                dailySettingsState.value.copy(timeFormat24hEnabled = enabled)
+        }
+        return true
+    }
+    override suspend fun findWearableDevice(): Boolean {
+        findDeviceCalls++
         return true
     }
 }

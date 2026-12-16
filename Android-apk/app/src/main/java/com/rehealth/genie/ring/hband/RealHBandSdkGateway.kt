@@ -20,11 +20,14 @@ import com.rehealth.genie.ring.RingEcgLiveState
 import com.rehealth.genie.ring.RingEcgMeasurementPhase
 import com.rehealth.genie.ring.BloodGlucoseCalibration
 import com.rehealth.genie.ring.MenstrualCycleConfig
+import com.rehealth.genie.ring.WearableDailySettingToggle
+import com.rehealth.genie.ring.WearableDailySettings
 import com.veepoo.protocol.VPOperateManager
 import com.veepoo.protocol.listener.base.IABleConnectStatusListener
 import com.veepoo.protocol.listener.base.IBleWriteResponse
 import com.veepoo.protocol.listener.base.IConnectResponse
 import com.veepoo.protocol.listener.base.INotifyResponse
+import com.veepoo.protocol.listener.data.IAllSetDataListener
 import com.veepoo.protocol.listener.data.IBatteryDataListener
 import com.veepoo.protocol.listener.data.IDeviceFuctionDataListener
 import com.veepoo.protocol.listener.data.IBPDetectDataListener
@@ -36,9 +39,12 @@ import com.veepoo.protocol.listener.data.ICustomSettingDataListener
 import com.veepoo.protocol.listener.data.IECGDetectListener
 import com.veepoo.protocol.listener.data.IECGReadDataListener
 import com.veepoo.protocol.listener.data.IDeviceManualDetectDataListener
+import com.veepoo.protocol.listener.data.IFindDevicelistener
 import com.veepoo.protocol.listener.data.IHeartDataListener
 import com.veepoo.protocol.listener.data.IHrvDetectListener
+import com.veepoo.protocol.listener.data.ILongSeatDataListener
 import com.veepoo.protocol.listener.data.IMetDetectListener
+import com.veepoo.protocol.listener.data.INightTurnWristeDataListener
 import com.veepoo.protocol.listener.data.IOriginDataListener
 import com.veepoo.protocol.listener.data.IPersonInfoDataListener
 import com.veepoo.protocol.listener.data.IPressureDetectListener
@@ -51,6 +57,7 @@ import com.veepoo.protocol.listener.data.ITemptureDataListener
 import com.veepoo.protocol.listener.data.ITemptureDetectDataListener
 import com.veepoo.protocol.listener.data.IWomenDataListener
 import com.veepoo.protocol.listener.IMiniCheckupOptListener
+import com.veepoo.protocol.model.datas.AllSetData
 import com.veepoo.protocol.model.datas.BatteryData
 import com.veepoo.protocol.model.datas.BloodComponent
 import com.veepoo.protocol.model.datas.BloodComponentManualData
@@ -80,6 +87,8 @@ import com.veepoo.protocol.model.datas.EcgDiagnosis
 import com.veepoo.protocol.model.datas.FunctionDeviceSupportData
 import com.veepoo.protocol.model.datas.FunctionSocailMsgData
 import com.veepoo.protocol.model.datas.HeartData
+import com.veepoo.protocol.model.datas.LongSeatData
+import com.veepoo.protocol.model.datas.NightTurnWristeData
 import com.veepoo.protocol.model.datas.OriginData
 import com.veepoo.protocol.model.datas.OriginHalfHourData
 import com.veepoo.protocol.model.datas.PersonInfoData
@@ -91,7 +100,12 @@ import com.veepoo.protocol.model.datas.SportData
 import com.veepoo.protocol.model.datas.TemptureData
 import com.veepoo.protocol.model.datas.TimeData
 import com.veepoo.protocol.model.enums.DeviceManualDataType
+import com.veepoo.protocol.model.enums.EAllSetStatus
+import com.veepoo.protocol.model.enums.EAllSetType
+import com.veepoo.protocol.model.enums.ECustomStatus
 import com.veepoo.protocol.model.enums.EFunctionStatus
+import com.veepoo.protocol.model.enums.ELongSeatStatus
+import com.veepoo.protocol.model.enums.ENightTurnWristeStatus
 import com.veepoo.protocol.model.enums.EBPDetectModel
 import com.veepoo.protocol.model.enums.EBPDetectStatus
 import com.veepoo.protocol.model.enums.EBloodGlucoseUnit
@@ -108,7 +122,11 @@ import com.veepoo.protocol.model.enums.MetDetectState
 import com.veepoo.protocol.model.enums.EWomenOprateStatus
 import com.veepoo.protocol.model.enums.EWomenStatus
 import com.veepoo.protocol.model.enums.EMiniCheckupTestErrorCode
+import com.veepoo.protocol.model.settings.AllSetSetting
+import com.veepoo.protocol.model.settings.CustomSetting
 import com.veepoo.protocol.model.settings.CustomSettingData
+import com.veepoo.protocol.model.settings.LongSeatSetting
+import com.veepoo.protocol.model.settings.NightTurnWristSetting
 import com.veepoo.protocol.model.settings.ReadOriginSetting
 import com.veepoo.protocol.model.settings.WomenSetting
 import com.veepoo.protocol.shareprence.VpSpGetUtil
@@ -144,15 +162,27 @@ internal class RealHBandSdkGateway(
     private val mutableConnectionState = MutableStateFlow(RingConnectionState.DISCONNECTED)
     private val mutableConnectedDevice = MutableStateFlow<RingDevice?>(null)
     private val mutableBatteryInfo = MutableStateFlow<RingBatteryInfo?>(null)
+    private val mutableDailySettings = MutableStateFlow(WearableDailySettings())
     private val mutableCapabilities = MutableStateFlow(HBandCapabilities())
     private val mutableLiveEcg = MutableStateFlow(RingEcgLiveState())
     private val statusListenerLock = Any()
     private var activeStatusListenerAddress: String? = null
     private var activeStatusListener: TrackedConnectStatusListener? = null
+    @Volatile
+    private var lastCustomSettingData: CustomSettingData? = null
+    @Volatile
+    private var lastNightTurnWristeData: NightTurnWristeData? = null
+    @Volatile
+    private var lastLongSeatData: LongSeatData? = null
+    @Volatile
+    private var lastSpo2AutoDetectData: AllSetData? = null
+    @Volatile
+    private var pwdNightTurnWristSupported: Boolean = false
 
     override val connectionState: StateFlow<RingConnectionState> = mutableConnectionState.asStateFlow()
     override val connectedDevice: StateFlow<RingDevice?> = mutableConnectedDevice.asStateFlow()
     override val batteryInfo: StateFlow<RingBatteryInfo?> = mutableBatteryInfo.asStateFlow()
+    override val dailySettings: StateFlow<WearableDailySettings> = mutableDailySettings.asStateFlow()
     override val capabilities: StateFlow<HBandCapabilities> = mutableCapabilities.asStateFlow()
     override val liveEcg: StateFlow<RingEcgLiveState> = mutableLiveEcg.asStateFlow()
     override val transportConnected: Boolean
@@ -232,6 +262,7 @@ internal class RealHBandSdkGateway(
 
         val password = CompletableDeferred<PwdSnapshot>()
         val capabilityReports = HBandCapabilityReports()
+        pwdNightTurnWristSupported = false
         withContext(Dispatchers.Main.immediate) {
             manager.confirmDevicePwd(
                 writeResponse,
@@ -253,7 +284,14 @@ internal class RealHBandSdkGateway(
             hrvAppDetect = vendorCapabilities.isSupportHrvAppDetect,
             metFeature = vendorCapabilities.isSupportMet,
             metAppDetect = vendorCapabilities.isSupportMetAppDetect,
-        )
+        ).let { caps ->
+            caps.copy(
+                raiseToWake = caps.raiseToWake || pwd.nightTurnWristSupported || vendorCapabilities.isSupportNightturnSetting,
+                sedentaryReminder = caps.sedentaryReminder || vendorCapabilities.isSupportLongseat,
+                findDeviceByPhone = caps.findDeviceByPhone || vendorCapabilities.isSupportFindDeviceByPhone,
+            )
+        }
+        pwdNightTurnWristSupported = pwd.nightTurnWristSupported
         debugLog {
             "capabilities hrvDirect=${supported.hrv} hrvHistory=${supported.hrvHistory} " +
                 "stressDirect=${supported.stress} stressHistory=${supported.stressHistory} " +
@@ -277,6 +315,7 @@ internal class RealHBandSdkGateway(
         mutableCapabilities.value = supported
         mutableConnectedDevice.value = device
         if (profile == null) stateMachine.guestReady() else stateMachine.ready()
+        publishDailySettings()
         refreshBatterySafely()
         if (statusListener.disconnectedObserved.get() || !manager.isCurrentDeviceConnected) {
             markDisconnected("ble_status_disconnected")
@@ -294,19 +333,13 @@ internal class RealHBandSdkGateway(
             }
         } catch (error: Exception) {
             if (error.isExternalCancellation()) {
-                mutableConnectedDevice.value = null
-                mutableBatteryInfo.value = null
-                mutableCapabilities.value = HBandCapabilities()
-                mutableLiveEcg.value = RingEcgLiveState()
+                clearSessionState()
                 stateMachine.disconnect()
                 publishState()
                 throw error
             }
         }
-        mutableConnectedDevice.value = null
-        mutableBatteryInfo.value = null
-        mutableCapabilities.value = HBandCapabilities()
-        mutableLiveEcg.value = RingEcgLiveState()
+        clearSessionState()
         stateMachine.disconnect()
         publishState()
     }
@@ -532,6 +565,93 @@ internal class RealHBandSdkGateway(
                 result.await()
             }
         }.getOrDefault(false)
+    }
+
+    override suspend fun refreshDailySettings(): WearableDailySettings {
+        if (!manager.isCurrentDeviceConnected) {
+            clearSessionState()
+            stateMachine.disconnect()
+            publishState()
+            return WearableDailySettings()
+        }
+        publishDailySettings(isLoading = true)
+        return try {
+            queue.execute(DAILY_SETTINGS_REFRESH_TIMEOUT_MILLIS) {
+                if (!manager.isCurrentDeviceConnected) return@execute WearableDailySettings()
+                readCustomSettingSafely()
+                if (manager.isCurrentDeviceConnected) readNightTurnWristeSafely()
+                if (manager.isCurrentDeviceConnected) readLongSeatSafely()
+                if (manager.isCurrentDeviceConnected) readSpo2AutoDetectSafely()
+                publishDailySettings(isLoading = false)
+                mutableDailySettings.value
+            }
+        } catch (error: Exception) {
+            error.rethrowIfExternalCancellation()
+            publishDailySettings(isLoading = false)
+            mutableDailySettings.value
+        } finally {
+            if (mutableDailySettings.value.isLoading) {
+                publishDailySettings(isLoading = false)
+            }
+        }
+    }
+
+    override suspend fun setDailySetting(toggle: WearableDailySettingToggle, enabled: Boolean): Boolean {
+        if (!manager.isCurrentDeviceConnected) {
+            markDisconnected("daily setting precondition")
+            return false
+        }
+        return try {
+            queue.execute(COMMAND_TIMEOUT_MILLIS) {
+                when (toggle) {
+                    WearableDailySettingToggle.AUTO_HEART_RATE,
+                    WearableDailySettingToggle.AUTO_BLOOD_PRESSURE,
+                    WearableDailySettingToggle.TIME_FORMAT_24H,
+                    -> updateCustomDailySetting(toggle, enabled)
+                    WearableDailySettingToggle.AUTO_BLOOD_OXYGEN -> updateSpo2AutoDetect(enabled)
+                    WearableDailySettingToggle.RAISE_TO_WAKE -> updateNightTurnWriste(enabled)
+                    WearableDailySettingToggle.SEDENTARY_REMINDER -> updateLongSeat(enabled)
+                }
+            }
+        } catch (error: Exception) {
+            error.rethrowIfExternalCancellation()
+            if (!manager.isCurrentDeviceConnected) {
+                markDisconnected("daily setting failed while transport was unavailable")
+            }
+            false
+        }
+    }
+
+    override suspend fun findWearableDevice(): Boolean {
+        if (!manager.isCurrentDeviceConnected) {
+            markDisconnected("find device precondition")
+            return false
+        }
+        val vendorCaps = VpSpGetUtil.getVpSpVariInstance(appContext)
+        if (!capabilities.value.findDeviceByPhone || !vendorCaps.isSupportFindDeviceByPhone) {
+            return false
+        }
+        return try {
+            queue.execute(COMMAND_TIMEOUT_MILLIS) {
+                val result = CompletableDeferred<Boolean>()
+                val listener = object : IFindDevicelistener {
+                    override fun unSupportFindDeviceByPhone() { result.complete(false) }
+                    override fun findedDevice() { result.complete(true) }
+                    override fun unFindDevice() { result.complete(false) }
+                    override fun findingDevice() { result.complete(true) }
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    manager.startFindDeviceByPhone(failFastWriteResponse(result, false), listener)
+                }
+                withTimeoutOrNull(UNIT_READ_TIMEOUT_MILLIS) { result.await() } ?: false
+            }
+        } catch (error: Exception) {
+            error.rethrowIfExternalCancellation()
+            if (!manager.isCurrentDeviceConnected) {
+                markDisconnected("find device failed while transport was unavailable")
+            }
+            false
+        }
     }
 
     private suspend fun measureHeartRate(): HBandPayload {
@@ -1066,14 +1186,7 @@ internal class RealHBandSdkGateway(
     }
 
     private suspend fun readBloodComponentUnits(): BloodComponentUnits {
-        val result = CompletableDeferred<CustomSettingData>()
-        withContext(Dispatchers.Main.immediate) {
-            manager.readCustomSetting(
-                writeResponse,
-                ICustomSettingDataListener { data -> result.complete(data) },
-            )
-        }
-        val setting = withTimeoutOrNull(UNIT_READ_TIMEOUT_MILLIS) { result.await() }
+        val setting = readCustomSettingSnapshot(UNIT_READ_TIMEOUT_MILLIS)
             ?: return BloodComponentUnits()
         return BloodComponentUnits(
             uricAcid = when (setting.uricAcidUnit) {
@@ -1090,11 +1203,7 @@ internal class RealHBandSdkGateway(
     }
 
     private suspend fun readBloodGlucoseUnit(): String {
-        val result = CompletableDeferred<CustomSettingData>()
-        withContext(Dispatchers.Main.immediate) {
-            manager.readCustomSetting(writeResponse, ICustomSettingDataListener { data -> result.complete(data) })
-        }
-        val setting = withTimeoutOrNull(UNIT_READ_TIMEOUT_MILLIS) { result.await() }
+        val setting = readCustomSettingSnapshot(UNIT_READ_TIMEOUT_MILLIS)
         return when (setting?.bloodGlucoseUnit) {
             EBloodGlucoseUnit.mmol_L -> "mmol/L"
             EBloodGlucoseUnit.mg_dl -> "mg/dL"
@@ -1102,14 +1211,329 @@ internal class RealHBandSdkGateway(
         }
     }
 
-    private suspend fun readTemperatureUnit(): ETemperatureUnit {
-        val result = CompletableDeferred<CustomSettingData>()
-        withContext(Dispatchers.Main.immediate) {
-            manager.readCustomSetting(writeResponse, ICustomSettingDataListener { data -> result.complete(data) })
-        }
-        return withTimeoutOrNull(UNIT_READ_TIMEOUT_MILLIS) { result.await() }
+    private suspend fun readTemperatureUnit(): ETemperatureUnit =
+        readCustomSettingSnapshot(UNIT_READ_TIMEOUT_MILLIS)
             ?.temperatureUnit
             ?: ETemperatureUnit.CELSIUS
+
+    private suspend fun readCustomSettingSafely() {
+        try {
+            readCustomSettingSnapshot(DAILY_SETTING_READ_TIMEOUT_MILLIS)
+        } catch (error: Throwable) {
+            error.rethrowIfExternalCancellation()
+            debugLog { "custom setting read skipped type=${error::class.java.simpleName}" }
+        }
+    }
+
+    private suspend fun readCustomSettingSnapshot(timeoutMillis: Long): CustomSettingData? {
+        if (!manager.isCurrentDeviceConnected) return null
+        val page0 = CompletableDeferred<CustomSettingData?>()
+        val page1 = CompletableDeferred<CustomSettingData?>()
+        val listener = ICustomSettingDataListener { data ->
+            if (data == null || data.status == ECustomStatus.FAIL) {
+                page0.complete(null)
+                page1.complete(null)
+                return@ICustomSettingDataListener
+            }
+            if (data.index == 1) {
+                page0.complete(data)
+                page1.complete(data)
+            } else {
+                page0.complete(data)
+            }
+        }
+        withContext(Dispatchers.Main.immediate) {
+            manager.readCustomSetting(failFastWriteResponse(page0, null), listener)
+        }
+        val first = withTimeoutOrNull(timeoutMillis) { page0.await() } ?: return null
+        val resolved = if (first.index == 1) {
+            first
+        } else {
+            withTimeoutOrNull(CUSTOM_SETTING_SECOND_PAGE_SETTLE_MILLIS) { page1.await() } ?: first
+        }
+        lastCustomSettingData = resolved
+        return resolved
+    }
+
+    private suspend fun readNightTurnWristeSafely() {
+        if (!manager.isCurrentDeviceConnected) return
+        if (!capabilities.value.raiseToWake && !pwdNightTurnWristSupported) return
+        try {
+            val result = CompletableDeferred<NightTurnWristeData?>()
+            val listener = INightTurnWristeDataListener { data ->
+                if (data == null || data.oprateStauts != ENightTurnWristeStatus.SUCCESS) {
+                    result.complete(null)
+                } else {
+                    result.complete(data)
+                }
+            }
+            withContext(Dispatchers.Main.immediate) {
+                manager.readNightTurnWriste(failFastWriteResponse(result, null), listener)
+            }
+            withTimeoutOrNull(DAILY_SETTING_READ_TIMEOUT_MILLIS) { result.await() }?.let { data ->
+                lastNightTurnWristeData = data
+            }
+        } catch (error: Throwable) {
+            error.rethrowIfExternalCancellation()
+            debugLog { "night turn wrist read skipped type=${error::class.java.simpleName}" }
+        }
+    }
+
+    private suspend fun readLongSeatSafely() {
+        if (!manager.isCurrentDeviceConnected) return
+        val vendorCaps = VpSpGetUtil.getVpSpVariInstance(appContext)
+        if (!capabilities.value.sedentaryReminder || !vendorCaps.isSupportLongseat) return
+        try {
+            val result = CompletableDeferred<LongSeatData?>()
+            val listener = ILongSeatDataListener { data ->
+                when (data?.status) {
+                    ELongSeatStatus.READ_SUCCESS,
+                    ELongSeatStatus.OPEN_SUCCESS,
+                    ELongSeatStatus.CLOSE_SUCCESS,
+                    -> result.complete(data)
+                    else -> result.complete(null)
+                }
+            }
+            withContext(Dispatchers.Main.immediate) {
+                manager.readLongSeat(failFastWriteResponse(result, null), listener)
+            }
+            withTimeoutOrNull(DAILY_SETTING_READ_TIMEOUT_MILLIS) { result.await() }?.let { data ->
+                lastLongSeatData = data
+            }
+        } catch (error: Throwable) {
+            error.rethrowIfExternalCancellation()
+            debugLog { "long seat read skipped type=${error::class.java.simpleName}" }
+        }
+    }
+
+    private suspend fun readSpo2AutoDetectSafely() {
+        if (!manager.isCurrentDeviceConnected || !capabilities.value.bloodOxygen) return
+        try {
+            val result = CompletableDeferred<AllSetData?>()
+            val listener = IAllSetDataListener { data ->
+                if (data?.oprateResult == EAllSetStatus.READ_SUCCESS) {
+                    result.complete(data)
+                } else {
+                    result.complete(null)
+                }
+            }
+            withContext(Dispatchers.Main.immediate) {
+                manager.readSpo2hAutoDetect(failFastWriteResponse(result, null), listener)
+            }
+            withTimeoutOrNull(SPO2_AUTO_DETECT_PROBE_TIMEOUT_MILLIS) { result.await() }?.let { data ->
+                lastSpo2AutoDetectData = data
+            }
+        } catch (error: Throwable) {
+            error.rethrowIfExternalCancellation()
+            debugLog { "spo2 auto detect read skipped type=${error::class.java.simpleName}" }
+        }
+    }
+
+    private suspend fun updateCustomDailySetting(
+        toggle: WearableDailySettingToggle,
+        enabled: Boolean,
+    ): Boolean {
+        val current = lastCustomSettingData ?: readCustomSettingSnapshot(UNIT_READ_TIMEOUT_MILLIS) ?: return false
+        val supported = when (toggle) {
+            WearableDailySettingToggle.AUTO_HEART_RATE -> current.autoHeartDetect.hasFunction()
+            WearableDailySettingToggle.AUTO_BLOOD_PRESSURE -> current.autoBpDetect.hasFunction()
+            WearableDailySettingToggle.TIME_FORMAT_24H -> true
+            else -> false
+        }
+        if (!supported) return false
+
+        val nextSetting = CustomSetting(current).apply {
+            when (toggle) {
+                WearableDailySettingToggle.AUTO_HEART_RATE -> setOpenAutoHeartDetect(enabled)
+                WearableDailySettingToggle.AUTO_BLOOD_PRESSURE -> setOpenAutoBpDetect(enabled)
+                WearableDailySettingToggle.TIME_FORMAT_24H -> setIs24Hour(enabled)
+                else -> Unit
+            }
+        }
+        val expectSecondPage = current.index == 1
+        val page0 = CompletableDeferred<CustomSettingData?>()
+        val page1 = CompletableDeferred<CustomSettingData?>()
+        val listener = ICustomSettingDataListener { data ->
+            if (data == null || data.status == ECustomStatus.FAIL) {
+                page0.complete(null)
+                page1.complete(null)
+                return@ICustomSettingDataListener
+            }
+            if (data.status == ECustomStatus.SETTING_SUCCESS) {
+                if (data.index == 1) {
+                    page0.complete(data)
+                    page1.complete(data)
+                } else {
+                    page0.complete(data)
+                }
+            }
+        }
+        withContext(Dispatchers.Main.immediate) {
+            manager.changeCustomSetting(failFastWriteResponse(page0, null), listener, nextSetting)
+        }
+        val first = withTimeoutOrNull(UNIT_READ_TIMEOUT_MILLIS) { page0.await() } ?: return false
+        val resolved = if (first.index == 1 || !expectSecondPage) {
+            first
+        } else {
+            withTimeoutOrNull(CUSTOM_SETTING_SECOND_PAGE_SETTLE_MILLIS) { page1.await() } ?: first
+        }
+        lastCustomSettingData = resolved
+        publishDailySettings()
+        return true
+    }
+
+    private suspend fun updateNightTurnWriste(enabled: Boolean): Boolean {
+        if (!capabilities.value.raiseToWake && !pwdNightTurnWristSupported) return false
+        val result = CompletableDeferred<NightTurnWristeData?>()
+        val listener = INightTurnWristeDataListener { data ->
+            if (data?.oprateStauts == ENightTurnWristeStatus.SUCCESS) {
+                result.complete(data)
+            } else {
+                result.complete(null)
+            }
+        }
+        val previous = lastNightTurnWristeData
+        val vendorSupportsCustomTime = VpSpGetUtil.getVpSpVariInstance(appContext).isSupportNightturnSetting
+        withContext(Dispatchers.Main.immediate) {
+            if (previous != null &&
+                previous.isSupportCustomSettingTime &&
+                previous.startTime != null &&
+                previous.endTime != null &&
+                vendorSupportsCustomTime
+            ) {
+                val level = previous.level.takeIf { it > 0 } ?: previous.defaultLevel.coerceAtLeast(1)
+                manager.settingNightTurnWriste(
+                    failFastWriteResponse(result, null),
+                    listener,
+                    NightTurnWristSetting(enabled, previous.startTime, previous.endTime, level),
+                )
+            } else {
+                manager.settingNightTurnWriste(failFastWriteResponse(result, null), listener, enabled)
+            }
+        }
+        val updated = withTimeoutOrNull(UNIT_READ_TIMEOUT_MILLIS) { result.await() } ?: return false
+        lastNightTurnWristeData = updated
+        publishDailySettings()
+        return true
+    }
+
+    private suspend fun updateLongSeat(enabled: Boolean): Boolean {
+        val vendorCaps = VpSpGetUtil.getVpSpVariInstance(appContext)
+        if (!capabilities.value.sedentaryReminder || !vendorCaps.isSupportLongseat) return false
+        if (lastLongSeatData == null) readLongSeatSafely()
+        val current = lastLongSeatData
+        val setting = if (current != null &&
+            current.threshold > 0 &&
+            current.startHour in 0..23 &&
+            current.endHour in 0..23
+        ) {
+            LongSeatSetting(
+                current.startHour,
+                current.startMinute.coerceIn(0, 59),
+                current.endHour,
+                current.endMinute.coerceIn(0, 59),
+                current.threshold,
+                enabled,
+            )
+        } else {
+            LongSeatSetting(
+                DEFAULT_LONG_SEAT_START_HOUR,
+                0,
+                DEFAULT_LONG_SEAT_END_HOUR,
+                0,
+                WearableDailySettings.DEFAULT_SEDENTARY_THRESHOLD_MINUTES,
+                enabled,
+            )
+        }
+        val result = CompletableDeferred<LongSeatData?>()
+        val listener = ILongSeatDataListener { data ->
+            val ok = when (data?.status) {
+                ELongSeatStatus.OPEN_SUCCESS -> enabled
+                ELongSeatStatus.CLOSE_SUCCESS -> !enabled
+                ELongSeatStatus.READ_SUCCESS -> data.isOpen == enabled
+                else -> false
+            }
+            result.complete(if (ok) data else null)
+        }
+        withContext(Dispatchers.Main.immediate) {
+            manager.settingLongSeat(failFastWriteResponse(result, null), setting, listener)
+        }
+        val updated = withTimeoutOrNull(UNIT_READ_TIMEOUT_MILLIS) { result.await() } ?: return false
+        lastLongSeatData = updated
+        publishDailySettings()
+        return true
+    }
+
+    private suspend fun updateSpo2AutoDetect(enabled: Boolean): Boolean {
+        if (!capabilities.value.bloodOxygen) return false
+        if (lastSpo2AutoDetectData == null) readSpo2AutoDetectSafely()
+        val current = lastSpo2AutoDetectData ?: return false
+        val setting = AllSetSetting(
+            EAllSetType.SPO2H_NIGHT_AUTO_DETECT,
+            current.startHour.takeIf { it in 0..23 } ?: DEFAULT_SPO2_AUTO_START_HOUR,
+            current.startMinute.takeIf { it in 0..59 } ?: 0,
+            current.endHour.takeIf { it in 0..23 } ?: DEFAULT_SPO2_AUTO_END_HOUR,
+            current.endMinute.takeIf { it in 0..59 } ?: 0,
+            ALL_SET_OPRATE_WRITE,
+            if (enabled) 1 else 0,
+        )
+        val result = CompletableDeferred<AllSetData?>()
+        val listener = IAllSetDataListener { data ->
+            val ok = when (data?.oprateResult) {
+                EAllSetStatus.SETTING_SUCCESS -> true
+                EAllSetStatus.OPEN_SUCCESS -> enabled
+                EAllSetStatus.CLOSE_SUCCESS -> !enabled
+                else -> false
+            }
+            result.complete(if (ok) data else null)
+        }
+        withContext(Dispatchers.Main.immediate) {
+            manager.settingSpo2hAutoDetect(failFastWriteResponse(result, null), listener, setting)
+        }
+        val updated = withTimeoutOrNull(UNIT_READ_TIMEOUT_MILLIS) { result.await() } ?: return false
+        lastSpo2AutoDetectData = updated
+        publishDailySettings()
+        return true
+    }
+
+    private fun <T> failFastWriteResponse(
+        deferred: CompletableDeferred<T>,
+        failureValue: T,
+    ) = IBleWriteResponse { code ->
+        if (code != Code.REQUEST_SUCCESS) {
+            deferred.complete(failureValue)
+        }
+    }
+
+    private fun publishDailySettings(isLoading: Boolean = false) {
+        val connected = manager.isCurrentDeviceConnected &&
+            (stateMachine.phase.value == HBandConnectionPhase.READY ||
+                stateMachine.phase.value == HBandConnectionPhase.SYNCING)
+        if (!connected) {
+            mutableDailySettings.value = WearableDailySettings()
+            return
+        }
+        val custom = lastCustomSettingData?.let { data ->
+            HBandCustomSettingSnapshot(
+                supportsAutoHeartRate = data.autoHeartDetect.hasFunction(),
+                autoHeartRateEnabled = data.autoHeartDetect.isOpen,
+                supportsAutoBloodPressure = data.autoBpDetect.hasFunction(),
+                autoBloodPressureEnabled = data.autoBpDetect.isOpen,
+                is24Hour = data.isIs24Hour(),
+            )
+        }
+        mutableDailySettings.value = mapHBandDailySettings(
+            HBandDailySettingSnapshot(
+                connected = true,
+                capabilities = capabilities.value,
+                isLoading = isLoading,
+                custom = custom,
+                raiseToWakeEnabled = lastNightTurnWristeData?.isNightTureWirsteStatusOpen,
+                sedentaryReminderEnabled = lastLongSeatData?.isOpen,
+                sedentaryThresholdMinutes = lastLongSeatData?.threshold,
+                autoBloodOxygenEnabled = lastSpo2AutoDetectData?.let { it.isOpen == 1 },
+            ),
+        )
     }
 
     private fun BloodComponent.toPayload(measuredAt: Long, units: BloodComponentUnits): HBandPayload = HBandPayload(
@@ -1637,11 +2061,14 @@ internal class RealHBandSdkGateway(
                         success = data.getmStatus() in PASSWORD_SUCCESS_STATES,
                         deviceNumber = data.deviceNumber.takeIf { it > 0 },
                         firmwareVersion = data.deviceVersion?.takeIf(String::isNotBlank),
+                        nightTurnWristSupported = data.isOpenNightTurnWriste().hasFunction(),
                     ),
                 )
             }
         }
-        override fun onConnectionConfirmTimeout() { result.complete(PwdSnapshot(false, null, null)) }
+        override fun onConnectionConfirmTimeout() {
+            result.complete(PwdSnapshot(false, null, null, nightTurnWristSupported = false))
+        }
     }
 
     private fun capabilityListener(reports: HBandCapabilityReports) = object : IDeviceFuctionDataListener {
@@ -1674,6 +2101,9 @@ internal class RealHBandSdkGateway(
                         // This MVP exposes the single-reference private calibration API only.
                         bloodGlucoseCalibration = data.bloodGlucoseAdjusting.hasFunction(),
                         womensHealth = data.women.hasFunction(),
+                        raiseToWake = data.nightTurnSetting.hasFunction(),
+                        sedentaryReminder = data.longseat.hasFunction(),
+                        findDeviceByPhone = data.findDeviceByPhone.hasFunction(),
                     ),
                 )
             }
@@ -1687,6 +2117,8 @@ internal class RealHBandSdkGateway(
                     bloodOxygen = data.spo2H.hasFunction(),
                     bloodPressure = data.bloodPressure.hasFunction(),
                     womensHealth = data.women.hasFunction(),
+                    raiseToWake = data.nightTurnSetting.hasFunction(),
+                    sedentaryReminder = data.sedentaryRemind.hasFunction(),
                 ),
             )
         }
@@ -1717,6 +2149,7 @@ internal class RealHBandSdkGateway(
                     temperature = data.temperatureFunction.hasFunction(),
                     stress = data.stressFunction.hasFunction(),
                     bloodGlucoseCalibration = data.bloodGlucoseAdjusting.hasFunction(),
+                    findDeviceByPhone = data.findDeviceByPhoneFunction.hasFunction(),
                 ),
             )
         }
@@ -1814,10 +2247,7 @@ internal class RealHBandSdkGateway(
     private fun markDisconnected(reason: String) {
         debugLog { "connection lost: $reason" }
         unregisterConnectStatusListener()
-        mutableConnectedDevice.value = null
-        mutableBatteryInfo.value = null
-        mutableCapabilities.value = HBandCapabilities()
-        mutableLiveEcg.value = RingEcgLiveState()
+        clearSessionState()
         stateMachine.disconnect()
         publishState()
     }
@@ -1909,15 +2339,30 @@ internal class RealHBandSdkGateway(
                 manager.disconnectWatch(writeResponse)
             }
         }
-        mutableConnectedDevice.value = null
-        mutableBatteryInfo.value = null
-        mutableCapabilities.value = HBandCapabilities()
-        mutableLiveEcg.value = RingEcgLiveState()
+        clearSessionState()
         stateMachine.fail()
         publishState()
     }
 
-    private data class PwdSnapshot(val success: Boolean, val deviceNumber: Int?, val firmwareVersion: String?)
+    private fun clearSessionState() {
+        mutableConnectedDevice.value = null
+        mutableBatteryInfo.value = null
+        mutableCapabilities.value = HBandCapabilities()
+        mutableLiveEcg.value = RingEcgLiveState()
+        mutableDailySettings.value = WearableDailySettings()
+        lastCustomSettingData = null
+        lastNightTurnWristeData = null
+        lastLongSeatData = null
+        lastSpo2AutoDetectData = null
+        pwdNightTurnWristSupported = false
+    }
+
+    private data class PwdSnapshot(
+        val success: Boolean,
+        val deviceNumber: Int?,
+        val firmwareVersion: String?,
+        val nightTurnWristSupported: Boolean,
+    )
     private data class BloodComponentUnits(val uricAcid: String = "", val bloodFat: String = "")
     private data class ConvertedEcgSamples(
         val samples: FloatArray = FloatArray(0),
@@ -1937,6 +2382,15 @@ internal class RealHBandSdkGateway(
         const val HISTORY_OPERATION_TIMEOUT_MILLIS = 25_000L
         const val MEASUREMENT_TIMEOUT_MILLIS = 45_000L
         const val UNIT_READ_TIMEOUT_MILLIS = 5_000L
+        const val DAILY_SETTING_READ_TIMEOUT_MILLIS = 2_500L
+        const val SPO2_AUTO_DETECT_PROBE_TIMEOUT_MILLIS = 1_500L
+        const val DAILY_SETTINGS_REFRESH_TIMEOUT_MILLIS = 12_000L
+        const val CUSTOM_SETTING_SECOND_PAGE_SETTLE_MILLIS = 200L
+        const val DEFAULT_LONG_SEAT_START_HOUR = 8
+        const val DEFAULT_LONG_SEAT_END_HOUR = 22
+        const val DEFAULT_SPO2_AUTO_START_HOUR = 22
+        const val DEFAULT_SPO2_AUTO_END_HOUR = 8
+        const val ALL_SET_OPRATE_WRITE = 0
         const val ONE_DAY_MILLIS = 86_400_000L
         const val MILLIS_PER_SECOND = 1_000L
         const val METRES_PER_KILOMETRE = 1_000.0

@@ -44,6 +44,13 @@ class RingPatientSessionClearTest {
             liveEcg = RingEcgLiveState(samplesMv = floatArrayOf(0.1f)),
             batteryLevel = 84,
             isBatteryCharging = true,
+            wearableDailySettings = WearableDailySettings(
+                isSupported = true,
+                supportsAutoHeartRate = true,
+                autoHeartRateEnabled = true,
+            ),
+            configuringDailySetting = WearableDailySettingToggle.AUTO_HEART_RATE,
+            isFindingWearableDevice = true,
             hasBoundBluetoothDevice = true,
             cloudBindingFailed = true,
             backgroundCollectionEnabled = true,
@@ -64,6 +71,9 @@ class RingPatientSessionClearTest {
         assertEquals(false, cleared.isSyncing)
         assertNull(cleared.batteryLevel)
         assertEquals(false, cleared.isBatteryCharging)
+        assertEquals(WearableDailySettings(), cleared.wearableDailySettings)
+        assertNull(cleared.configuringDailySetting)
+        assertEquals(false, cleared.isFindingWearableDevice)
         assertEquals(false, cleared.hasBoundBluetoothDevice)
         assertEquals(false, cleared.cloudBindingFailed)
         assertEquals(false, cleared.backgroundCollectionEnabled)
