@@ -11,7 +11,10 @@ public final class InsuranceAssignmentRequest {
     }
 
     /** Claim an enrolled user as the current employee by phone or enrollment id. */
-    public record Claim(String phone, String enrollmentId, String roleType) {
+    public record Claim(String phone, String enrollmentId, String roleType, String endTime) {
+        public Claim(String phone, String enrollmentId, String roleType) {
+            this(phone, enrollmentId, roleType, null);
+        }
     }
 
     /** Transfer one or more enrollments from one employee to another. */
@@ -24,6 +27,15 @@ public final class InsuranceAssignmentRequest {
     ) {
     }
 
+    /** Batch-transfer or end all active assignments owned by an offboarding employee. */
+    public record Offboard(
+            String fromEmployeeId,
+            String action,
+            String toEmployeeId,
+            String reason
+    ) {
+    }
+
     /** End a single active assignment. */
     public record End(String reason) {
     }
@@ -32,11 +44,15 @@ public final class InsuranceAssignmentRequest {
     public record Enroll(List<String> phones, String projectId) {
     }
 
-    /** Reserved contract for the phase-2 invite-code flow. */
+    /** Generate a one-time invite code (optional phone restriction and TTL in minutes). */
     public record InviteCode(String phone, Integer expiresInMinutes) {
     }
 
-    /** Reserved contract for the phase-2 employee QR scan flow. */
+    /** Mobile invite-code redemption request. */
+    public record RedeemInviteCode(String inviteCode, Boolean replaceExisting) {
+    }
+
+    /** Employee QR scan flow. */
     public record Scan(String employeeCode, String tenantId) {
     }
 }

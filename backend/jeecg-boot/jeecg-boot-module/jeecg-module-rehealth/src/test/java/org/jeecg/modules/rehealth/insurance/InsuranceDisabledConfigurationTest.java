@@ -33,6 +33,8 @@ class InsuranceDisabledConfigurationTest {
             assertTrue(context.getBeansOfType(InsuranceImportService.class).isEmpty());
             assertTrue(context.getBeansOfType(InsuranceStudyService.class).isEmpty());
             assertTrue(context.getBeansOfType(InsuranceMobilePlanService.class).isEmpty());
+            assertTrue(context.getBeansOfType(InsuranceAssignmentExpiryScheduler.class).isEmpty());
+            assertTrue(context.getBeansOfType(InsuranceAssignmentSchedulingConfiguration.class).isEmpty());
 
             DisabledInsuranceRiskController controller = context.getBean(DisabledInsuranceRiskController.class);
             ResponseEntity<Result<InsuranceRiskResponse.Dashboard>> response = controller.dashboard("1000");

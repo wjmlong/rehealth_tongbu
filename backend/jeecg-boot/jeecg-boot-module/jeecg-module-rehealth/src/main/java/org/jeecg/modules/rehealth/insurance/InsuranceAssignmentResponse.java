@@ -1,5 +1,6 @@
 package org.jeecg.modules.rehealth.insurance;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -112,6 +113,36 @@ public final class InsuranceAssignmentResponse {
             String employeeName,
             String roleType,
             String startTime
+    ) {
+    }
+
+    public record InviteCode(
+            String code,
+            String status,
+            LocalDateTime expiresAt,
+            String targetPhoneMasked
+    ) {
+    }
+
+    public record RedeemResult(
+            boolean created,
+            boolean alreadyServed,
+            boolean requiresConfirmation,
+            String employeeName,
+            String projectName,
+            String existingEmployeeName
+    ) {
+    }
+
+    public record OffboardResult(
+            int affectedCount,
+            int transferredCount,
+            int endedCount
+    ) {
+    }
+
+    public record ExpireTemporaryResult(
+            int expiredCount
     ) {
     }
 }

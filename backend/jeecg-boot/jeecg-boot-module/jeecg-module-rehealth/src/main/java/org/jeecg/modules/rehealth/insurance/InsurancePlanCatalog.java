@@ -23,5 +23,12 @@ public final class InsurancePlanCatalog {
             String description
     ) {
     }
+
+    public record UpdateRequest(
+            String name,
+            String description,
+            String status
+    ) {
+    }
 }
 //update-end---author:ai-agent ---date:2026-08-25  for：【保险侧用户服务关系一期】新增计划目录接口对象-----------

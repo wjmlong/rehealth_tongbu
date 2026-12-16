@@ -13,14 +13,18 @@ import org.jeecg.modules.rehealth.insurance.mapper.InsurancePlanCatalogMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -52,17 +56,20 @@ public class InsurancePlanCatalogController {
     @RequiresPermissions(VIEW_PERMISSION)
     @Operation(summary = "List the tenant plan catalog with display names")
     public ResponseEntity<Result<List<InsurancePlanCatalog.Plan>>> list(
-            @RequestHeader(value = CommonConstant.TENANT_ID, required = false) String tenantId
+            @RequestHeader(value = CommonConstant.TENANT_ID, required = false) String tenantId,
+            @RequestParam(defaultValue = "false") boolean includeInactive
     ) {
         return respond(() -> {
             int tenant = tenantAccessGuard.requireTenant(currentUser(), tenantId);
-            return mapper.selectList(new LambdaQueryWrapper<InsurancePlanCatalogEntity>()
-                            .eq(InsurancePlanCatalogEntity::getTenantId, tenant)
-                            .eq(InsurancePlanCatalogEntity::getStatus, "active")
-                            .orderByAsc(InsurancePlanCatalogEntity::getPlanId))
+            LambdaQueryWrapper<InsurancePlanCatalogEntity> query = new LambdaQueryWrapper<InsurancePlanCatalogEntity>()
+                    .eq(InsurancePlanCatalogEntity::getTenantId, tenant);
+            if (!includeInactive) {
+                query.eq(InsurancePlanCatalogEntity::getStatus, "active");
+            }
+            query.orderByAsc(InsurancePlanCatalogEntity::getPlanId);
+            return mapper.selectList(query)
                     .stream()
-                    .map(entity -> new InsurancePlanCatalog.Plan(
-                            entity.getPlanId(), entity.getName(), entity.getDescription(), entity.getStatus()))
+                    .map(this::toPlan)
                     .toList();
         });
     }
@@ -76,12 +83,13 @@ public class InsurancePlanCatalogController {
     ) {
         return respond(() -> {
             int tenant = tenantAccessGuard.requireTenant(currentUser(), tenantId);
-            if (request.planId() == null || request.planId().isBlank() || request.planId().trim().length() > 128) {
+            if (request == null || request.planId() == null || request.planId().isBlank() || request.planId().trim().length() > 128) {
                 throw InsuranceApiException.badRequest("planId is required and must be at most 128 characters");
             }
             if (request.name() == null || request.name().isBlank() || request.name().trim().length() > 255) {
                 throw InsuranceApiException.badRequest("name is required and must be at most 255 characters");
             }
+            String description = normalizeDescription(request.description());
             String planId = request.planId().trim();
             Long existing = mapper.selectCount(new LambdaQueryWrapper<InsurancePlanCatalogEntity>()
                     .eq(InsurancePlanCatalogEntity::getTenantId, tenant)
@@ -89,18 +97,81 @@ public class InsurancePlanCatalogController {
             if (existing != null && existing > 0) {
                 throw InsuranceApiException.conflict("该计划标识已存在");
             }
+            LocalDateTime now = LocalDateTime.now();
             InsurancePlanCatalogEntity entity = new InsurancePlanCatalogEntity();
             entity.setId(UUID.randomUUID().toString());
             entity.setTenantId(tenant);
             entity.setPlanId(planId);
             entity.setName(request.name().trim());
-            entity.setDescription(request.description() == null ? null : request.description().trim());
+            entity.setDescription(description);
             entity.setStatus("active");
-            entity.setCreatedAt(LocalDateTime.now());
-            entity.setUpdatedAt(LocalDateTime.now());
+            entity.setCreatedAt(now);
+            entity.setUpdatedAt(now);
             mapper.insert(entity);
-            return new InsurancePlanCatalog.Plan(entity.getPlanId(), entity.getName(), entity.getDescription(), entity.getStatus());
+            return toPlan(entity);
         });
+    }
+
+    @RequestMapping(value = "/{planId}", method = {RequestMethod.PATCH, RequestMethod.PUT})
+    @RequiresPermissions(MANAGE_PERMISSION)
+    @Operation(summary = "Update a tenant plan display name, description, or active/inactive status")
+    public ResponseEntity<Result<InsurancePlanCatalog.Plan>> update(
+            @RequestHeader(value = CommonConstant.TENANT_ID, required = false) String tenantId,
+            @PathVariable String planId,
+            @RequestBody InsurancePlanCatalog.UpdateRequest request
+    ) {
+        return respond(() -> {
+            int tenant = tenantAccessGuard.requireTenant(currentUser(), tenantId);
+            if (planId == null || planId.isBlank() || planId.trim().length() > 128) {
+                throw InsuranceApiException.badRequest("planId is required and must be at most 128 characters");
+            }
+            if (request == null || (request.name() == null && request.description() == null && request.status() == null)) {
+                throw InsuranceApiException.badRequest("at least one of name, description, or status must be provided");
+            }
+            String normalizedPlanId = planId.trim();
+            InsurancePlanCatalogEntity entity = mapper.selectOne(new LambdaQueryWrapper<InsurancePlanCatalogEntity>()
+                    .eq(InsurancePlanCatalogEntity::getTenantId, tenant)
+                    .eq(InsurancePlanCatalogEntity::getPlanId, normalizedPlanId)
+                    .last("LIMIT 1"));
+            if (entity == null) {
+                throw InsuranceApiException.notFound("计划不存在");
+            }
+            if (request.name() != null) {
+                if (request.name().isBlank() || request.name().trim().length() > 255) {
+                    throw InsuranceApiException.badRequest("name must not be blank and must be at most 255 characters");
+                }
+                entity.setName(request.name().trim());
+            }
+            if (request.description() != null) {
+                entity.setDescription(normalizeDescription(request.description()));
+            }
+            if (request.status() != null) {
+                String normalizedStatus = request.status().trim().toLowerCase(Locale.ROOT);
+                if (!"active".equals(normalizedStatus) && !"inactive".equals(normalizedStatus)) {
+                    throw InsuranceApiException.badRequest("status must be active or inactive");
+                }
+                entity.setStatus(normalizedStatus);
+            }
+            entity.setUpdatedAt(LocalDateTime.now());
+            mapper.updateById(entity);
+            return toPlan(entity);
+        });
+    }
+
+    private InsurancePlanCatalog.Plan toPlan(InsurancePlanCatalogEntity entity) {
+        return new InsurancePlanCatalog.Plan(
+                entity.getPlanId(), entity.getName(), entity.getDescription(), entity.getStatus());
+    }
+
+    private static String normalizeDescription(String description) {
+        if (description == null) {
+            return null;
+        }
+        String trimmed = description.trim();
+        if (trimmed.length() > 1000) {
+            throw InsuranceApiException.badRequest("description must be at most 1000 characters");
+        }
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private LoginUser currentUser() {

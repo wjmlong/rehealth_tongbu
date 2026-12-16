@@ -91,6 +91,7 @@ http://localhost:8080/jeecg-boot/rehealth/mobile
 | `POST` | `/rehealth/mobile/insurance/assignments/scan` | 扫描员工二维码创建一次性扫码关联会话并返回脱敏预览。 |
 | `POST` | `/rehealth/mobile/insurance/assignments/scan/{sessionId}/confirm` | 确认待处理的扫码关联会话并建立/替换当前服务关系（已同步至 `rehealth-mobile-v1.openapi.json`）。 |
 | `POST` | `/rehealth/mobile/insurance/assignments/scan/{sessionId}/cancel` | 取消待处理的扫码关联会话（已同步至 `rehealth-mobile-v1.openapi.json`）。 |
+| `POST` | `/rehealth/mobile/insurance/assignments/redeem` | 核销员工一次性邀请码（`{inviteCode, replaceExisting?}`）：校验码有效性与可选目标手机号，自动确保默认项目参保就绪；同专员幂等返回 `alreadyServed=true`；已有其他活跃 PRIMARY 且 `replaceExisting=false` 时不消耗邀请码返回 `requiresConfirmation=true`，二次确认后完成转移并核销（已同步至 `rehealth-mobile-v1.openapi.json`）。 |
 
 云米平台主动上报回调 `POST /rehealth/viomi/report`（`@IgnoreAuth`，JWT HS256 验签）
 不属于移动端点，契约见 `HARDWARE_INGEST_ARCHITECTURE.md` 的“云米适配器”一节。

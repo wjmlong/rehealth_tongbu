@@ -17,7 +17,7 @@ Initializes fresh local Docker software-db (MySQL 8.4) and checks hardware-db (T
   1. Waits for Compose services software-db and hardware-db to be healthy.
   2. Imports sql/mysql/01_schema.sql and sql/mysql/03_init_data.sql when base tables are missing.
   3. Unless --skip-qa-seed is passed, imports sql/mysql/04_test_data.sql and sql/mysql/05_testdata_qa.sql.
-  4. Idempotently applies post-2026-08-19 software migrations V20260821_1..V20260827_1 and
+  4. Idempotently applies post-2026-08-19 software migrations V20260821_1..V20260828_1 and
      hardware/mysql/V2__add_sleep_total_minutes.sql.
 EOF
       exit 0
@@ -215,6 +215,7 @@ SOFTWARE_MIGRATIONS=(
   "software-V20260826.4:V20260826_4__create_policy_user_links.sql"
   "software-V20260826.5:V20260826_5__create_employee_qr_and_scan_session.sql"
   "software-V20260827.1:V20260827_1__schema_hardening_collations_pks_and_third_role.sql"
+  "software-V20260828.1:V20260828_1__insurance_assignment_invite_code.sql"
 )
 
 for entry in "${SOFTWARE_MIGRATIONS[@]}"; do
@@ -234,5 +235,5 @@ fi
 
 echo ""
 echo "=== Database Initialization Complete ==="
-echo "MySQL (rehealth_software): schema, init data, post-0819 migrations (V20260821_1..V20260827_1), and hardware V2 are ready."
+echo "MySQL (rehealth_software): schema, init data, post-0819 migrations (V20260821_1..V20260828_1), and hardware V2 are ready."
 echo "TimescaleDB (rehealth_hardware): docker-entrypoint runs backend/deploy/rehealth/timescale/init.sql on fresh volume, and device-service automatically runs Flyway V1..V5 (including V5__add_sleep_total_minutes.sql) on boot."

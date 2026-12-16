@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 
 import java.lang.reflect.Method;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -45,6 +46,10 @@ class InsuranceAssignmentControllerContractTest {
                 String.class, InsuranceAssignmentRequest.InviteCode.class);
         assertPermission("transfer", "rehealth:insurance:assignment:transfer", PostMapping.class,
                 String.class, InsuranceAssignmentRequest.Transfer.class);
+        assertPermission("offboard", "rehealth:insurance:assignment:transfer", PostMapping.class,
+                String.class, InsuranceAssignmentRequest.Offboard.class);
+        assertPermission("expireTemporary", "rehealth:insurance:assignment:manage", PostMapping.class,
+                String.class);
         assertPermission("end", "rehealth:insurance:assignment:manage", PostMapping.class,
                 String.class, String.class, InsuranceAssignmentRequest.End.class);
         assertPermission("mine", "rehealth:insurance:assignment:view", GetMapping.class,
@@ -84,33 +89,85 @@ class InsuranceAssignmentControllerContractTest {
     }
 
     @Test
-    void reservedInviteCodeEndpointReturnsReal501() {
+    void inviteCodesEndpointDelegatesToServiceAndReturnsCreatedInviteCode() {
         InsuranceAssignmentService service = mock(InsuranceAssignmentService.class);
         InsuranceTenantAccessGuard guard = mock(InsuranceTenantAccessGuard.class);
         InsuranceAssignmentController controller = new InsuranceAssignmentController(
                 service, guard, mock(InsuranceScanLinkService.class));
         bindPrincipal("service-user");
         when(guard.requireTenant(any(LoginUser.class), eq("1000"))).thenReturn(1000);
+        LocalDateTime expiresAt = LocalDateTime.of(2026, 8, 29, 12, 0);
+        when(service.createInviteCode(eq(1000), eq("service-user"), any(InsuranceAssignmentRequest.InviteCode.class)))
+                .thenReturn(new InsuranceAssignmentResponse.InviteCode(
+                        "ABCD2EFGH3", "active", expiresAt, "138****0000"));
 
-        ResponseEntity<Result<?>> response = controller.inviteCodes(
+        ResponseEntity<Result<InsuranceAssignmentResponse.InviteCode>> response = controller.inviteCodes(
                 "1000", new InsuranceAssignmentRequest.InviteCode("13800000000", 4320));
 
-        assertEquals(HttpStatus.NOT_IMPLEMENTED, response.getStatusCode());
+        assertEquals(HttpStatus.OK, response.getStatusCode());
         assertNotNull(response.getBody());
-        assertEquals(501, response.getBody().getCode());
+        assertEquals("ABCD2EFGH3", response.getBody().getResult().code());
+        assertEquals("active", response.getBody().getResult().status());
+        assertEquals("138****0000", response.getBody().getResult().targetPhoneMasked());
     }
 
     @Test
-    void mobileReservedInviteCodeEndpointReturnsReal501() {
+    void offboardEndpointDelegatesToServiceWithTransferPermission() {
+        InsuranceAssignmentService service = mock(InsuranceAssignmentService.class);
+        InsuranceTenantAccessGuard guard = mock(InsuranceTenantAccessGuard.class);
+        InsuranceAssignmentController controller = new InsuranceAssignmentController(
+                service, guard, mock(InsuranceScanLinkService.class));
+        bindPrincipal("admin-user");
+        when(guard.requireTenant(any(LoginUser.class), eq("1000"))).thenReturn(1000);
+        when(service.offboard(eq(1000), eq("admin-user"), any(InsuranceAssignmentRequest.Offboard.class)))
+                .thenReturn(new InsuranceAssignmentResponse.OffboardResult(3, 2, 1));
+
+        ResponseEntity<Result<InsuranceAssignmentResponse.OffboardResult>> response = controller.offboard(
+                "1000", new InsuranceAssignmentRequest.Offboard("emp-old", "TRANSFER", "emp-new", "离职交接"));
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals(3, response.getBody().getResult().affectedCount());
+        assertEquals(2, response.getBody().getResult().transferredCount());
+        assertEquals(1, response.getBody().getResult().endedCount());
+    }
+
+    @Test
+    void expireTemporaryEndpointTriggersServiceCleanup() {
+        InsuranceAssignmentService service = mock(InsuranceAssignmentService.class);
+        InsuranceTenantAccessGuard guard = mock(InsuranceTenantAccessGuard.class);
+        InsuranceAssignmentController controller = new InsuranceAssignmentController(
+                service, guard, mock(InsuranceScanLinkService.class));
+        bindPrincipal("service-user");
+        when(guard.requireTenant(any(LoginUser.class), eq("1000"))).thenReturn(1000);
+        when(service.expireTemporaryAssignments(any(LocalDateTime.class))).thenReturn(2);
+
+        ResponseEntity<Result<InsuranceAssignmentResponse.ExpireTemporaryResult>> response =
+                controller.expireTemporary("1000");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals(2, response.getBody().getResult().expiredCount());
+    }
+
+    @Test
+    void mobileRedeemDelegatesToServiceWithLoggedInUser() {
         InsuranceAssignmentService service = mock(InsuranceAssignmentService.class);
         InsuranceMobileAssignmentController controller = new InsuranceMobileAssignmentController(
                 service, mock(InsuranceScanLinkService.class));
         bindPrincipal("app-user-1");
+        when(service.redeemInviteCode(eq("app-user-1"), any(InsuranceAssignmentRequest.RedeemInviteCode.class)))
+                .thenReturn(new InsuranceAssignmentResponse.RedeemResult(
+                        true, false, false, "陈立峰", "默认服务项目", null));
 
-        ResponseEntity<Result<?>> redeem = controller.redeem(
-                new InsuranceAssignmentRequest.InviteCode("13800000000", 4320));
+        ResponseEntity<Result<InsuranceAssignmentResponse.RedeemResult>> redeem = controller.redeem(
+                new InsuranceAssignmentRequest.RedeemInviteCode(" abcd-2efg-h3 ", false));
 
-        assertEquals(HttpStatus.NOT_IMPLEMENTED, redeem.getStatusCode());
+        assertEquals(HttpStatus.OK, redeem.getStatusCode());
+        assertNotNull(redeem.getBody());
+        assertEquals(true, redeem.getBody().getResult().created());
+        assertEquals("陈立峰", redeem.getBody().getResult().employeeName());
+        assertEquals("默认服务项目", redeem.getBody().getResult().projectName());
     }
 
     @Test

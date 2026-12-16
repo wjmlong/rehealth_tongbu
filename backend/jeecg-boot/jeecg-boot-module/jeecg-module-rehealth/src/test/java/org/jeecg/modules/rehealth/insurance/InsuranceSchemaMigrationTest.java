@@ -352,4 +352,15 @@ class InsuranceSchemaMigrationTest {
         assertTrue(sql.contains("third_role"));
         assertTrue(sql.contains("software-V20260827.1"));
     }
+
+    @Test
+    void inviteCodeMigrationFollowsAsciiBinCollationsAndAddsTemporaryExpiryIndex() throws Exception {
+        String sql = read("db/software/mysql/V20260828_1__insurance_assignment_invite_code.sql");
+        assertEveryTableAndColumnHasAComment(sql, "rehealth_insurance_assignment_invite_code");
+        assertTrue(sql.contains("code_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL"));
+        assertTrue(sql.contains("target_phone_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL"));
+        assertTrue(sql.contains("UNIQUE KEY uk_invite_code_hash (code_hash)"));
+        assertTrue(sql.contains("idx_assignment_temp_expiry"));
+        assertTrue(sql.contains("software-V20260828.1"));
+    }
 }

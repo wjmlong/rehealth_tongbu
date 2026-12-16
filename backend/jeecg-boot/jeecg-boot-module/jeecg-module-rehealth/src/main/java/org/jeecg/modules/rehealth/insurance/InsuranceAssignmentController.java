@@ -8,7 +8,6 @@ import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.constant.CommonConstant;
 import org.jeecg.common.system.vo.LoginUser;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,14 +18,15 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDateTime;
 import java.util.function.Supplier;
 
 /**
  * Insurance-side user service assignment API.
  *
- * <p>Phase 1 implements phone-based claiming, transfer, end, and scope-aware
- * listing/history. The invite-code and scan endpoints are reserved contracts
- * that return {@code 501} until phase 2.
+ * <p>Implements phone/enrollment claiming, one-time invite-code generation,
+ * QR association, single/batch transfer, offboarding batch handoff/termination,
+ * temporary-assignment expiration, and scope-aware listing/history.
  */
 //update-begin---author:ai-agent ---date:2026-08-25  for：【保险侧用户服务关系一期】新增服务关系控制器-----------
 @Tag(name = "ReHealth Insurance User Assignment API")
@@ -67,13 +67,15 @@ public class InsuranceAssignmentController {
 
     @PostMapping("/invite-codes")
     @RequiresPermissions(MANAGE_PERMISSION)
-    @Operation(summary = "Reserved phase-2 contract: generate a one-time invite code")
-    public ResponseEntity<Result<?>> inviteCodes(
+    @Operation(summary = "Generate a one-time invite code for the current employee")
+    public ResponseEntity<Result<InsuranceAssignmentResponse.InviteCode>> inviteCodes(
             @RequestHeader(value = CommonConstant.TENANT_ID, required = false) String tenantId,
-            @RequestBody InsuranceAssignmentRequest.InviteCode request
+            @RequestBody(required = false) InsuranceAssignmentRequest.InviteCode request
     ) {
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
-                .body(Result.error(501, "邀请码关联接口已预留，二期开放"));
+        return respond(() -> {
+            LoginUser user = currentUser();
+            return service.createInviteCode(tenantAccessGuard.requireTenant(user, tenantId), user.getId(), request);
+        });
     }
 
     //update-begin---author:ai-agent ---date:2026-08-26  for：【保险侧扫码关联】员工二维码管理-----------
@@ -129,6 +131,32 @@ public class InsuranceAssignmentController {
         return respond(() -> {
             LoginUser user = currentUser();
             return service.transfer(tenantAccessGuard.requireTenant(user, tenantId), user.getId(), request);
+        });
+    }
+
+    @PostMapping("/offboard")
+    @RequiresPermissions(TRANSFER_PERMISSION)
+    @Operation(summary = "Batch transfer or end all active assignments for an offboarding employee")
+    public ResponseEntity<Result<InsuranceAssignmentResponse.OffboardResult>> offboard(
+            @RequestHeader(value = CommonConstant.TENANT_ID, required = false) String tenantId,
+            @RequestBody InsuranceAssignmentRequest.Offboard request
+    ) {
+        return respond(() -> {
+            LoginUser user = currentUser();
+            return service.offboard(tenantAccessGuard.requireTenant(user, tenantId), user.getId(), request);
+        });
+    }
+
+    @PostMapping("/expire-temporary")
+    @RequiresPermissions(MANAGE_PERMISSION)
+    @Operation(summary = "Trigger expiration check for overdue temporary assignments")
+    public ResponseEntity<Result<InsuranceAssignmentResponse.ExpireTemporaryResult>> expireTemporary(
+            @RequestHeader(value = CommonConstant.TENANT_ID, required = false) String tenantId
+    ) {
+        return respond(() -> {
+            tenantAccessGuard.requireTenant(currentUser(), tenantId);
+            return new InsuranceAssignmentResponse.ExpireTemporaryResult(
+                    service.expireTemporaryAssignments(LocalDateTime.now()));
         });
     }
 

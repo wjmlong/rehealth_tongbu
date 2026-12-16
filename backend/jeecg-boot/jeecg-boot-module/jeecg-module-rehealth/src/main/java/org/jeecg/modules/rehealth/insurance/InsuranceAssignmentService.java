@@ -12,9 +12,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -38,6 +41,13 @@ public class InsuranceAssignmentService {
     private static final int MAX_HISTORY_LOGS = 200;
     private static final String LEFT_ENROLLMENT_PREFIX = "enr-";
     private static final Set<String> ROLE_TYPES = Set.of("PRIMARY", "BACKUP", "TEMPORARY", "SUPERVISOR");
+    private static final String INVITE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final int INVITE_CODE_LENGTH = 10;
+    private static final int DEFAULT_INVITE_CODE_EXPIRES_MINUTES = 1440;
+    private static final int MIN_INVITE_CODE_EXPIRES_MINUTES = 5;
+    private static final int MAX_INVITE_CODE_EXPIRES_MINUTES = 43200;
+    private static final String EXPIRY_JOB_OPERATOR_ID = "system:expiry-job";
+    private static final DateTimeFormatter SPACE_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private static final String EXCLUDE_PLATFORM_ADMINS = """
             AND NOT EXISTS (
@@ -65,6 +75,7 @@ public class InsuranceAssignmentService {
 
     private final JdbcTemplate jdbc;
     private final InsuranceAuditEventMapper auditMapper;
+    private final SecureRandom secureRandom = new SecureRandom();
 
     @Autowired
     public InsuranceAssignmentService(
@@ -83,6 +94,13 @@ public class InsuranceAssignmentService {
     @Transactional
     public InsuranceAssignmentResponse.Claimed claim(int tenantId, String operatorId, InsuranceAssignmentRequest.Claim request) {
         String roleType = roleType(request.roleType());
+        LocalDateTime endTime = null;
+        if (request.endTime() != null && !request.endTime().isBlank()) {
+            if (!"TEMPORARY".equals(roleType)) {
+                throw InsuranceApiException.badRequest("endTime is only supported for TEMPORARY assignments");
+            }
+            endTime = parseFutureDateTime(request.endTime());
+        }
         EnrollmentRow enrollment;
         if (request.enrollmentId() != null && !request.enrollmentId().isBlank()) {
             enrollment = requireEnrollment(tenantId, required(request.enrollmentId(), "enrollmentId", 64));
@@ -94,17 +112,165 @@ public class InsuranceAssignmentService {
             enrollment = activeEnrollment(tenantId, userIdByPhone(phone));
         }
 
-        ActivePrimary existing = activePrimary(enrollment.id());
-        if (existing != null) {
-            if (operatorId.equals(existing.employeeId())) {
-                return new InsuranceAssignmentResponse.Claimed(assignment(existing.assignmentId()), false);
+        if ("PRIMARY".equals(roleType)) {
+            ActivePrimary existing = activePrimary(enrollment.id());
+            if (existing != null) {
+                if (operatorId.equals(existing.employeeId())) {
+                    return new InsuranceAssignmentResponse.Claimed(assignment(existing.assignmentId()), false);
+                }
+                throw InsuranceApiException.conflict("该用户已有主负责人，请通过转移流程变更");
             }
-            throw InsuranceApiException.conflict("该用户已有主负责人，请通过转移流程变更");
+        } else {
+            String existingAssignmentId = activeAssignmentForRole(tenantId, enrollment.id(), operatorId, roleType);
+            if (existingAssignmentId != null) {
+                return new InsuranceAssignmentResponse.Claimed(assignment(existingAssignmentId), false);
+            }
         }
 
         InsuranceAssignmentResponse.Assignment created = createAssignment(
-                tenantId, operatorId, enrollment, operatorId, roleType, "assign", null);
+                tenantId, operatorId, enrollment, operatorId, roleType, "assign", null, endTime);
         return new InsuranceAssignmentResponse.Claimed(created, true);
+    }
+
+    @Transactional
+    public InsuranceAssignmentResponse.InviteCode createInviteCode(
+            int tenantId, String employeeId, InsuranceAssignmentRequest.InviteCode request
+    ) {
+        String normalizedEmployeeId = required(employeeId, "employeeId", 64);
+        requireActiveTenantMember(tenantId, normalizedEmployeeId, "当前员工不是当前保险租户的活跃成员");
+        int ttlMinutes = request == null || request.expiresInMinutes() == null
+                ? DEFAULT_INVITE_CODE_EXPIRES_MINUTES
+                : request.expiresInMinutes();
+        if (ttlMinutes < MIN_INVITE_CODE_EXPIRES_MINUTES || ttlMinutes > MAX_INVITE_CODE_EXPIRES_MINUTES) {
+            throw InsuranceApiException.badRequest(
+                    "expiresInMinutes must be between " + MIN_INVITE_CODE_EXPIRES_MINUTES
+                            + " and " + MAX_INVITE_CODE_EXPIRES_MINUTES);
+        }
+        String targetPhoneHash = null;
+        String targetPhoneMasked = null;
+        String rawPhone = request == null ? null : request.phone();
+        if (rawPhone != null && !rawPhone.isBlank()) {
+            String normalizedPhone = rawPhone.trim();
+            if (!normalizedPhone.matches("^[0-9+\\-]{5,32}$")) {
+                throw InsuranceApiException.badRequest("phone format is invalid");
+            }
+            targetPhoneHash = sha256(normalizedPhone);
+            targetPhoneMasked = maskPhone(normalizedPhone);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime expiresAt = now.plusMinutes(ttlMinutes);
+        for (int attempt = 0; attempt < 5; attempt++) {
+            String code = generateInviteCode();
+            String codeHash = sha256(code);
+            String id = uuid();
+            try {
+                jdbc.update("""
+                        INSERT INTO rehealth_insurance_assignment_invite_code
+                            (id, tenant_id, issuer_employee_id, code_hash, target_phone_hash, target_phone_masked,
+                             status, expires_at, redeemed_by_user_id, redeemed_at, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?, ?)
+                        """, id, tenantId, normalizedEmployeeId, codeHash, targetPhoneHash, targetPhoneMasked,
+                        expiresAt, now, now);
+                audit(tenantId, normalizedEmployeeId, "assignment_invite_code_create",
+                        "assignment_invite_code", id,
+                        inviteCodeCreateMetadata(normalizedEmployeeId, targetPhoneMasked, ttlMinutes));
+                return new InsuranceAssignmentResponse.InviteCode(code, "active", expiresAt, targetPhoneMasked);
+            } catch (DuplicateKeyException ignored) {
+                // Retry on unlikely SHA-256 code collision
+            }
+        }
+        throw InsuranceApiException.serviceUnavailable("邀请码生成失败，请重试");
+    }
+
+    @Transactional
+    public InsuranceAssignmentResponse.RedeemResult redeemInviteCode(
+            String userId, InsuranceAssignmentRequest.RedeemInviteCode request
+    ) {
+        String normalizedUserId = required(userId, "userId", 64);
+        if (request == null || request.inviteCode() == null || request.inviteCode().isBlank()) {
+            throw InsuranceApiException.badRequest("inviteCode is required");
+        }
+        String normalizedCode = request.inviteCode().trim().replace("-", "").toUpperCase(Locale.ROOT);
+        if (normalizedCode.isEmpty() || normalizedCode.length() > 32) {
+            throw InsuranceApiException.badRequest("inviteCode is required and must be at most 32 characters");
+        }
+        boolean replaceExisting = Boolean.TRUE.equals(request.replaceExisting());
+
+        InviteCodeRow codeRow = findInviteCodeByHash(sha256(normalizedCode));
+        if (codeRow == null) {
+            throw InsuranceApiException.notFound("邀请码无效或不存在");
+        }
+        if ("redeemed".equalsIgnoreCase(codeRow.status())) {
+            throw InsuranceApiException.conflict("该邀请码已被核销");
+        }
+        if ("revoked".equalsIgnoreCase(codeRow.status())) {
+            throw InsuranceApiException.notFound("该邀请码已失效");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if ("expired".equalsIgnoreCase(codeRow.status())
+                || codeRow.expiresAt() == null
+                || !codeRow.expiresAt().isAfter(now)) {
+            throw InsuranceApiException.gone("邀请码已过期");
+        }
+        if (!"active".equalsIgnoreCase(codeRow.status())) {
+            throw InsuranceApiException.notFound("邀请码无效或已失效");
+        }
+
+        if (!isActiveTenantMember(codeRow.tenantId(), codeRow.issuerEmployeeId())) {
+            throw InsuranceApiException.forbidden("签发该邀请码的员工已不在服务状态");
+        }
+        if (codeRow.targetPhoneHash() != null) {
+            String userPhone = activeUserPhone(normalizedUserId);
+            if (userPhone == null || !codeRow.targetPhoneHash().equals(sha256(userPhone.trim()))) {
+                throw InsuranceApiException.forbidden("该邀请码限指定手机号账号核销");
+            }
+        }
+
+        EnrollmentRow enrollment = findActiveEnrollment(codeRow.tenantId(), normalizedUserId);
+        ActivePrimary existing = enrollment == null ? null : activePrimary(enrollment.id());
+        String newEmployeeName = employeeName(codeRow.issuerEmployeeId());
+        if (existing != null && !existing.employeeId().equals(codeRow.issuerEmployeeId()) && !replaceExisting) {
+            return new InsuranceAssignmentResponse.RedeemResult(
+                    false,
+                    false,
+                    true,
+                    newEmployeeName,
+                    enrollment.projectName(),
+                    employeeName(existing.employeeId())
+            );
+        }
+
+        int claimed = jdbc.update("""
+                UPDATE rehealth_insurance_assignment_invite_code
+                SET status = 'redeemed', redeemed_by_user_id = ?, redeemed_at = ?, updated_at = ?
+                WHERE id = ? AND status = 'active' AND expires_at > ?
+                """, normalizedUserId, now, now, codeRow.id(), now);
+        if (claimed != 1) {
+            throw InsuranceApiException.conflict("该邀请码已被核销或已过期");
+        }
+
+        if (enrollment == null) {
+            enrollment = ensureUserEnrollment(codeRow.tenantId(), normalizedUserId, "rehealth_app");
+        }
+        if (existing != null && existing.employeeId().equals(codeRow.issuerEmployeeId())) {
+            audit(codeRow.tenantId(), normalizedUserId, "assignment_invite_code_redeem",
+                    "assignment_invite_code", codeRow.id(),
+                    inviteCodeRedeemMetadata(codeRow.issuerEmployeeId(), enrollment.subjectRef(), true, false));
+            return new InsuranceAssignmentResponse.RedeemResult(
+                    false, true, false, newEmployeeName, enrollment.projectName(), null);
+        }
+        if (existing != null) {
+            endAssignmentRow(codeRow.tenantId(), normalizedUserId, existing.assignmentId(), enrollment,
+                    "transfer", "邀请码更换专员", existing.employeeId());
+        }
+        createAssignment(codeRow.tenantId(), normalizedUserId, enrollment, codeRow.issuerEmployeeId(),
+                "PRIMARY", "邀请码关联", null);
+        audit(codeRow.tenantId(), normalizedUserId, "assignment_invite_code_redeem",
+                "assignment_invite_code", codeRow.id(),
+                inviteCodeRedeemMetadata(codeRow.issuerEmployeeId(), enrollment.subjectRef(), false, existing != null));
+        return new InsuranceAssignmentResponse.RedeemResult(
+                true, false, false, newEmployeeName, enrollment.projectName(), null);
     }
 
     @Transactional
@@ -156,6 +322,130 @@ public class InsuranceAssignmentService {
     }
 
     @Transactional
+    public InsuranceAssignmentResponse.OffboardResult offboard(
+            int tenantId, String operatorId, InsuranceAssignmentRequest.Offboard request
+    ) {
+        if (request == null) {
+            throw InsuranceApiException.badRequest("request body is required");
+        }
+        String normalizedOperatorId = required(operatorId, "operatorId", 64);
+        String fromEmployeeId = required(request.fromEmployeeId(), "fromEmployeeId", 64);
+        String action = required(request.action(), "action", 16).toUpperCase(Locale.ROOT);
+        if (!"TRANSFER".equals(action) && !"END".equals(action)) {
+            throw InsuranceApiException.badRequest("action must be TRANSFER or END");
+        }
+        String reason = request.reason() == null || request.reason().isBlank()
+                ? "employee_offboarding"
+                : required(request.reason(), "reason", 64);
+        String toEmployeeId = null;
+        if ("TRANSFER".equals(action)) {
+            toEmployeeId = required(request.toEmployeeId(), "toEmployeeId", 64);
+            if (fromEmployeeId.equals(toEmployeeId)) {
+                throw InsuranceApiException.badRequest("toEmployeeId must be different from fromEmployeeId");
+            }
+            requireActiveTenantMember(tenantId, toEmployeeId, "toEmployeeId 不是当前保险租户的活跃成员");
+        }
+
+        expireTemporaryAssignmentsSafely();
+        List<AssignmentRow> activeRows = jdbc.query("""
+                SELECT a.id, a.enrollment_id, a.employee_id, a.role_type, a.start_time, a.change_reason
+                FROM rehealth_insurance_user_assignment a
+                WHERE a.tenant_id = ? AND a.employee_id = ? AND a.status = 'active'
+                ORDER BY a.start_time ASC, a.id ASC
+                """, (rs, rowNum) -> new AssignmentRow(
+                rs.getString("id"),
+                rs.getString("enrollment_id"),
+                rs.getString("employee_id"),
+                rs.getString("role_type"),
+                rs.getTimestamp("start_time").toLocalDateTime(),
+                rs.getString("change_reason")
+        ), tenantId, fromEmployeeId);
+        if (activeRows == null || activeRows.isEmpty()) {
+            return new InsuranceAssignmentResponse.OffboardResult(0, 0, 0);
+        }
+
+        int affectedCount = activeRows.size();
+        int transferredCount = 0;
+        int endedCount = 0;
+        for (AssignmentRow row : activeRows) {
+            EnrollmentRow enrollment = requireEnrollment(tenantId, row.enrollmentId());
+            if ("END".equals(action)) {
+                endAssignmentRow(tenantId, normalizedOperatorId, row, enrollment, "end", reason);
+                endedCount++;
+            } else {
+                endAssignmentRow(tenantId, normalizedOperatorId, row, enrollment, "transfer", reason);
+                boolean targetAlreadyActive = activeAssignmentForRole(
+                        tenantId, row.enrollmentId(), toEmployeeId, row.roleType()) != null;
+                boolean primaryConflict = "PRIMARY".equals(row.roleType()) && activePrimary(row.enrollmentId()) != null;
+                if (targetAlreadyActive || primaryConflict) {
+                    endedCount++;
+                } else {
+                    createAssignment(tenantId, normalizedOperatorId, enrollment, toEmployeeId,
+                            row.roleType(), "transfer", reason, null);
+                    transferredCount++;
+                }
+            }
+        }
+        return new InsuranceAssignmentResponse.OffboardResult(affectedCount, transferredCount, endedCount);
+    }
+
+    @Transactional
+    public int expireTemporaryAssignments(LocalDateTime now) {
+        LocalDateTime effectiveNow = now == null ? LocalDateTime.now() : now;
+        List<ExpiredTemporaryRow> dueRows = jdbc.query("""
+                SELECT a.id, a.tenant_id, a.enrollment_id, a.employee_id, a.role_type,
+                       a.start_time, a.end_time, a.change_reason, e.subject_ref
+                FROM rehealth_insurance_user_assignment a
+                LEFT JOIN rehealth_insurance_enrollment e ON e.id = a.enrollment_id
+                WHERE a.status = 'active'
+                  AND a.role_type = 'TEMPORARY'
+                  AND a.end_time IS NOT NULL
+                  AND a.end_time <= ?
+                ORDER BY a.end_time ASC, a.id ASC
+                """, (rs, rowNum) -> new ExpiredTemporaryRow(
+                rs.getString("id"),
+                rs.getInt("tenant_id"),
+                rs.getString("enrollment_id"),
+                rs.getString("employee_id"),
+                rs.getString("role_type"),
+                rs.getTimestamp("start_time").toLocalDateTime(),
+                rs.getTimestamp("end_time").toLocalDateTime(),
+                rs.getString("change_reason"),
+                rs.getString("subject_ref")
+        ), effectiveNow);
+        if (dueRows == null || dueRows.isEmpty()) {
+            return 0;
+        }
+        int expiredCount = 0;
+        for (ExpiredTemporaryRow row : dueRows) {
+            int updated = jdbc.update("""
+                    UPDATE rehealth_insurance_user_assignment
+                    SET status = 'ended', change_reason = 'EXPIRE'
+                    WHERE id = ? AND tenant_id = ? AND status = 'active' AND role_type = 'TEMPORARY'
+                    """, row.assignmentId(), row.tenantId());
+            if (updated == 1) {
+                logChange(
+                        row.tenantId(),
+                        EXPIRY_JOB_OPERATOR_ID,
+                        row.enrollmentId(),
+                        row.assignmentId(),
+                        "EXPIRE",
+                        assignmentJson(row.assignmentId(), row.employeeId(), row.roleType(),
+                                row.startTime(), row.endTime(), "active", row.changeReason()),
+                        assignmentJson(row.assignmentId(), row.employeeId(), row.roleType(),
+                                row.startTime(), row.endTime(), "ended", "EXPIRE"),
+                        "临时代理到期自动失效",
+                        effectiveNow
+                );
+                audit(row.tenantId(), EXPIRY_JOB_OPERATOR_ID, "assignment_expire",
+                        row.assignmentId(), metadata(row.subjectRef(), row.employeeId(), row.roleType()));
+                expiredCount++;
+            }
+        }
+        return expiredCount;
+    }
+
+    @Transactional
     public InsuranceAssignmentResponse.EndResult end(
             int tenantId, String operatorId, String assignmentId,
             InsuranceAssignmentScope scope, String reason
@@ -172,6 +462,7 @@ public class InsuranceAssignmentService {
     }
 
     public InsuranceAssignmentResponse.Page mine(int tenantId, String operatorId, int pageNo, int pageSize) {
+        expireTemporaryAssignmentsSafely();
         return page(tenantId, new InsuranceAssignmentScope(operatorId, InsuranceAssignmentScope.MODE_SELF),
                 pageNo, pageSize, true);
     }
@@ -182,6 +473,7 @@ public class InsuranceAssignmentService {
      * the tenant; every other account sees only its own.
      */
     public InsuranceAssignmentResponse.Page mine(int tenantId, InsuranceAssignmentScope scope, int pageNo, int pageSize) {
+        expireTemporaryAssignmentsSafely();
         InsuranceAssignmentScope self = scope == null
                 ? null
                 : new InsuranceAssignmentScope(scope.userId(), InsuranceAssignmentScope.MODE_SELF);
@@ -274,27 +566,7 @@ public class InsuranceAssignmentService {
             try {
                 String phone = required(rawPhone, "phone", 45);
                 String userId = userIdByPhone(phone);
-                String subjectRef = sha256(tenantId + ":" + userId);
-                LocalDateTime now = LocalDateTime.now();
-                jdbc.update("""
-                        INSERT INTO rehealth_insurance_subject
-                            (id, tenant_id, subject_ref, rehealth_user_id, enrollment_status, consent_status,
-                             consent_version, consented_at, source_system, source_record_id, metadata_json,
-                             created_at, updated_at)
-                        VALUES (?, ?, ?, ?, 'active', 'pending', NULL, NULL, 'rehealth_website', NULL, NULL, ?, ?)
-                        ON DUPLICATE KEY UPDATE
-                            enrollment_status = 'active', updated_at = VALUES(updated_at)
-                        """, uuid(), tenantId, subjectRef, userId, now, now);
-                String enrollmentId = LEFT_ENROLLMENT_PREFIX + subjectRef.substring(0, 60);
-                jdbc.update("""
-                        INSERT INTO rehealth_insurance_enrollment
-                            (id, tenant_id, project_id, subject_ref, rehealth_user_id, enrollment_status,
-                             consent_status, consent_version, consented_at, source_system, source_record_id,
-                             metadata_json, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?, 'active', 'pending', NULL, NULL, 'rehealth_website', NULL, NULL, ?, ?)
-                        ON DUPLICATE KEY UPDATE
-                            project_id = VALUES(project_id), enrollment_status = 'active', updated_at = VALUES(updated_at)
-                        """, enrollmentId, tenantId, projectId, subjectRef, userId, now, now);
+                String enrollmentId = upsertSubjectAndEnrollment(tenantId, projectId, userId, "rehealth_website");
                 records.add(new InsuranceAssignmentResponse.EnrollRecord(phone, enrollmentId, "created", null));
             } catch (InsuranceApiException e) {
                 records.add(new InsuranceAssignmentResponse.EnrollRecord(rawPhone, null, "error", e.getMessage()));
@@ -359,6 +631,7 @@ public class InsuranceAssignmentService {
     }
 
     public InsuranceAssignmentResponse.MobileContact mobileContact(String userId) {
+        expireTemporaryAssignmentsSafely();
         try {
             return jdbc.queryForObject("""
                     SELECT e.tenant_id, p.name AS project_name, emp.realname AS employee_name,
@@ -368,6 +641,7 @@ public class InsuranceAssignmentService {
                     LEFT JOIN rehealth_insurance_project p ON p.id = e.project_id
                     LEFT JOIN sys_user emp ON emp.id = CONVERT(a.employee_id USING utf8mb3) COLLATE utf8mb3_general_ci
                     WHERE e.rehealth_user_id = ? AND a.status = 'active'
+                      AND (a.role_type <> 'TEMPORARY' OR a.end_time IS NULL OR a.end_time > ?)
                     ORDER BY CASE WHEN a.role_type = 'PRIMARY' THEN 0 ELSE 1 END, a.start_time DESC, a.id DESC
                     LIMIT 1
                     """, (rs, rowNum) -> new InsuranceAssignmentResponse.MobileContact(
@@ -376,7 +650,7 @@ public class InsuranceAssignmentService {
                             rs.getString("employee_name"),
                             rs.getString("role_type"),
                             ts(rs.getTimestamp("start_time"))
-                    ), userId);
+                    ), userId, LocalDateTime.now());
         } catch (EmptyResultDataAccessException ignored) {
             return null;
         }
@@ -403,7 +677,8 @@ public class InsuranceAssignmentService {
             sql.append(")");
         }
         if (activeOnly) {
-            sql.append(" AND a.status = 'active'");
+            sql.append(" AND a.status = 'active' AND (a.role_type <> 'TEMPORARY' OR a.end_time IS NULL OR a.end_time > ?)");
+            args.add(LocalDateTime.now());
         }
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM (" + sql + ") scoped_assignments",
                 Long.class, args.toArray());
@@ -418,6 +693,13 @@ public class InsuranceAssignmentService {
             int tenantId, String operatorId, EnrollmentRow enrollment, String employeeId, String roleType,
             String changeReason, String contextReason
     ) {
+        return createAssignment(tenantId, operatorId, enrollment, employeeId, roleType, changeReason, contextReason, null);
+    }
+
+    private InsuranceAssignmentResponse.Assignment createAssignment(
+            int tenantId, String operatorId, EnrollmentRow enrollment, String employeeId, String roleType,
+            String changeReason, String contextReason, LocalDateTime endTime
+    ) {
         String id = uuid();
         LocalDateTime now = LocalDateTime.now();
         try {
@@ -425,20 +707,20 @@ public class InsuranceAssignmentService {
                     INSERT INTO rehealth_insurance_user_assignment
                         (id, tenant_id, enrollment_id, employee_id, role_type, start_time, end_time,
                          status, start_time_source, change_reason, operator_id, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, NULL, 'active', 'system', ?, ?, ?)
-                    """, id, tenantId, enrollment.id(), employeeId, roleType, now, changeReason, operatorId, now);
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 'system', ?, ?, ?)
+                    """, id, tenantId, enrollment.id(), employeeId, roleType, now, endTime, changeReason, operatorId, now);
         } catch (DuplicateKeyException e) {
             throw InsuranceApiException.conflict("该参与记录已存在活跃主负责人");
         }
         logChange(tenantId, operatorId, enrollment.id(), id, changeReason,
-                null, assignmentJson(id, employeeId, roleType, now, null, "active", changeReason),
+                null, assignmentJson(id, employeeId, roleType, now, endTime, "active", changeReason),
                 contextReason == null ? changeReason : contextReason, now);
         audit(tenantId, operatorId, "assignment_" + changeReason, id,
                 metadata(enrollment.subjectRef(), employeeId, roleType));
         return new InsuranceAssignmentResponse.Assignment(
                 id, tenantId, enrollment.id(), enrollment.projectId(), enrollment.projectName(),
                 enrollment.subjectRef(), enrollment.userId(), enrollment.userName(),
-                employeeId, employeeName(employeeId), roleType, ts(now), null, "active",
+                employeeId, employeeName(employeeId), roleType, ts(now), ts(endTime), "active",
                 "system", changeReason);
     }
 
@@ -446,19 +728,26 @@ public class InsuranceAssignmentService {
             int tenantId, String operatorId, String assignmentId, EnrollmentRow enrollment,
             String changeType, String reason, String ownedBy
     ) {
-        LocalDateTime now = LocalDateTime.now();
         AssignmentRow before = assignmentRow(tenantId, assignmentId);
+        endAssignmentRow(tenantId, operatorId, before, enrollment, changeType, reason);
+    }
+
+    private void endAssignmentRow(
+            int tenantId, String operatorId, AssignmentRow before, EnrollmentRow enrollment,
+            String changeType, String reason
+    ) {
+        LocalDateTime now = LocalDateTime.now();
         jdbc.update("""
                 UPDATE rehealth_insurance_user_assignment
                 SET end_time = ?, status = 'ended', change_reason = ?
                 WHERE id = ? AND tenant_id = ? AND status = 'active'
-                """, now, changeType, assignmentId, tenantId);
-        logChange(tenantId, operatorId, enrollment.id(), assignmentId, changeType,
-                assignmentJson(assignmentId, ownedBy, before.roleType(), before.startTime(), null, "active", before.changeReason()),
-                assignmentJson(assignmentId, ownedBy, before.roleType(), before.startTime(), now, "ended", changeType),
+                """, now, changeType, before.assignmentId(), tenantId);
+        logChange(tenantId, operatorId, enrollment.id(), before.assignmentId(), changeType,
+                assignmentJson(before.assignmentId(), before.employeeId(), before.roleType(), before.startTime(), null, "active", before.changeReason()),
+                assignmentJson(before.assignmentId(), before.employeeId(), before.roleType(), before.startTime(), now, "ended", changeType),
                 reason, now);
-        audit(tenantId, operatorId, "assignment_" + changeType, assignmentId,
-                metadata(enrollment.subjectRef(), ownedBy, before.roleType()));
+        audit(tenantId, operatorId, "assignment_" + changeType, before.assignmentId(),
+                metadata(enrollment.subjectRef(), before.employeeId(), before.roleType()));
     }
 
     private void logChange(
@@ -475,6 +764,12 @@ public class InsuranceAssignmentService {
     }
 
     private void audit(int tenantId, String operatorId, String action, String resourceId, String metadataJson) {
+        audit(tenantId, operatorId, action, "user_assignment", resourceId, metadataJson);
+    }
+
+    private void audit(
+            int tenantId, String operatorId, String action, String resourceType, String resourceId, String metadataJson
+    ) {
         if (auditMapper == null) {
             return;
         }
@@ -483,7 +778,7 @@ public class InsuranceAssignmentService {
         event.setTenantId(tenantId);
         event.setActorUserId(operatorId);
         event.setAction(action);
-        event.setResourceType("user_assignment");
+        event.setResourceType(resourceType);
         event.setResourceId(resourceId);
         event.setMetadataJson(metadataJson);
         event.setCreatedAt(LocalDateTime.now());
@@ -530,6 +825,12 @@ public class InsuranceAssignmentService {
     }
 
     private void requireActiveTenantMember(int tenantId, String userId, String message) {
+        if (!isActiveTenantMember(tenantId, userId)) {
+            throw InsuranceApiException.notFound(message);
+        }
+    }
+
+    private boolean isActiveTenantMember(int tenantId, String userId) {
         Integer active = jdbc.queryForObject("""
                 SELECT COUNT(*)
                 FROM sys_user_tenant membership
@@ -539,8 +840,92 @@ public class InsuranceAssignmentService {
                   AND membership.status = '1' AND account.status = 1 AND account.del_flag = 0
                   AND tenant.status = 1 AND tenant.del_flag = 0
                 """, Integer.class, tenantId, userId);
-        if (active == null || active < 1) {
-            throw InsuranceApiException.notFound(message);
+        return active != null && active > 0;
+    }
+
+    private String activeUserPhone(String userId) {
+        try {
+            return jdbc.queryForObject("""
+                    SELECT u.phone
+                    FROM sys_user u
+                    WHERE u.id = ? AND u.del_flag = 0
+                    LIMIT 1
+                    """, String.class, userId);
+        } catch (EmptyResultDataAccessException ignored) {
+            return null;
+        }
+    }
+
+    private EnrollmentRow findActiveEnrollment(int tenantId, String userId) {
+        try {
+            return activeEnrollment(tenantId, userId);
+        } catch (InsuranceApiException ignored) {
+            return null;
+        }
+    }
+
+    private EnrollmentRow ensureUserEnrollment(int tenantId, String userId, String sourceSystem) {
+        String projectId = ensureDefaultProject(tenantId);
+        upsertSubjectAndEnrollment(tenantId, projectId, userId, sourceSystem);
+        return activeEnrollment(tenantId, userId);
+    }
+
+    private String upsertSubjectAndEnrollment(int tenantId, String projectId, String userId, String sourceSystem) {
+        String literalSource = "rehealth_app".equals(sourceSystem) ? "rehealth_app" : "rehealth_website";
+        String subjectRef = sha256(tenantId + ":" + userId);
+        LocalDateTime now = LocalDateTime.now();
+        jdbc.update("""
+                INSERT INTO rehealth_insurance_subject
+                    (id, tenant_id, subject_ref, rehealth_user_id, enrollment_status, consent_status,
+                     consent_version, consented_at, source_system, source_record_id, metadata_json,
+                     created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'active', 'pending', NULL, NULL, '%s', NULL, NULL, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                    enrollment_status = 'active', updated_at = VALUES(updated_at)
+                """.formatted(literalSource), uuid(), tenantId, subjectRef, userId, now, now);
+        String enrollmentId = LEFT_ENROLLMENT_PREFIX + subjectRef.substring(0, 60);
+        jdbc.update("""
+                INSERT INTO rehealth_insurance_enrollment
+                    (id, tenant_id, project_id, subject_ref, rehealth_user_id, enrollment_status,
+                     consent_status, consent_version, consented_at, source_system, source_record_id,
+                     metadata_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 'active', 'pending', NULL, NULL, '%s', NULL, NULL, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                    project_id = VALUES(project_id), enrollment_status = 'active', updated_at = VALUES(updated_at)
+                """.formatted(literalSource), enrollmentId, tenantId, projectId, subjectRef, userId, now, now);
+        return enrollmentId;
+    }
+
+    private InviteCodeRow findInviteCodeByHash(String codeHash) {
+        List<InviteCodeRow> rows = jdbc.query("""
+                SELECT id, tenant_id, issuer_employee_id, target_phone_hash, target_phone_masked,
+                       status, expires_at, redeemed_by_user_id, redeemed_at
+                FROM rehealth_insurance_assignment_invite_code
+                WHERE code_hash = ?
+                LIMIT 1
+                """, (rs, rowNum) -> {
+            java.sql.Timestamp expiresTs = rs.getTimestamp("expires_at");
+            java.sql.Timestamp redeemedTs = rs.getTimestamp("redeemed_at");
+            return new InviteCodeRow(
+                    rs.getString("id"),
+                    rs.getInt("tenant_id"),
+                    rs.getString("issuer_employee_id"),
+                    rs.getString("target_phone_hash"),
+                    rs.getString("target_phone_masked"),
+                    rs.getString("status"),
+                    expiresTs == null ? null : expiresTs.toLocalDateTime(),
+                    rs.getString("redeemed_by_user_id"),
+                    redeemedTs == null ? null : redeemedTs.toLocalDateTime()
+            );
+        }, codeHash);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private void expireTemporaryAssignmentsSafely() {
+        try {
+            expireTemporaryAssignments(LocalDateTime.now());
+        } catch (org.springframework.dao.DataAccessException ignored) {
+            // Keep active read paths resilient if called inside minimal test stubs or read-only contexts.
         }
     }
 
@@ -653,6 +1038,22 @@ public class InsuranceAssignmentService {
     ) {
     }
 
+    /** Package-visible for focused service tests. */
+    record InviteCodeRow(
+            String id, int tenantId, String issuerEmployeeId, String targetPhoneHash,
+            String targetPhoneMasked, String status, LocalDateTime expiresAt,
+            String redeemedByUserId, LocalDateTime redeemedAt
+    ) {
+    }
+
+    /** Package-visible for focused service tests. */
+    record ExpiredTemporaryRow(
+            String assignmentId, int tenantId, String enrollmentId, String employeeId,
+            String roleType, LocalDateTime startTime, LocalDateTime endTime,
+            String changeReason, String subjectRef
+    ) {
+    }
+
     private ActivePrimary activePrimary(String enrollmentId) {
         List<ActivePrimary> rows = jdbc.query("""
                 SELECT id, employee_id
@@ -660,6 +1061,16 @@ public class InsuranceAssignmentService {
                 WHERE enrollment_id = ? AND status = 'active' AND role_type = 'PRIMARY'
                 LIMIT 1
                 """, (rs, rowNum) -> new ActivePrimary(rs.getString("id"), rs.getString("employee_id")), enrollmentId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private String activeAssignmentForRole(int tenantId, String enrollmentId, String employeeId, String roleType) {
+        List<String> rows = jdbc.query("""
+                SELECT id
+                FROM rehealth_insurance_user_assignment
+                WHERE tenant_id = ? AND enrollment_id = ? AND employee_id = ? AND role_type = ? AND status = 'active'
+                LIMIT 1
+                """, (rs, rowNum) -> rs.getString("id"), tenantId, enrollmentId, employeeId, roleType);
         return rows.isEmpty() ? null : rows.get(0);
     }
 
@@ -776,6 +1187,55 @@ public class InsuranceAssignmentService {
                 + "\",\"roleType\":\"" + roleType + "\",\"startTime\":\"" + ts(startTime)
                 + "\",\"endTime\":\"" + ts(endTime) + "\",\"status\":\"" + status
                 + "\",\"changeReason\":\"" + changeReason + "\"}";
+    }
+
+    private String generateInviteCode() {
+        StringBuilder sb = new StringBuilder(INVITE_CODE_LENGTH);
+        for (int i = 0; i < INVITE_CODE_LENGTH; i++) {
+            sb.append(INVITE_CODE_ALPHABET.charAt(secureRandom.nextInt(INVITE_CODE_ALPHABET.length())));
+        }
+        return sb.toString();
+    }
+
+    private static String maskPhone(String phone) {
+        if (phone.length() >= 7) {
+            return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+        }
+        if (phone.length() >= 3) {
+            return phone.charAt(0) + "****" + phone.charAt(phone.length() - 1);
+        }
+        return "****";
+    }
+
+    private static LocalDateTime parseFutureDateTime(String raw) {
+        String trimmed = raw.trim();
+        LocalDateTime parsed;
+        try {
+            parsed = LocalDateTime.parse(trimmed);
+        } catch (DateTimeParseException ignored) {
+            try {
+                parsed = LocalDateTime.parse(trimmed, SPACE_DATE_TIME);
+            } catch (DateTimeParseException e) {
+                throw InsuranceApiException.badRequest("endTime must be an ISO-8601 or yyyy-MM-dd HH:mm:ss timestamp");
+            }
+        }
+        if (!parsed.isAfter(LocalDateTime.now())) {
+            throw InsuranceApiException.badRequest("endTime must be in the future");
+        }
+        return parsed;
+    }
+
+    private static String inviteCodeCreateMetadata(String issuerEmployeeId, String targetPhoneMasked, int ttlMinutes) {
+        String maskedJson = targetPhoneMasked == null ? "null" : "\"" + targetPhoneMasked + "\"";
+        return "{\"issuerEmployeeId\":\"" + issuerEmployeeId + "\",\"targetPhoneMasked\":" + maskedJson
+                + ",\"expiresInMinutes\":" + ttlMinutes + "}";
+    }
+
+    private static String inviteCodeRedeemMetadata(
+            String issuerEmployeeId, String subjectRef, boolean alreadyServed, boolean replacedExisting
+    ) {
+        return "{\"issuerEmployeeId\":\"" + issuerEmployeeId + "\",\"subjectRef\":\"" + subjectRef
+                + "\",\"alreadyServed\":" + alreadyServed + ",\"replacedExisting\":" + replacedExisting + "}";
     }
 
     private static String metadata(String subjectRef, String employeeId, String roleType) {
