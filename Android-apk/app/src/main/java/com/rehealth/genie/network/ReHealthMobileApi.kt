@@ -17,6 +17,8 @@ import com.rehealth.genie.network.dto.InsuranceScanRequestDto
 import com.rehealth.genie.network.dto.InsuranceScanPreviewDto
 import com.rehealth.genie.network.dto.InsuranceScanConfirmRequestDto
 import com.rehealth.genie.network.dto.InsuranceScanConfirmResultDto
+import com.rehealth.genie.network.dto.InsuranceInviteRedeemRequestDto
+import com.rehealth.genie.network.dto.InsuranceInviteRedeemResponseDto
 import com.rehealth.genie.network.dto.InsurancePlanFeedbackRequestDto
 import com.rehealth.genie.network.dto.InsurancePlanRevokeRequestDto
 import com.rehealth.genie.network.dto.InsurancePlanRevokeResponseDto
@@ -223,6 +225,11 @@ suspend fun uploadRhiSnapshot(
 
     suspend fun cancelInsuranceScan(sessionId: String): RemotePhmOutcome<Boolean> =
         unwrap { api.cancelInsuranceScan(sessionId) }
+
+    suspend fun redeemInsuranceInvite(
+        request: InsuranceInviteRedeemRequestDto,
+    ): RemotePhmOutcome<InsuranceInviteRedeemResponseDto> =
+        unwrap { api.redeemInsuranceInvite(request) }
 
     suspend fun getActiveInsurancePlans(): RemotePhmOutcome<List<InsurancePlanBindingDto>> =
         unwrap { api.getActiveInsurancePlans() }

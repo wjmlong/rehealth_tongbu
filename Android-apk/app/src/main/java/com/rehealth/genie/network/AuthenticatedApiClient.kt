@@ -194,6 +194,13 @@ class AuthenticatedApiClient internal constructor(
         mobileApi.cancelInsuranceScan(sessionId)
     }
 
+    suspend fun redeemInsuranceInvite(
+        request: InsuranceInviteRedeemRequestDto,
+    ): ApiResult<InsuranceInviteRedeemResponseDto> =
+        executeWithAuth(businessErrorsAsInvalidRequest = true) {
+            mobileApi.redeemInsuranceInvite(request)
+        }
+
     suspend fun getActiveInsurancePlans(): ApiResult<List<InsurancePlanBindingDto>> = executeWithAuth {
         mobileApi.getActiveInsurancePlans()
     }

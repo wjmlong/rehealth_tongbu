@@ -356,8 +356,17 @@ internal fun AttributionContent(
         refreshPhase = state.refreshPhase,
         refreshMessage = state.refreshMessage,
     )
-    LazyColumn(
+    val isAttributionRefreshing = state.refreshPhase == AttributionRefreshPhase.LOADING ||
+        state.refreshPhase == AttributionRefreshPhase.REFRESHING
+    ReHealthPullToRefreshBox(
+        externalRefreshing = isAttributionRefreshing,
+        onRefresh = onRetry,
         modifier = Modifier.fillMaxSize().background(Palette.Page).statusBarsPadding(),
+        indicatorColor = Palette.Accent,
+        indicatorContainerColor = Palette.Surface,
+    ) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(Dimensions.ScreenPadding),
         verticalArrangement = Arrangement.spacedBy(Dimensions.SectionGap),
     ) {
@@ -465,6 +474,7 @@ internal fun AttributionContent(
                 )
             }
         }
+    }
     }
 }
 

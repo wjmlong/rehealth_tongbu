@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rehealth.genie.R
+import com.rehealth.genie.network.PrivacyConsentStore
 import com.rehealth.genie.ui.theme.Ink
 import com.rehealth.genie.ui.theme.Mint
 import com.rehealth.genie.ui.theme.Muted
@@ -71,6 +72,12 @@ internal enum class AuthLegalDocument {
     UserAgreement,
     PrivacyPolicy,
 }
+
+internal fun resolveAuthAgreementDefault(privacyConsentAccepted: Boolean): Boolean =
+    privacyConsentAccepted
+
+internal fun shouldDefaultCheckAuthAgreement(context: android.content.Context): Boolean =
+    resolveAuthAgreementDefault(PrivacyConsentStore.hasAccepted(context))
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -224,7 +231,8 @@ fun RegisterScreen(
     var smscode by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
-    var agreed by remember { mutableStateOf(false) }
+    val defaultAgreed = remember(context) { shouldDefaultCheckAuthAgreement(context) }
+    var agreed by remember(defaultAgreed) { mutableStateOf(defaultAgreed) }
     var showAgreementHint by remember { mutableStateOf(false) }
     var showHint by remember { mutableStateOf(false) }
     var openLegalDocument by remember { mutableStateOf<AuthLegalDocument?>(null) }

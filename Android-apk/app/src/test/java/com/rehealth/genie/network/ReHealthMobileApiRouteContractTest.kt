@@ -10,6 +10,8 @@ import com.rehealth.genie.network.dto.InsurancePlanBindRequestDto
 import com.rehealth.genie.network.dto.InsurancePlanFeedbackRequestDto
 import com.rehealth.genie.network.dto.InsurancePlanRevokeRequestDto
 import com.rehealth.genie.network.dto.InsurancePlanRevokeResponseDto
+import com.rehealth.genie.network.dto.InsuranceInviteRedeemRequestDto
+import com.rehealth.genie.network.dto.InsuranceInviteRedeemResponseDto
 import com.rehealth.genie.network.dto.InstitutionCarePlanFeedbackRequestDto
 import com.rehealth.genie.network.dto.HealthInterviewAnswerDto
 import com.rehealth.genie.network.dto.HealthInterviewSubmitRequestDto
@@ -202,6 +204,50 @@ class ReHealthMobileApiRouteContractTest {
         ).data as InsurancePlanRevokeResponseDto
         assertEquals(true, replay.idempotentReplay)
         assertRequest("/jeecg-boot/rehealth/mobile/insurance/plans/binding-1/revoke", "POST")
+    }
+
+    @Test
+    fun `redeems insurance invite code and preserves replacement confirmation payload`() = runTest {
+        server.start()
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"success":true,"code":200,"result":{"created":false,"alreadyServed":false,"requiresConfirmation":true,"employeeName":"李四","projectName":"睿禾慢病计划","existingEmployeeName":"张三"}}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"success":true,"code":200,"result":{"created":true,"alreadyServed":false,"requiresConfirmation":false,"employeeName":"李四","projectName":"睿禾慢病计划"}}""",
+            ),
+        )
+        val api = ReHealthMobileApi(
+            baseUrl = server.url("/jeecg-boot/").toString(),
+            httpClient = OkHttpClient(),
+            apiToken = "synthetic-test-token",
+        )
+
+        val preview = assertIs<RemotePhmOutcome.Success<*>>(
+            api.redeemInsuranceInvite(
+                InsuranceInviteRedeemRequestDto(inviteCode = "INV-2026-01", replaceExisting = false),
+            ),
+        ).data as InsuranceInviteRedeemResponseDto
+        assertTrue(preview.requiresConfirmation)
+        assertEquals("张三", preview.existingEmployeeName)
+        assertEquals("李四", preview.employeeName)
+        assertEquals("睿禾慢病计划", preview.projectName)
+        val firstReq = assertRequest("/jeecg-boot/rehealth/mobile/insurance/assignments/redeem", "POST")
+        val firstBody = firstReq.body.readUtf8()
+        assertTrue(firstBody.contains("\"inviteCode\":\"INV-2026-01\""))
+        assertTrue(firstBody.contains("\"replaceExisting\":false"))
+
+        val confirmed = assertIs<RemotePhmOutcome.Success<*>>(
+            api.redeemInsuranceInvite(
+                InsuranceInviteRedeemRequestDto(inviteCode = "INV-2026-01", replaceExisting = true),
+            ),
+        ).data as InsuranceInviteRedeemResponseDto
+        assertTrue(confirmed.created)
+        assertEquals("李四", confirmed.employeeName)
+        val secondReq = assertRequest("/jeecg-boot/rehealth/mobile/insurance/assignments/redeem", "POST")
+        assertTrue(secondReq.body.readUtf8().contains("\"replaceExisting\":true"))
     }
 
     @Test

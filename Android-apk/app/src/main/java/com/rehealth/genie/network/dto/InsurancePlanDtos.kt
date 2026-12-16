@@ -115,6 +115,22 @@ data class InsuranceScanConfirmResultDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class InsuranceInviteRedeemRequestDto(
+    val inviteCode: String,
+    val replaceExisting: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class InsuranceInviteRedeemResponseDto(
+    val created: Boolean = false,
+    val alreadyServed: Boolean = false,
+    val requiresConfirmation: Boolean = false,
+    val employeeName: String? = null,
+    val projectName: String? = null,
+    val existingEmployeeName: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
 data class InsurancePlanFeedbackRequestDto(
     val feedbackType: String,
     val occurredAt: String,

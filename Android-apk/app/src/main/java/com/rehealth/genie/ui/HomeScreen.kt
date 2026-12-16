@@ -103,6 +103,7 @@ import com.rehealth.genie.data.profileAvatarStorageKey
 import com.rehealth.genie.network.PatientInterventionPayload
 import com.rehealth.genie.network.dto.BehaviorRecordDto
 import com.rehealth.genie.phm.Intervention
+import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingMetricType
 import com.rehealth.genie.ring.RingUiState
 import com.rehealth.genie.ui.components.WatchStatusPill
@@ -268,6 +269,7 @@ internal fun HomeScreen(
     ringState: RingUiState = RingUiState(),
     onOpenDeviceBinding: () -> Unit = {},
     onSyncDevice: () -> Unit = {},
+    onRefreshProfile: () -> Unit = {},
     onNavigateToData: () -> Unit = {},
     onOpenMetricDetail: (RingMetricType) -> Unit = { onNavigateToData() },
     onGoToLogin: () -> Unit = {},
@@ -483,60 +485,75 @@ internal fun HomeScreen(
             )
         }
 
-        LazyColumn(
-            state = messageListState,
+        val isHomeRefreshing = ringState.isSyncing ||
+            ringState.connectionState == RingConnectionState.CONNECTING ||
+            behaviorState.isLoading
+        ReHealthPullToRefreshBox(
+            externalRefreshing = isHomeRefreshing,
+            onRefresh = {
+                onSyncDevice()
+                if (isLoggedIn) {
+                    behaviorViewModel.refreshToday()
+                    onRefreshProfile()
+                }
+            },
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            userScrollEnabled = true,
         ) {
-            item(key = "hero") {
-                HomeGreetingBanner(
-                    greeting = displayName?.let { "$greetingPrefix，$it" } ?: greetingPrefix,
-                )
-            }
-            item(key = "today-vitals") {
-                HomeTodayVitalsCard(
-                    state = ringState,
-                    onSyncDevice = onSyncDevice,
-                    onNavigateToData = onNavigateToData,
-                    onOpenMetricDetail = onOpenMetricDetail,
-                )
-            }
-            item(key = "daily-briefing") {
-                HomeDailyBriefingCard(
-                    briefing = dailyBriefing,
-                    onToggleGoal = { goal ->
-                        if (!goal.isAutoCompleted) {
-                            checkedGoalIds = briefingStore.toggleGoal(chatOwnerKey, today, goal.id)
-                        }
-                    },
-                    onDiscussWithAssistant = {
-                        askAi(dailyBriefing.chatPrompt)
-                    },
-                )
-            }
-            if (behaviorState.hasVisibleCard(today)) {
-                item(key = "today-behavior") {
-                    HomeTodayBehaviorCard(behaviorState)
-                }
-            }
-            items(messages, key = { it.messageId }) { message ->
-                Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                    HomeChatPreview(message)
-                }
-            }
-            if (chatState.isLoading) {
-                item(key = "loading") {
-                    Text(
-                        "小禾灵正在结合你的健康画像思考…",
-                        color = Muted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp),
+            LazyColumn(
+                state = messageListState,
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                userScrollEnabled = true,
+            ) {
+                item(key = "hero") {
+                    HomeGreetingBanner(
+                        greeting = displayName?.let { "$greetingPrefix，$it" } ?: greetingPrefix,
                     )
                 }
+                item(key = "today-vitals") {
+                    HomeTodayVitalsCard(
+                        state = ringState,
+                        onSyncDevice = onSyncDevice,
+                        onNavigateToData = onNavigateToData,
+                        onOpenMetricDetail = onOpenMetricDetail,
+                    )
+                }
+                item(key = "daily-briefing") {
+                    HomeDailyBriefingCard(
+                        briefing = dailyBriefing,
+                        onToggleGoal = { goal ->
+                            if (!goal.isAutoCompleted) {
+                                checkedGoalIds = briefingStore.toggleGoal(chatOwnerKey, today, goal.id)
+                            }
+                        },
+                        onDiscussWithAssistant = {
+                            askAi(dailyBriefing.chatPrompt)
+                        },
+                    )
+                }
+                if (behaviorState.hasVisibleCard(today)) {
+                    item(key = "today-behavior") {
+                        HomeTodayBehaviorCard(behaviorState)
+                    }
+                }
+                items(messages, key = { it.messageId }) { message ->
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                        HomeChatPreview(message)
+                    }
+                }
+                if (chatState.isLoading) {
+                    item(key = "loading") {
+                        Text(
+                            "小禾灵正在结合你的健康画像思考…",
+                            color = Muted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                item(key = "bottom-space") { Spacer(Modifier.height(8.dp)) }
             }
-            item(key = "bottom-space") { Spacer(Modifier.height(8.dp)) }
         }
 
         if (showActions) {

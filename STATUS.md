@@ -3,6 +3,12 @@
 > 最后核对：2026-12-16。本文档是仓库唯一的当前状态入口；历史验收记录只保存在
 > `docs/archive/acceptance/`，不得作为当前实现或发布状态的依据。
 
+## 2026-12-16 RH-5 / RH-6 / RH-7 / RH-11 保险二期闭环、官网安全收敛与 Android 上架合规
+
+- **RH-7 保险服务关系二期与计划目录管理**：新增 `V20260828_1__insurance_assignment_invite_code.sql`（同步纳入 `init-mac-databases.sh`）；`InsuranceAssignmentController` `POST /rehealth/insurance/v1/assignments/invite-codes` 与 `InsuranceMobileAssignmentController` `POST /rehealth/mobile/insurance/assignments/redeem` 从 `501` 占位转为真实一次性邀请码签发（10 位 Base32、库内仅存 SHA-256 哈希、可选目标手机号绑定）与移动端核销（支持已有专员不消耗码的二次确认更换 `requiresConfirmation`）；新增 `POST /rehealth/insurance/v1/assignments/offboard` 支持员工离职批量转移/批量结束活跃关系并写责任链 `change_log`；新增 `InsuranceAssignmentExpiryScheduler` 定时与查询时幂等将到期 `TEMPORARY` 关系自动置 `ended`；`InsurancePlanCatalogController` 新增 `includeInactive` 查询与 `PATCH/PUT /rehealth/insurance/v1/plans/{planId}` 编辑/停用/启用能力，并在官网仓 `RehealthCore_website` BFF 与 `insurer_assignments.html` 同步接通。
+- **RH-11 Android 应用商店首次隐私合规门禁、下拉刷新与邀请码核销 UI**：新增纯系统普通偏好驱动的 `PrivacyConsentStore` 与 `PrivacyConsentGateScreen` 首次安装冷启动独立《用户协议与隐私政策》合规门禁，在用户点击“同意并继续”前通过 `ReHealthApplication.onPrivacyConsentGranted()` 与顶层组合隔离完全阻断 Room、加密存储、后台 Worker 及第三方维亿魄蓝牙 SDK（`VPOperateManager.init`）提前初始化（老版本已登录/已绑设备升级平滑免拦，同意后登录/注册页协议勾选框默认预选）；为 `HomeScreen`、`DataScreen`、`AttributionScreen` 统一接入 Material3 `PullToRefreshBox` 下拉刷新；在个人中心专员关联弹窗新增「一次性邀请码」核销与换专员二次确认闭环。
+- **RH-6 官网独立仓安全收敛与 RWE 页面恢复（`RehealthCore_website`）**：`/api/predict` 与 `/api/predict_batch` 收敛为默认强制官网 Redis 会话 + CSRF 鉴权，补齐 `production`/`staging` 严格拒绝开发绕过与匿名公开推理配置门禁；恢复 `frontend/insurer_rwe.html` 完整 RWE 工作台并清理全站工作台原生阻塞 `alert`。
+
 ## 2026-12-16 RH-5 用户侧自主撤回保险健康数据授权闭环
 
 - **后端认证撤回端点**：`InsuranceMobilePlanController` 新增 `POST /rehealth/mobile/insurance/plans/{bindingId}/revoke`，仅允许 `bindingId` 归属的当前登录用户本人撤回（不存在返回 404、越权返回 403），重复撤回幂等返回；同一事务内终止 `rehealth_insurance_plan_binding`（`status='unbound'` + `unbound_at`）、为关联生效 `rehealth_insurance_consent` 补写 `status='revoked'` 与 `revoked_at`、同步 `rehealth_insurance_subject`/`rehealth_insurance_enrollment.consent_status='revoked'`（无剩余活跃绑定时），并记录脱敏审计事件（`rehealth_insurance_audit_event` + SLF4J 无 PII 日志）；撤回后不再出现在 `active()`/`current()` 中，且后续仍可通过 `bindable-policies` + `bind` 重新授权绑定。契约已同步至 `rehealth-mobile-v1.openapi.json`（v1.9.0）、`INSURANCE_BUSINESS_API.md` 与 `MOBILE_API.md`。

@@ -92,7 +92,8 @@ fun LoginScreen(
     }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var agreed by remember { mutableStateOf(false) }
+    val defaultAgreed = remember(context) { shouldDefaultCheckAuthAgreement(context) }
+    var agreed by remember(defaultAgreed) { mutableStateOf(defaultAgreed) }
     var showAgreementHint by remember { mutableStateOf(false) }
     var showLoginHint by remember { mutableStateOf(false) }
     var openLegalDocument by remember { mutableStateOf<AuthLegalDocument?>(null) }

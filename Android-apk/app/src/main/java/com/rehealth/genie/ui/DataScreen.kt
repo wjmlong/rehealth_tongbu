@@ -82,6 +82,7 @@ import com.rehealth.genie.ReHealthApplication
 import com.rehealth.genie.rhi.RhiPeriodAggregation
 import com.rehealth.genie.rhi.RhiPeriodSummary
 import com.rehealth.genie.ring.RingAcquisitionMode
+import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingMetricType
 import com.rehealth.genie.ring.RingFeatureType
 import com.rehealth.genie.ring.RingUiState
@@ -144,6 +145,7 @@ internal fun DataScreen(
     onMeasure: (RingMetricType) -> Unit,
     onSync: () -> Unit,
     onOpenDeviceBinding: () -> Unit = {},
+    onRefreshEvaluation: () -> Unit = {},
     initialDetailMetric: RingMetricType? = null,
     onInitialDetailMetricConsumed: () -> Unit = {},
 ) {
@@ -168,6 +170,7 @@ internal fun DataScreen(
     var detailMetric by remember(ownerKey) { mutableStateOf<RingMetricType?>(null) }
     var labMetricsExpanded by remember(ownerKey) { mutableStateOf(false) }
     var pendingMeasurementInstruction by remember(ownerKey) { mutableStateOf<RingMetricType?>(null) }
+    var manualRefreshKey by remember(ownerKey) { mutableIntStateOf(0) }
 
     LaunchedEffect(initialDetailMetric) {
         val target = initialDetailMetric ?: return@LaunchedEffect
@@ -209,7 +212,7 @@ internal fun DataScreen(
     // 真实周期聚合：切换 今日/7天/30天/90天 时从本地 Room 历史重新计算
     val periodDays = DATA_PERIOD_OPTIONS[selectedPeriod].second
     var aggregate by remember(ownerKey, selectedPeriod, day, state.activeProductCode) { mutableStateOf<PeriodAggregate?>(null) }
-    LaunchedEffect(ownerKey, selectedPeriod, day, state.activeProductCode) {
+    LaunchedEffect(ownerKey, selectedPeriod, day, state.activeProductCode, manualRefreshKey) {
         val windowDays = DATA_PERIOD_OPTIONS[selectedPeriod].second
         application.database.invalidationTracker.createFlow("ring_measurements", "ring_activities", "ring_sleep_sessions").collectLatest {
             aggregate = ringViewModel.loadPeriodAggregate(windowDays)
@@ -227,6 +230,7 @@ internal fun DataScreen(
         state.activity?.id,
         state.sleep?.id,
         state.patientMvp?.profile?.updatedAt,
+        manualRefreshKey,
     ) {
         rhiViewModel.refresh(rhiPeriodDays, AttributionDataProvenance.trustedProfile(state.patientMvp))
     }
@@ -388,13 +392,26 @@ internal fun DataScreen(
         RingMetricUi(RingMetricType.ACTIVITY, "运动/活动", activityText, activityUnit, periodLabel, Icons.Outlined.Timeline, Color(0xFFFF8A32)),
     )
 
-    LazyColumn(
+    val isDataRefreshing = state.isSyncing || state.connectionState == RingConnectionState.CONNECTING
+    ReHealthPullToRefreshBox(
+        externalRefreshing = isDataRefreshing,
+        onRefresh = {
+            manualRefreshKey += 1
+            onSync()
+            if (application.sessionStore.isLoggedIn) {
+                ringViewModel.refreshPatientMvp(silent = true)
+                onRefreshEvaluation()
+            }
+        },
         modifier = Modifier.fillMaxSize().background(
             Brush.radialGradient(
                 colors = listOf(Color(0xFFE9FBF6), Canvas),
                 radius = 900f,
             ),
         ),
+    ) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 16.dp,
             top = 32.dp,
@@ -602,6 +619,7 @@ internal fun DataScreen(
                 onClick = { showWomensHealthSetting = true },
             )
         }
+    }
     }
 
     if (showBloodGlucoseCalibration) {

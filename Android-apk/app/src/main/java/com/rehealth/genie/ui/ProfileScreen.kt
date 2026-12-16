@@ -320,6 +320,12 @@ internal fun ProfileScreen(
             onHealthMetricsUpdated()
         }
     }
+    LaunchedEffect(scanLinkState.done) {
+        if (scanLinkState.done) {
+            serviceContactViewModel.loadForCurrentUser(force = true)
+            planBindingViewModel.refresh()
+        }
+    }
     Page("我的") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ReHealthCardBlock {
@@ -576,15 +582,34 @@ internal fun ProfileScreen(
                             fontSize = 9.sp,
                             modifier = Modifier.padding(top = 6.dp),
                         )
-                        Text(
-                            if (contact == null) "扫码关联服务专员" else "扫码更换服务专员",
-                            color = Mint,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
+                        Row(
                             modifier = Modifier
-                                .padding(top = 10.dp)
-                                .clickable { showScanLinkDialog = true },
-                        )
+                                .fillMaxWidth()
+                                .padding(top = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (contact == null) "扫码关联服务专员" else "扫码更换服务专员",
+                                color = Mint,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clickable {
+                                    scanLinkViewModel.open(ScanLinkUiState.Mode.EMPLOYEE_CODE)
+                                    showScanLinkDialog = true
+                                },
+                            )
+                            Text(
+                                "邀请码关联",
+                                color = Mint,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clickable {
+                                    scanLinkViewModel.open(ScanLinkUiState.Mode.INVITE_CODE)
+                                    showScanLinkDialog = true
+                                },
+                            )
+                        }
                     }
                 }
                 ReHealthCardBlock {
@@ -969,9 +994,13 @@ internal fun ProfileScreen(
     if (showScanLinkDialog) {
         ScanLinkDialog(
             state = scanLinkState,
+            onSelectMode = scanLinkViewModel::selectMode,
             onCodeChange = scanLinkViewModel::updateCode,
+            onInviteCodeChange = scanLinkViewModel::updateInviteCode,
             onScan = scanLinkViewModel::scan,
             onConfirm = scanLinkViewModel::confirm,
+            onRedeemInvite = { scanLinkViewModel.redeemInvite(replaceExisting = false) },
+            onConfirmReplaceInvite = scanLinkViewModel::confirmReplaceInvite,
             onBack = scanLinkViewModel::backToInput,
             // 相机页渲染在主内容层，AlertDialog 窗口会盖住它：打开相机前先收起弹窗，
             // 扫码结束/关闭/拒绝权限后再恢复弹窗（状态保留）。
@@ -981,7 +1010,7 @@ internal fun ProfileScreen(
             },
             onDismiss = {
                 showScanLinkDialog = false
-                scanLinkViewModel.backToInput()
+                scanLinkViewModel.reset()
                 serviceContactViewModel.loadForCurrentUser(force = true)
             },
         )
@@ -991,6 +1020,7 @@ internal fun ProfileScreen(
             onCodeFound = { code ->
                 showScanner = false
                 showScanLinkDialog = true
+                scanLinkViewModel.selectMode(ScanLinkUiState.Mode.EMPLOYEE_CODE)
                 scanLinkViewModel.updateCode(code)
                 scanLinkViewModel.scan()
             },
@@ -1825,13 +1855,17 @@ private fun MenuRow(
     HorizontalDivider(color = Line)
 }
 
-/** 扫码关联弹窗：相机扫码 / 手动输码 → 预览员工 → 确认建立/更换服务关系。 */
+/** 专员关联弹窗：支持员工码扫码/输码，以及机构一次性邀请码核销与更换确认。 */
 @Composable
 private fun ScanLinkDialog(
     state: ScanLinkUiState,
+    onSelectMode: (ScanLinkUiState.Mode) -> Unit,
     onCodeChange: (String) -> Unit,
+    onInviteCodeChange: (String) -> Unit,
     onScan: () -> Unit,
     onConfirm: () -> Unit,
+    onRedeemInvite: () -> Unit,
+    onConfirmReplaceInvite: () -> Unit,
     onBack: () -> Unit,
     onOpenCamera: () -> Unit,
     onDismiss: () -> Unit,
@@ -1842,37 +1876,85 @@ private fun ScanLinkDialog(
         containerColor = Color.White,
         titleContentColor = Ink,
         textContentColor = Ink,
-        title = { Text("扫码关联服务专员", fontWeight = FontWeight.Bold) },
+        title = {
+            Text(
+                when (state.mode) {
+                    ScanLinkUiState.Mode.EMPLOYEE_CODE -> "扫码关联服务专员"
+                    ScanLinkUiState.Mode.INVITE_CODE -> "邀请码关联服务专员"
+                },
+                fontWeight = FontWeight.Bold,
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (state.phase) {
                     ScanLinkUiState.Phase.INPUT -> {
-                        Text(
-                            "扫描服务人员展示的二维码，或输入 8 位员工码",
-                            color = Muted,
-                            fontSize = 12.sp,
-                        )
-                        OutlinedTextField(
-                            value = state.codeInput,
-                            onValueChange = onCodeChange,
-                            label = { Text("员工码") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = reHealthTextFieldColors(),
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(
-                            "打开相机扫码",
-                            color = Mint,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MintSoft, RoundedCornerShape(12.dp))
-                                .clickable(enabled = !state.busy) { onOpenCamera() }
-                                .padding(vertical = 12.dp),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        )
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = state.mode == ScanLinkUiState.Mode.EMPLOYEE_CODE,
+                                enabled = !state.busy,
+                                onClick = { onSelectMode(ScanLinkUiState.Mode.EMPLOYEE_CODE) },
+                                label = { Text("员工码 / 扫码", fontSize = 12.sp) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilterChip(
+                                selected = state.mode == ScanLinkUiState.Mode.INVITE_CODE,
+                                enabled = !state.busy,
+                                onClick = { onSelectMode(ScanLinkUiState.Mode.INVITE_CODE) },
+                                label = { Text("一次性邀请码", fontSize = 12.sp) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (state.mode == ScanLinkUiState.Mode.EMPLOYEE_CODE) {
+                            Text(
+                                "扫描服务人员展示的二维码，或输入 8 位员工码",
+                                color = Muted,
+                                fontSize = 12.sp,
+                            )
+                            OutlinedTextField(
+                                value = state.codeInput,
+                                onValueChange = onCodeChange,
+                                label = { Text("员工码") },
+                                singleLine = true,
+                                enabled = !state.busy,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = reHealthTextFieldColors(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                "打开相机扫码",
+                                color = Mint,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MintSoft, RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !state.busy) { onOpenCamera() }
+                                    .padding(vertical = 12.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        } else {
+                            Text(
+                                "请输入保险机构发放的一次性邀请码，系统将自动核销并关联您的专属服务专员",
+                                color = Muted,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                            )
+                            OutlinedTextField(
+                                value = state.inviteCodeInput,
+                                onValueChange = onInviteCodeChange,
+                                label = { Text("一次性邀请码") },
+                                placeholder = { Text("请输入邀请码") },
+                                singleLine = true,
+                                enabled = !state.busy,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = reHealthTextFieldColors(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                     ScanLinkUiState.Phase.PREVIEW -> {
                         val preview = state.preview
@@ -1900,6 +1982,26 @@ private fun ScanLinkDialog(
                             )
                         }
                     }
+                    ScanLinkUiState.Phase.CONFIRM_REPLACE -> {
+                        val confirmation = state.invitePendingConfirmation
+                        Text(
+                            text = inviteReplaceConfirmationText(
+                                existingEmployeeName = confirmation?.existingEmployeeName,
+                                newEmployeeName = confirmation?.employeeName,
+                            ),
+                            color = Ink,
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        confirmation?.projectName?.takeIf(String::isNotBlank)?.let { project ->
+                            Text(
+                                text = "所属项目：$project",
+                                color = Muted,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
                     ScanLinkUiState.Phase.DONE -> {
                         Text(
                             state.message ?: "服务关系已建立",
@@ -1918,14 +2020,23 @@ private fun ScanLinkDialog(
         },
         confirmButton = {
             when (state.phase) {
-                ScanLinkUiState.Phase.INPUT -> TextButton(enabled = !state.busy, onClick = onScan) { Text("识别") }
+                ScanLinkUiState.Phase.INPUT -> {
+                    if (state.mode == ScanLinkUiState.Mode.EMPLOYEE_CODE) {
+                        TextButton(enabled = !state.busy, onClick = onScan) { Text("识别") }
+                    } else {
+                        TextButton(enabled = !state.busy, onClick = onRedeemInvite) { Text("提交核销") }
+                    }
+                }
                 ScanLinkUiState.Phase.PREVIEW -> TextButton(enabled = !state.busy, onClick = onConfirm) { Text("确认") }
+                ScanLinkUiState.Phase.CONFIRM_REPLACE -> TextButton(enabled = !state.busy, onClick = onConfirmReplaceInvite) { Text("确认更换") }
                 ScanLinkUiState.Phase.DONE -> TextButton(onClick = onDismiss) { Text("完成") }
             }
         },
         dismissButton = {
             when (state.phase) {
-                ScanLinkUiState.Phase.PREVIEW -> TextButton(enabled = !state.busy, onClick = onBack) { Text("返回") }
+                ScanLinkUiState.Phase.PREVIEW,
+                ScanLinkUiState.Phase.CONFIRM_REPLACE,
+                -> TextButton(enabled = !state.busy, onClick = onBack) { Text("返回") }
                 else -> TextButton(enabled = !state.busy, onClick = onDismiss) { Text("取消") }
             }
         },

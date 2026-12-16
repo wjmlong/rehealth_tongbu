@@ -13,6 +13,7 @@ import com.rehealth.genie.network.AuthenticatedApiClient
 import com.rehealth.genie.network.ApiResult
 import com.rehealth.genie.network.BackendConfig
 import com.rehealth.genie.network.OnboardingStore
+import com.rehealth.genie.network.PrivacyConsentStore
 import com.rehealth.genie.network.SessionStore
 import com.rehealth.genie.notification.RingNotificationChannels
 import com.rehealth.genie.phm.RemotePhmService
@@ -232,8 +233,26 @@ class ReHealthApplication : Application() {
         )
     }
 
+    @Volatile
+    private var postConsentInitialized = false
+
     override fun onCreate() {
         super.onCreate()
+        if (PrivacyConsentStore.hasAccepted(this)) {
+            onPrivacyConsentGranted()
+        }
+    }
+
+    /**
+     * Runs post-consent initialization idempotently. Never called prior to explicit user consent
+     * on a fresh install so encrypted prefs, Room DB, WorkManager workers, and wearable SDKs remain dormant.
+     */
+    fun onPrivacyConsentGranted() {
+        if (postConsentInitialized) return
+        synchronized(this) {
+            if (postConsentInitialized) return
+            postConsentInitialized = true
+        }
         RingNotificationChannels.ensure(this)
         applicationScope.launch {
             database.guestTelemetryDao().prune(

@@ -65,6 +65,7 @@ import com.rehealth.genie.ui.theme.Muted
 import com.rehealth.genie.ui.components.QueueStatusBanner
 import com.rehealth.genie.data.sync.QueueState
 import com.rehealth.genie.network.AuthState
+import com.rehealth.genie.network.PrivacyConsentStore
 import com.rehealth.genie.work.MeasurementSyncWorker
 import com.rehealth.genie.work.TelemetryUploadWorker
 import kotlinx.coroutines.launch
@@ -98,7 +99,29 @@ private fun MainTab.icon(): ImageVector = when (this) {
 
 @Composable
 fun ReHealthApp() {
-    val application = LocalContext.current.applicationContext as ReHealthApplication
+    val context = LocalContext.current
+    val application = context.applicationContext as ReHealthApplication
+    var privacyAccepted by remember(application) {
+        mutableStateOf(PrivacyConsentStore.hasAccepted(application))
+    }
+    if (!privacyAccepted) {
+        PrivacyConsentGateScreen(
+            onAgree = {
+                PrivacyConsentStore.accept(application)
+                application.onPrivacyConsentGranted()
+                privacyAccepted = true
+            },
+            onDecline = {
+                context.findActivity()?.finish()
+            },
+        )
+        return
+    }
+    ReHealthAuthorizedApp(application)
+}
+
+@Composable
+private fun ReHealthAuthorizedApp(application: ReHealthApplication) {
     var stage by remember(application) {
         mutableStateOf(
             if (application.sessionStore.isLoggedIn) {
@@ -419,6 +442,7 @@ private fun MainShell(
                             ringState = ringState,
                             onOpenDeviceBinding = openDeviceBinding,
                             onSyncDevice = onSync,
+                            onRefreshProfile = { ringViewModel.refreshPatientMvp(silent = true) },
                             onNavigateToData = {
                                 initialDetailMetric = null
                                 selected = MainTab.Data
@@ -436,6 +460,7 @@ private fun MainShell(
                             onMeasure = onMeasure,
                             onSync = onSync,
                             onOpenDeviceBinding = openDeviceBinding,
+                            onRefreshEvaluation = { featureRefreshKey += 1 },
                             initialDetailMetric = initialDetailMetric,
                             onInitialDetailMetricConsumed = { initialDetailMetric = null },
                         )

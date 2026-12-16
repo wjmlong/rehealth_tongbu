@@ -53,6 +53,8 @@ import com.rehealth.genie.network.dto.InsuranceScanRequestDto
 import com.rehealth.genie.network.dto.InsuranceScanPreviewDto
 import com.rehealth.genie.network.dto.InsuranceScanConfirmRequestDto
 import com.rehealth.genie.network.dto.InsuranceScanConfirmResultDto
+import com.rehealth.genie.network.dto.InsuranceInviteRedeemRequestDto
+import com.rehealth.genie.network.dto.InsuranceInviteRedeemResponseDto
 import com.rehealth.genie.network.dto.InstitutionCarePlanDto
 import com.rehealth.genie.network.dto.InstitutionCarePlanFeedbackRequestDto
 import okhttp3.MultipartBody
@@ -181,6 +183,11 @@ interface ReHealthApi {
     suspend fun cancelInsuranceScan(
         @Path("sessionId") sessionId: String,
     ): Response<JeecgResult<Boolean>>
+
+    @POST("rehealth/mobile/insurance/assignments/redeem")
+    suspend fun redeemInsuranceInvite(
+        @Body request: InsuranceInviteRedeemRequestDto,
+    ): Response<JeecgResult<InsuranceInviteRedeemResponseDto>>
 
     @GET("rehealth/mobile/insurance/plans/active")
     suspend fun getActiveInsurancePlans(): Response<JeecgResult<List<InsurancePlanBindingDto>>>
