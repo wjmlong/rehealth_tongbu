@@ -5,13 +5,16 @@
 
 ## 2026-12-16 Android 穿戴体验与产品主流程重构
 
-已完成 Android 端 WP-1 ～ WP-5 阶段重构并通过本地单元测试与 Debug/Release 构建校验：
+已完成 Android 端 WP-1 ～ WP-8 阶段重构并通过本地单元测试与 Debug/Release 构建校验：
 
 - **WP-1 蓝牙稳定连接与全指标增量同步**：`RealHBandSdkGateway` 补齐 `registerConnectStatusListener` 真实断线监听与电量读取（`readBattery`）；`RingViewModel` 区分用户主动断开与意外掉线，支持退避自动重连（`2s -> 5s -> 12s`）、`ON_START` 回前台恢复及连表自动触发同步；`HBandRingRepository` 扩展日常同步至睡眠/步数/活动及心率、血氧、血压、体温、HRV、压力历史，并修复当天增量同步跳过 `OriginHistory` 的问题（保持至少 2 天窗口），同时支持游客本机会话内断连重连。
 - **WP-2 设备管理页减法重构**：`DeviceBindingScreen` 默认隐藏工程调试面板（连续点击顶部「设备管理」标题 5 次展开），将主状态卡收敛为设备名称、连接状态、电量与直觉双键操作；云端绑定按钮仅在登录自动绑定失败时提示重试；耗电的后台主动采样与间隔参数折叠进「高级后台主动采样（可选）」。
 - **WP-3 4-Tab 导航收敛与首页重构**：`ReHealthApp` 底部一级导航收敛为 `首页 / 数据 / 洞察 / 我的`，原模型页下沉至「我的 → 健康评估引擎与数据隐私」；`ModelScreen` 修正隐私状态按登录态与实际本地沙盒/AES-256 凭证加密策略动态展示；新增全局 `WatchStatusPill` 胶囊（置于首页与数据页顶部）；`HomeScreen` 移除假通知按钮与大图占位，精简问候头并新增「今日健康概览」四宫格。
 - **WP-4 游客/无后端优雅降级与术语/文案收口**：首页小禾灵对话与拍照记录在游客点击时直接引导登录（不预先启动相机或发请求报 401），在云端离线/`ServiceUnavailable`/`NetworkError` 时展示统一温和提示且保留本机手表与体征闭环；洞察页主标题升级为「健康洞察」，收敛游客统一登录引导卡与云端离线状态说明，并将 `RHI`、`RDI`、`CVD-16`、`PIAS`、`Factor16` 主标题通俗化为「综合健康指数」「日常动态健康分」「心血管风险评估」「关键影响因素分析」；清理非 MRD 硬件场景的残留 `"戒指"` 文案与通知栏描述。
 - **WP-5 核心指标二级详情页与数据页收敛**：新增 `MetricDetailScreen` 与 `MetricDetailPresentation`，支持心率/血氧/血压（24h 曲线与收缩舒张压胶囊柱、手势选点、日内统计与当日明细、立即测量）、睡眠（深浅睡/REM/清醒分期色带与近 7 天柱状切换）和步数（8,000 步目标环与近 7 天柱状切换），并在顶部提供按日翻页；`RingViewModel.loadMetricDetail` 按账号/游客 owner 隔离查询 Room 并过滤非展示来源及重复云端镜像；重构 `DataScreen` 将「睡眠与活动」前置并更新同步按钮为 `"同步全部穿戴健康数据"`，将无创血糖、血液成分与身体成分收敛至默认折叠的「实验室估算指标（设备估算 · 仅供参考）」面板；打通首页四宫格与数据页卡片直达二级详情页。
+- **WP-6 HBand 日常手表控制与国产 ROM 后台保活引导**：`RealHBandSdkGateway` 接入 Veepoo 原生 `startFindDeviceByPhone`（查找手表震动提醒）与 `readCustomSetting` / `changeCustomSetting`（自动心率监测、自动血压监测、夜间自动血氧、抬腕亮屏、久坐提醒与 24 小时制开关，按设备能力动态展示）；`DeviceBindingScreen` 新增 `BackgroundKeepAliveGuide` 卡片，结合 `PowerManager.isIgnoringBatteryOptimizations` 与手机品牌（ColorOS、MIUI/HyperOS、HarmonyOS/MagicOS、OriginOS 等）提供锁屏不断连设置引导与系统设置直达。
+- **WP-7 首页主动简报打卡、冷启动减负与个人中心真功能补齐**：`HomeScreen` 新增 `HomeDailyBriefing` 今日身体状态简报与每日微行动打卡（按账号+日期本机保存完成态，支持一键向小禾灵追问）；`SplashScreen` 启动等待缩短至 1.2 秒、支持点击跳过并修正底部隐私文案；`HealthInterviewFlow` 新增右上角 `"稍后填写"` 跳过入口；`ProfileScreen` 按登录态与实际专员/保单关联状态默认折叠机构保险卡片，并补齐 `数据导出`（`LocalHealthDataExporter` 生成本机健康数据 JSON 并经 `FileProvider` 系统分享）、`数据删除`（二次确认真实清空当前用户/游客本机 Room 测量/睡眠/活动/饮食与本地对话缓存）、`通知设置`（直达系统通知设置）、`隐私中心` 收敛至「健康评估引擎与数据隐私」以及 `关于睿禾精灵`（版本号、非医疗诊断声明与协议弹窗）真实功能。
+- **WP-8 医院化验单 / 血压读数智能识别快填与文档收口**：新增端侧零依赖纯函数解析器 `rhi/LabReportQuickFillParser.kt`（`parseLabReportQuickFill`），支持从医院微信公众号报告、体检短信/PDF 或手机相册识图文本提取上臂袖带血压（`SBP/DBP` 与有效测量天数）、空腹血糖、总胆固醇、甘油三酯、LDL-C、HDL-C、糖化血红蛋白、eGFR、腰围、最大摄氧量、日均久坐及标准化报告日期；自动过滤 `↑/↓/H/L/*` 异常标记与参考区间、拦截非空腹血糖/`VLDL`/`non-HDL` 等干扰项并执行生理区间校验，仅更新本次命中字段且绝不自动勾选 `cuffConfirmed`/`labConfirmed`；升级 `ProfileScreen` 中 `RhiManualInputDialog` 顶部「智能识别快填（免手敲）」面板（系统 `ClipboardManager` 一键粘贴识别 + 可展开文本解析）及健康档案卡片 `快速录入血压 / 体检单` 入口。
 
 ## 2026-12-14 Android 游客连接
 

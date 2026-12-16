@@ -1,5 +1,6 @@
 package com.rehealth.genie.ui
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -8,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,7 +31,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Download
@@ -80,6 +84,7 @@ import com.rehealth.genie.data.exportAndShareLocalHealthData
 import com.rehealth.genie.data.profileAvatarStorageKey
 import com.rehealth.genie.network.PatientProfilePayload
 import com.rehealth.genie.network.dto.HealthInterviewSubmitRequestDto
+import com.rehealth.genie.rhi.parseLabReportQuickFill
 import com.rehealth.genie.ring.RingMetricType
 import com.rehealth.genie.ring.RingUiState
 import com.rehealth.genie.ring.inWearablePreview
@@ -140,6 +145,36 @@ private fun Boolean?.toArchiveBoolean(): String = when (this) {
 
 internal const val PROFILE_MODEL_PRIVACY_TITLE = "健康评估引擎与数据隐私"
 internal const val PROFILE_MODEL_PRIVACY_SUBTITLE = "端云特征处理流程与数据存储状态"
+
+internal data class QuickFillUiFeedback(
+    val isSuccess: Boolean,
+    val message: String,
+)
+
+internal fun buildQuickFillFeedback(filledFields: List<String>): QuickFillUiFeedback =
+    if (filledFields.isEmpty()) {
+        QuickFillUiFeedback(
+            isSuccess = false,
+            message = "未识别到匹配的血压或血检数值，请检查文本格式或直接手动填写",
+        )
+    } else {
+        QuickFillUiFeedback(
+            isSuccess = true,
+            message = "已智能填入 ${filledFields.size} 项（${filledFields.joinToString("、")}），请核对数值并勾选下方确认框后保存",
+        )
+    }
+
+internal fun readClipboardPlainText(context: Context): String? =
+    runCatching {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return null
+        val clip = manager.primaryClip ?: return null
+        if (clip.itemCount <= 0) return null
+        (0 until clip.itemCount)
+            .asSequence()
+            .mapNotNull { index -> clip.getItemAt(index)?.coerceToText(context)?.toString() }
+            .firstOrNull { it.isNotBlank() }
+    }.getOrNull()
 
 internal fun shouldExpandInsuranceSectionByDefault(
     isLoggedIn: Boolean,
@@ -715,6 +750,32 @@ internal fun ProfileScreen(
                 )
                 val updatedAt = listOfNotNull(profile?.updatedAt, latestInterview?.generatedAt).maxOrNull()
                 StatusRow("最近更新", updatedAt?.let { formatSyncTime(it) } ?: "待同步")
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        rhiInputViewModel.clearError()
+                        showRhiInputDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Mint.copy(alpha = 0.45f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MintSoft.copy(alpha = 0.5f),
+                        contentColor = Mint,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentPaste,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "快速录入血压 / 体检单",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Metric("睡眠时长", formatSleepMinutes(state.sleep), "昨夜", Modifier.weight(1f))
@@ -867,6 +928,7 @@ internal fun ProfileScreen(
             current = rhiInputState.input,
             isSaving = rhiInputState.isSaving,
             errorMessage = rhiInputState.errorMessage,
+            onClearError = rhiInputViewModel::clearError,
             onSave = rhiInputViewModel::save,
             onDismiss = {
                 if (!rhiInputState.isSaving) {
@@ -1120,9 +1182,11 @@ private fun RhiManualInputDialog(
     current: com.rehealth.genie.rhi.RhiManualHealthInputEntity?,
     isSaving: Boolean,
     errorMessage: String?,
+    onClearError: () -> Unit = {},
     onSave: (RhiManualInputDraft) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     var sedentary by remember(current) { mutableStateOf(current?.sedentaryHoursPerDay?.toString().orEmpty()) }
     var waist by remember(current) { mutableStateOf(current?.waistCircumferenceCm?.toString().orEmpty()) }
     var vo2Max by remember(current) { mutableStateOf(current?.vo2MaxMlKgMin?.toString().orEmpty()) }
@@ -1145,6 +1209,54 @@ private fun RhiManualInputDialog(
             }.orEmpty(),
         )
     }
+    var pasteExpanded by remember(current) { mutableStateOf(false) }
+    var rawReportText by remember(current) { mutableStateOf("") }
+    var quickFillFeedback by remember(current) { mutableStateOf<QuickFillUiFeedback?>(null) }
+
+    fun currentDraft() = RhiManualInputDraft(
+        sedentaryHoursPerDay = sedentary,
+        waistCircumferenceCm = waist,
+        vo2MaxMlKgMin = vo2Max,
+        hba1cPercent = hba1c,
+        egfrMlMin173m2 = egfr,
+        cuffSbp7dMean = cuffSbp,
+        cuffDbp7dMean = cuffDbp,
+        cuffValidDays = cuffDays,
+        cuffConfirmed = cuffConfirmed,
+        fastingGlucoseMmolL = fastingGlucose,
+        totalCholesterolMmolL = totalCholesterol,
+        ldlMmolL = ldl,
+        hdlMmolL = hdl,
+        triglyceridesMmolL = triglycerides,
+        labConfirmed = labConfirmed,
+        labRecordedDate = labDate,
+    )
+
+    fun applyQuickFill(sourceText: String) {
+        val result = parseLabReportQuickFill(sourceText, currentDraft())
+        val updated = result.draft
+        sedentary = updated.sedentaryHoursPerDay
+        waist = updated.waistCircumferenceCm
+        vo2Max = updated.vo2MaxMlKgMin
+        hba1c = updated.hba1cPercent
+        egfr = updated.egfrMlMin173m2
+        cuffSbp = updated.cuffSbp7dMean
+        cuffDbp = updated.cuffDbp7dMean
+        cuffDays = updated.cuffValidDays
+        cuffConfirmed = updated.cuffConfirmed
+        fastingGlucose = updated.fastingGlucoseMmolL
+        totalCholesterol = updated.totalCholesterolMmolL
+        ldl = updated.ldlMmolL
+        hdl = updated.hdlMmolL
+        triglycerides = updated.triglyceridesMmolL
+        labConfirmed = updated.labConfirmed
+        labDate = updated.labRecordedDate
+        quickFillFeedback = buildQuickFillFeedback(result.filledFields)
+        if (result.hasUpdates) {
+            onClearError()
+        }
+    }
+
     val numericOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1159,6 +1271,29 @@ private fun RhiManualInputDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
+                LabReportQuickFillPanel(
+                    pasteExpanded = pasteExpanded,
+                    rawReportText = rawReportText,
+                    feedback = quickFillFeedback,
+                    enabled = !isSaving,
+                    onTogglePasteExpanded = { pasteExpanded = !pasteExpanded },
+                    onRawReportTextChange = { rawReportText = it },
+                    onClearRawText = { rawReportText = "" },
+                    onPasteClipboardAndParse = {
+                        val clipText = readClipboardPlainText(context)
+                        if (clipText.isNullOrBlank()) {
+                            pasteExpanded = true
+                            quickFillFeedback = QuickFillUiFeedback(
+                                isSuccess = false,
+                                message = "剪贴板暂无文字内容，请先复制体检报告或展开下方输入框粘贴",
+                            )
+                        } else {
+                            rawReportText = clipText
+                            applyQuickFill(clipText)
+                        }
+                    },
+                    onParseText = { applyQuickFill(rawReportText) },
+                )
                 Text(
                     "请填写真实测量值。留空表示缺失并降低数据可信度，不会自动填入正常值。",
                     color = Muted,
@@ -1236,6 +1371,157 @@ private fun RhiManualInputDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !isSaving) { Text("取消") } },
     )
+}
+
+@Composable
+private fun LabReportQuickFillPanel(
+    pasteExpanded: Boolean,
+    rawReportText: String,
+    feedback: QuickFillUiFeedback?,
+    enabled: Boolean,
+    onTogglePasteExpanded: () -> Unit,
+    onRawReportTextChange: (String) -> Unit,
+    onClearRawText: () -> Unit,
+    onPasteClipboardAndParse: () -> Unit,
+    onParseText: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MintSoft.copy(alpha = 0.55f))
+            .border(1.dp, Mint.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Outlined.AutoAwesome,
+                contentDescription = null,
+                tint = Mint,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "智能识别快填（免手敲）",
+                color = Ink,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Text(
+            text = "可从医院电子体检单、微信报告或手机相册提取文字后一键识别填入",
+            color = Muted,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+        )
+        Button(
+            onClick = onPasteClipboardAndParse,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Color.White),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ContentPaste,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "一键粘贴剪贴板并识别",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, onClick = onTogglePasteExpanded)
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (pasteExpanded) "收起手动粘贴文本框" else "手动粘贴 / 编辑报告文本",
+                color = Mint,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = if (pasteExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                tint = Mint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        AnimatedVisibility(visible = pasteExpanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = rawReportText,
+                    onValueChange = onRawReportTextChange,
+                    enabled = enabled,
+                    label = { Text("粘贴体检单或血压读数文本") },
+                    placeholder = {
+                        Text(
+                            "例如：总胆固醇(TC) 5.68 ↑ 3.10-5.20 mmol/L\n血压 128/82 mmHg  空腹血糖 6.12",
+                            fontSize = 11.sp,
+                        )
+                    },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = reHealthTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (rawReportText.isNotEmpty()) {
+                        TextButton(onClick = onClearRawText, enabled = enabled) {
+                            Text("清空", color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = onParseText,
+                        enabled = enabled && rawReportText.isNotBlank(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (enabled && rawReportText.isNotBlank()) Mint else Line,
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Mint),
+                    ) {
+                        Text("解析填入", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        feedback?.let { item ->
+            val bgColor = if (item.isSuccess) Color(0xFFE5F7EE) else Color(0xFFFFF6E8)
+            val borderColor = if (item.isSuccess) Mint.copy(alpha = 0.45f) else Color(0xFFE6A23C).copy(alpha = 0.45f)
+            val textColor = if (item.isSuccess) Color(0xFF0C6B43) else Color(0xFF8C5310)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(bgColor)
+                    .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = item.message,
+                    color = textColor,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                )
+            }
+        }
+    }
 }
 
 @Composable
