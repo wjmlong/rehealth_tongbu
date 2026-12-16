@@ -2,6 +2,7 @@ package com.rehealth.genie.ring.hband
 
 import com.google.gson.Gson
 import com.rehealth.genie.features.BaselineHealthProfile
+import com.rehealth.genie.ring.RingBatteryInfo
 import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingDevice
 import com.rehealth.genie.ring.RingMetricType
@@ -35,8 +36,11 @@ class HBandRingRepository internal constructor(
     private val userIdProvider: () -> String? = { "local-device" },
 ) : RingRepository, WearableUserProfileSink, RingFeatureRepository, RingEcgRepository {
     override var wearableUserProfile: BaselineHealthProfile? = null
+    @Volatile
+    private var guestSessionDevice: RingDevice? = null
     override val connectionState: StateFlow<RingConnectionState> = gateway.connectionState
     override val connectedDevice: StateFlow<RingDevice?> = gateway.connectedDevice
+    override val batteryInfo: StateFlow<RingBatteryInfo?> = gateway.batteryInfo
     override val liveEcg: StateFlow<RingEcgLiveState> = gateway.liveEcg
     override val supportedMetrics: Set<RingMetricType>
         get() {
@@ -69,6 +73,9 @@ class HBandRingRepository internal constructor(
 
     override suspend fun connect(device: RingDevice) {
         val owner = userIdProvider()?.takeIf(String::isNotBlank)
+        if (owner != null) {
+            guestSessionDevice = null
+        }
         val profile = owner?.let {
             wearableUserProfile.toHBandProfile()
                 ?: error("连接 HBand 设备前请先完善性别、年龄、身高和体重")
@@ -78,7 +85,13 @@ class HBandRingRepository internal constructor(
             "当前 HBand 设备的稳定能力报告未声明 ECG；请确认 MT116 是带 ECG 电极的硬件版本并检查厂商固件"
         }
         // Guest connections are session-only. Never leave an unowned binding for the next login.
-        if (owner == null || owner != userIdProvider()) return
+        val currentOwner = userIdProvider()?.takeIf(String::isNotBlank)
+        if (owner == null && currentOwner == null) {
+            guestSessionDevice = info.device
+            return
+        }
+        guestSessionDevice = null
+        if (owner == null || owner != currentOwner) return
         activeWearableStore.recordConnectedDevice(
             vendor = WearableVendor.HBAND,
             device = info.device,
@@ -89,12 +102,20 @@ class HBandRingRepository internal constructor(
     }
 
     override suspend fun autoConnect(): Boolean {
+        val owner = userIdProvider()?.takeIf(String::isNotBlank)
+        if (owner != null) {
+            guestSessionDevice = null
+        }
         if (gateway.transportConnected) return true
-        val binding = activeWearableStore.activeBinding.value
-        if (binding.vendor != WearableVendor.HBAND || binding.address.isNullOrBlank()) return false
-        // Never reconnect a device that was bound by another account.
-        if (!activeWearableStore.boundToCurrentUser()) return false
-        val device = RingDevice(binding.address, binding.deviceName, null)
+        val device = if (owner == null) {
+            guestSessionDevice ?: return false
+        } else {
+            val binding = activeWearableStore.activeBinding.value
+            if (binding.vendor != WearableVendor.HBAND || binding.address.isNullOrBlank()) return false
+            // Never reconnect a device that was bound by another account.
+            if (!activeWearableStore.boundToCurrentUser()) return false
+            RingDevice(binding.address, binding.deviceName, null)
+        }
         AUTO_CONNECT_RETRY_DELAYS_MILLIS.forEachIndexed { index, retryDelayMillis ->
             if (index > 0) delay(retryDelayMillis)
             val connected = runCatching {
@@ -106,7 +127,10 @@ class HBandRingRepository internal constructor(
         return false
     }
 
-    override suspend fun disconnect() = gateway.disconnect()
+    override suspend fun disconnect() {
+        guestSessionDevice = null
+        gateway.disconnect()
+    }
 
     override suspend fun syncAll(): RingSyncResult {
         if (!gateway.transportConnected && !autoConnect()) return emptyResult()
@@ -152,6 +176,9 @@ class HBandRingRepository internal constructor(
 
     private suspend fun collectForOwner(read: suspend () -> HBandPayload): RingSyncResult {
         val account = userIdProvider()?.takeIf(String::isNotBlank)
+        if (account != null) {
+            guestSessionDevice = null
+        }
         val address = connectedDevice.value?.address
         val payload = read()
         if (address.isNullOrBlank()) return emptyResult()
@@ -190,10 +217,15 @@ class HBandRingRepository internal constructor(
     private suspend fun incrementalDailyOptions(onProgress: (Int) -> Unit): HBandSyncOptions {
         val now = System.currentTimeMillis()
         val floor = now - MAX_INCREMENTAL_LOOKBACK_MILLIS
-        val ownerUserId = userIdProvider()?.takeIf(String::isNotBlank)
-            ?: return HBandSyncOptions(onProgress = onProgress)
-        val deviceKey = connectedDevice.value?.address ?: activeBindingAddress()
-            ?: return HBandSyncOptions(onProgress = onProgress)
+        val account = userIdProvider()?.takeIf(String::isNotBlank)
+        val deviceKey = connectedDevice.value?.address
+            ?: (if (account == null) guestSessionDevice?.address else activeBindingAddress())
+            ?: return HBandSyncOptions(
+                historyDays = if (account == null) GUEST_MAX_HISTORY_DAYS else null,
+                onProgress = onProgress,
+            )
+        val ownerUserId = account ?: guestWatchOwner(deviceKey)
+        val maxHistoryDays = if (account == null) GUEST_MAX_HISTORY_DAYS else MAX_INCREMENTAL_DAYS
         val latestActivity = dao.getActivitiesSinceForOwner(floor, ownerUserId)
             .firstOrNull {
                 it.deviceId.equals(deviceKey, ignoreCase = true) && it.source == HBAND_DATA_SOURCE
@@ -206,15 +238,17 @@ class HBandRingRepository internal constructor(
             ?.endedAt
         val lastCompleteDailyAt = listOfNotNull(latestActivity, latestSleep).minOrNull()
         if (latestActivity == null || latestSleep == null || lastCompleteDailyAt == null) {
-            return HBandSyncOptions(onProgress = onProgress)
+            return HBandSyncOptions(
+                historyDays = if (account == null) GUEST_MAX_HISTORY_DAYS else null,
+                onProgress = onProgress,
+            )
         }
         val elapsedDays = ceil((now - lastCompleteDailyAt).coerceAtLeast(0L) / DAY_MILLIS.toDouble())
             .toInt()
-        val historyDays = (elapsedDays + OVERLAP_DAYS).coerceIn(MIN_INCREMENTAL_DAYS, MAX_INCREMENTAL_DAYS)
-        val activityGapDays = ceil((now - latestActivity).coerceAtLeast(0L) / DAY_MILLIS.toDouble()).toInt()
+        val historyDays = (elapsedDays + OVERLAP_DAYS).coerceIn(MIN_INCREMENTAL_DAYS, maxHistoryDays)
         return HBandSyncOptions(
             historyDays = historyDays,
-            includeOriginHistory = activityGapDays > ORIGIN_REFRESH_GAP_DAYS,
+            includeOriginHistory = true,
             onProgress = onProgress,
         )
     }
@@ -238,13 +272,19 @@ class HBandRingRepository internal constructor(
         const val DAY_MILLIS = 86_400_000L
         const val MAX_INCREMENTAL_LOOKBACK_MILLIS = 30L * DAY_MILLIS
         const val MIN_INCREMENTAL_DAYS = 2
+        const val GUEST_MAX_HISTORY_DAYS = 7
         const val MAX_INCREMENTAL_DAYS = 30
         const val OVERLAP_DAYS = 1
-        const val ORIGIN_REFRESH_GAP_DAYS = 1
         val DAILY_SYNC_METRICS = setOf(
             RingMetricType.SLEEP,
             RingMetricType.STEPS,
             RingMetricType.ACTIVITY,
+            RingMetricType.HEART_RATE,
+            RingMetricType.BLOOD_OXYGEN,
+            RingMetricType.BLOOD_PRESSURE,
+            RingMetricType.TEMPERATURE,
+            RingMetricType.HRV,
+            RingMetricType.STRESS,
         )
         val MANUAL_METRICS = setOf(
             RingMetricType.HEART_RATE,

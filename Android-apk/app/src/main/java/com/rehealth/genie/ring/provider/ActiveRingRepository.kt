@@ -1,5 +1,6 @@
 package com.rehealth.genie.ring.provider
 
+import com.rehealth.genie.ring.RingBatteryInfo
 import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingDevice
 import com.rehealth.genie.ring.RingMetricType
@@ -54,6 +55,14 @@ class ActiveRingRepository(
             scope = appScope,
             started = SharingStarted.Eagerly,
             initialValue = provider().connectedDevice.value,
+        )
+
+    override val batteryInfo: StateFlow<RingBatteryInfo?> = store.activeBinding
+        .flatMapLatest { binding -> provider(binding.vendor).batteryInfo }
+        .stateIn(
+            scope = appScope,
+            started = SharingStarted.Eagerly,
+            initialValue = provider().batteryInfo.value,
         )
 
     override val liveEcg: StateFlow<RingEcgLiveState> = store.activeBinding

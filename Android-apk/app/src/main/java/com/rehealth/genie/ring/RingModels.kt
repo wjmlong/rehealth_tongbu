@@ -77,6 +77,11 @@ data class RingDevice(
     val rssi: Int?,
 )
 
+data class RingBatteryInfo(
+    val levelPercent: Int,
+    val isCharging: Boolean = false,
+)
+
 data class RingSyncResult(
     val collectedTypes: Set<RingMetricType>,
     val recordsWritten: Int,

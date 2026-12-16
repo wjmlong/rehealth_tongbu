@@ -1,5 +1,6 @@
 package com.rehealth.genie.ring.hband
 
+import com.rehealth.genie.ring.RingBatteryInfo
 import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingDevice
 import com.rehealth.genie.ring.RingMetricType
@@ -13,6 +14,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 internal data class HBandCapabilities(
@@ -328,9 +330,31 @@ internal data class HBandSyncOptions(
     val onProgress: (Int) -> Unit = {},
 )
 
+private val emptyHBandBatteryInfo: StateFlow<RingBatteryInfo?> = MutableStateFlow(null)
+
+internal fun mapHBandBatteryData(
+    isPercent: Boolean,
+    batteryPercent: Int,
+    batteryLevel: Int,
+    powerModel: Int,
+): RingBatteryInfo {
+    val percent = when {
+        isPercent && batteryPercent in 0..100 -> batteryPercent
+        batteryLevel in 1..4 -> batteryLevel * 25
+        batteryLevel == 0 && batteryPercent in 1..100 -> batteryPercent
+        else -> 0
+    }.coerceIn(0, 100)
+    return RingBatteryInfo(
+        levelPercent = percent,
+        isCharging = powerModel == 1,
+    )
+}
+
 internal interface HBandSdkGateway {
     val connectionState: StateFlow<RingConnectionState>
     val connectedDevice: StateFlow<RingDevice?>
+    val batteryInfo: StateFlow<RingBatteryInfo?>
+        get() = emptyHBandBatteryInfo
     val capabilities: StateFlow<HBandCapabilities>
     val liveEcg: StateFlow<RingEcgLiveState>
 

@@ -3,11 +3,13 @@ package com.rehealth.genie.ring.hband
 import android.content.Context
 import android.util.Log
 import com.inuker.bluetooth.library.Code
+import com.inuker.bluetooth.library.Constants
 import com.inuker.bluetooth.library.connect.response.BleWriteResponse
 import com.inuker.bluetooth.library.model.BleGattProfile
 import com.inuker.bluetooth.library.search.SearchResult
 import com.inuker.bluetooth.library.search.response.SearchResponse
 import com.rehealth.genie.BuildConfig
+import com.rehealth.genie.ring.RingBatteryInfo
 import com.rehealth.genie.ring.RingBleGuards
 import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingDevice
@@ -19,9 +21,11 @@ import com.rehealth.genie.ring.RingEcgMeasurementPhase
 import com.rehealth.genie.ring.BloodGlucoseCalibration
 import com.rehealth.genie.ring.MenstrualCycleConfig
 import com.veepoo.protocol.VPOperateManager
+import com.veepoo.protocol.listener.base.IABleConnectStatusListener
 import com.veepoo.protocol.listener.base.IBleWriteResponse
 import com.veepoo.protocol.listener.base.IConnectResponse
 import com.veepoo.protocol.listener.base.INotifyResponse
+import com.veepoo.protocol.listener.data.IBatteryDataListener
 import com.veepoo.protocol.listener.data.IDeviceFuctionDataListener
 import com.veepoo.protocol.listener.data.IBPDetectDataListener
 import com.veepoo.protocol.listener.data.IBloodComponentDetectListener
@@ -47,6 +51,7 @@ import com.veepoo.protocol.listener.data.ITemptureDataListener
 import com.veepoo.protocol.listener.data.ITemptureDetectDataListener
 import com.veepoo.protocol.listener.data.IWomenDataListener
 import com.veepoo.protocol.listener.IMiniCheckupOptListener
+import com.veepoo.protocol.model.datas.BatteryData
 import com.veepoo.protocol.model.datas.BloodComponent
 import com.veepoo.protocol.model.datas.BloodComponentManualData
 import com.veepoo.protocol.model.datas.BloodGlucoseManualData
@@ -114,6 +119,7 @@ import com.veepoo.protocol.model.enums.ESex
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -137,11 +143,16 @@ internal class RealHBandSdkGateway(
     private val scanned = ConcurrentHashMap<String, RingDevice>()
     private val mutableConnectionState = MutableStateFlow(RingConnectionState.DISCONNECTED)
     private val mutableConnectedDevice = MutableStateFlow<RingDevice?>(null)
+    private val mutableBatteryInfo = MutableStateFlow<RingBatteryInfo?>(null)
     private val mutableCapabilities = MutableStateFlow(HBandCapabilities())
     private val mutableLiveEcg = MutableStateFlow(RingEcgLiveState())
+    private val statusListenerLock = Any()
+    private var activeStatusListenerAddress: String? = null
+    private var activeStatusListener: TrackedConnectStatusListener? = null
 
     override val connectionState: StateFlow<RingConnectionState> = mutableConnectionState.asStateFlow()
     override val connectedDevice: StateFlow<RingDevice?> = mutableConnectedDevice.asStateFlow()
+    override val batteryInfo: StateFlow<RingBatteryInfo?> = mutableBatteryInfo.asStateFlow()
     override val capabilities: StateFlow<HBandCapabilities> = mutableCapabilities.asStateFlow()
     override val liveEcg: StateFlow<RingEcgLiveState> = mutableLiveEcg.asStateFlow()
     override val transportConnected: Boolean
@@ -195,6 +206,7 @@ internal class RealHBandSdkGateway(
     }
 
     private suspend fun connectSerial(device: RingDevice, profile: HBandUserProfile?): HBandConnectionInfo {
+        unregisterConnectStatusListener()
         stateMachine.startConnect()
         stateMachine.waitForNotify()
         publishState()
@@ -255,14 +267,27 @@ internal class RealHBandSdkGateway(
         }
         check(manager.isCurrentDeviceConnected) { "HBand device disconnected during initialization" }
 
+        val statusListener = withContext(Dispatchers.Main.immediate) {
+            registerConnectStatusListener(device.address)
+        }
+        check(!statusListener.disconnectedObserved.get() && manager.isCurrentDeviceConnected) {
+            "HBand device disconnected during initialization"
+        }
+
         mutableCapabilities.value = supported
         mutableConnectedDevice.value = device
         if (profile == null) stateMachine.guestReady() else stateMachine.ready()
+        refreshBatterySafely()
+        if (statusListener.disconnectedObserved.get() || !manager.isCurrentDeviceConnected) {
+            markDisconnected("ble_status_disconnected")
+            error("HBand device disconnected during initialization")
+        }
         publishState()
         return HBandConnectionInfo(device, pwd.deviceNumber?.let { "device:$it" }, pwd.firmwareVersion, supported)
     }
 
     override suspend fun disconnect() {
+        unregisterConnectStatusListener()
         try {
             queue.execute(COMMAND_TIMEOUT_MILLIS) {
                 withContext(Dispatchers.Main.immediate) { manager.disconnectWatch(writeResponse) }
@@ -270,6 +295,7 @@ internal class RealHBandSdkGateway(
         } catch (error: Exception) {
             if (error.isExternalCancellation()) {
                 mutableConnectedDevice.value = null
+                mutableBatteryInfo.value = null
                 mutableCapabilities.value = HBandCapabilities()
                 mutableLiveEcg.value = RingEcgLiveState()
                 stateMachine.disconnect()
@@ -278,6 +304,7 @@ internal class RealHBandSdkGateway(
             }
         }
         mutableConnectedDevice.value = null
+        mutableBatteryInfo.value = null
         mutableCapabilities.value = HBandCapabilities()
         mutableLiveEcg.value = RingEcgLiveState()
         stateMachine.disconnect()
@@ -345,6 +372,11 @@ internal class RealHBandSdkGateway(
                     accumulated += optionalHistory { readBodyCompositionHistory() }
                     finishStage()
                 }
+                if (!manager.isCurrentDeviceConnected) {
+                    markDisconnected("sync transport lost")
+                    return@execute accumulated
+                }
+                refreshBatterySafely()
                 if (!manager.isCurrentDeviceConnected) {
                     markDisconnected("sync transport lost")
                     return@execute accumulated
@@ -1781,7 +1813,9 @@ internal class RealHBandSdkGateway(
 
     private fun markDisconnected(reason: String) {
         debugLog { "connection lost: $reason" }
+        unregisterConnectStatusListener()
         mutableConnectedDevice.value = null
+        mutableBatteryInfo.value = null
         mutableCapabilities.value = HBandCapabilities()
         mutableLiveEcg.value = RingEcgLiveState()
         stateMachine.disconnect()
@@ -1789,6 +1823,77 @@ internal class RealHBandSdkGateway(
     }
 
     private fun publishState() { mutableConnectionState.value = stateMachine.ringState }
+
+    private fun registerConnectStatusListener(address: String): TrackedConnectStatusListener {
+        unregisterConnectStatusListener()
+        val listener = TrackedConnectStatusListener(address)
+        synchronized(statusListenerLock) {
+            activeStatusListenerAddress = address
+            activeStatusListener = listener
+        }
+        manager.registerConnectStatusListener(address, listener)
+        return listener
+    }
+
+    private fun unregisterConnectStatusListener() {
+        val (address, listener) = synchronized(statusListenerLock) {
+            val existingAddress = activeStatusListenerAddress
+            val existingListener = activeStatusListener
+            activeStatusListenerAddress = null
+            activeStatusListener = null
+            existingAddress to existingListener
+        }
+        if (!address.isNullOrBlank() && listener != null) {
+            runCatching { manager.unregisterConnectStatusListener(address, listener) }
+        }
+    }
+
+    private suspend fun refreshBatterySafely() {
+        if (!manager.isCurrentDeviceConnected) return
+        try {
+            val result = CompletableDeferred<BatteryData?>()
+            val writeCallback = IBleWriteResponse { code ->
+                if (code != Code.REQUEST_SUCCESS) result.complete(null)
+            }
+            val listener = IBatteryDataListener { data ->
+                result.complete(data)
+            }
+            withContext(Dispatchers.Main.immediate) {
+                manager.readBattery(writeCallback, listener)
+            }
+            val data = withTimeoutOrNull(UNIT_READ_TIMEOUT_MILLIS) { result.await() } ?: return
+            mutableBatteryInfo.value = mapHBandBatteryData(
+                isPercent = data.isPercent,
+                batteryPercent = data.batteryPercent,
+                batteryLevel = data.batteryLevel,
+                powerModel = data.powerModel,
+            )
+        } catch (error: Throwable) {
+            error.rethrowIfExternalCancellation()
+            debugLog { "battery read skipped type=${error::class.java.simpleName}" }
+        }
+    }
+
+    private inner class TrackedConnectStatusListener(
+        private val targetAddress: String,
+    ) : IABleConnectStatusListener() {
+        val disconnectedObserved = AtomicBoolean(false)
+
+        override fun onConnectStatusChanged(mac: String?, status: Int) {
+            val stillActive = synchronized(statusListenerLock) {
+                activeStatusListener === this &&
+                    activeStatusListenerAddress.equals(mac ?: targetAddress, ignoreCase = true)
+            }
+            if (!stillActive) return
+            if (status == Constants.STATUS_DISCONNECTED) {
+                disconnectedObserved.set(true)
+                val phase = stateMachine.phase.value
+                if (phase == HBandConnectionPhase.READY || phase == HBandConnectionPhase.SYNCING) {
+                    markDisconnected("ble_status_disconnected")
+                }
+            }
+        }
+    }
 
     private fun Throwable.rethrowIfExternalCancellation() {
         if (isExternalCancellation()) throw this
@@ -1798,12 +1903,14 @@ internal class RealHBandSdkGateway(
         this is CancellationException && this !is TimeoutCancellationException
 
     private suspend fun resetAfterFailure() {
+        unregisterConnectStatusListener()
         runCatching {
             withContext(NonCancellable + Dispatchers.Main.immediate) {
                 manager.disconnectWatch(writeResponse)
             }
         }
         mutableConnectedDevice.value = null
+        mutableBatteryInfo.value = null
         mutableCapabilities.value = HBandCapabilities()
         mutableLiveEcg.value = RingEcgLiveState()
         stateMachine.fail()

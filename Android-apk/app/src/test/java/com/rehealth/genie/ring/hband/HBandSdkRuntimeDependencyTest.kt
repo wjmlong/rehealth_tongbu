@@ -16,6 +16,17 @@ class HBandSdkRuntimeDependencyTest {
         assertNotNull(Class.forName("com.veepoo.protocol.model.datas.EcgDetectResult", false, classLoader))
         val hrvListener = Class.forName("com.veepoo.protocol.listener.data.IHrvDetectListener", false, classLoader)
         val metListener = Class.forName("com.veepoo.protocol.listener.data.IMetDetectListener", false, classLoader)
+        val batteryListener = Class.forName("com.veepoo.protocol.listener.data.IBatteryDataListener", false, classLoader)
+        val connectStatusListener = Class.forName(
+            "com.veepoo.protocol.listener.base.IABleConnectStatusListener",
+            false,
+            classLoader,
+        )
+        val bleWriteResponse = Class.forName(
+            "com.veepoo.protocol.listener.base.IBleWriteResponse",
+            false,
+            classLoader,
+        )
         val writeResponse = Class.forName(
             "com.inuker.bluetooth.library.connect.response.BleWriteResponse",
             false,
@@ -23,6 +34,9 @@ class HBandSdkRuntimeDependencyTest {
         )
         val manager = Class.forName("com.veepoo.protocol.VPOperateManager", false, classLoader)
         val capabilityStore = Class.forName("com.veepoo.protocol.shareprence.VpSpGetUtil", false, classLoader)
+        assertNotNull(manager.getMethod("registerConnectStatusListener", String::class.java, connectStatusListener))
+        assertNotNull(manager.getMethod("unregisterConnectStatusListener", String::class.java, connectStatusListener))
+        assertNotNull(manager.getMethod("readBattery", bleWriteResponse, batteryListener))
         assertNotNull(manager.getMethod("startDetectHrv", writeResponse, hrvListener))
         assertNotNull(manager.getMethod("stopDetectHrv", writeResponse, hrvListener))
         assertNotNull(manager.getMethod("startDetectMet", writeResponse, metListener))

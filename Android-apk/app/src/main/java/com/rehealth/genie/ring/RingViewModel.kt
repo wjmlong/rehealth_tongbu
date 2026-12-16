@@ -73,6 +73,8 @@ data class RingUiState(
     val supportedFeatures: Set<RingFeatureType> = emptySet(),
     val wearableProducts: List<WearableProductOption> = emptyList(),
     val activeProductCode: String? = null,
+    val batteryLevel: Int? = null,
+    val isBatteryCharging: Boolean = false,
     val hasBoundBluetoothDevice: Boolean = false,
     val backgroundCollectionEnabled: Boolean = false,
     val measurementIntervalMinutes: Int = RingBackgroundCollectionSettings.DEFAULT_MEASUREMENT_INTERVAL_MINUTES,
@@ -101,6 +103,8 @@ internal fun RingUiState.clearedForPatientSession(): RingUiState = copy(
     isPatientMvpLoading = false,
     isInterventionGenerating = false,
     interventionGenerationError = null,
+    batteryLevel = null,
+    isBatteryCharging = false,
     hasBoundBluetoothDevice = false,
     backgroundCollectionEnabled = false,
     measurements = emptyMap(),
@@ -167,13 +171,21 @@ class RingViewModel(
     private val allowWearableProductSwitch: Boolean = false,
     private val riskHistoryRepository: RiskHistoryRepository? = null,
     private val currentUserIdProvider: () -> String? = { null },
+    private val reconnectDelaysMillis: List<Long> = DEFAULT_AUTO_RECONNECT_DELAYS_MILLIS,
 ) : ViewModel() {
     private val mutableUiState = MutableStateFlow(
         RingUiState(acquisitionMode = repository.acquisitionMode, supportedMetrics = repository.supportedMetrics),
     )
     val uiState: StateFlow<RingUiState> = mutableUiState.asStateFlow()
     private var restoreConnectionJob: Job? = null
+    private var autoReconnectJob: Job? = null
+    private var syncJob: Job? = null
     private var patientRefreshJob: Job? = null
+    @Volatile
+    private var userInitiatedDisconnect: Boolean = false
+    @Volatile
+    private var hasActiveGuestBluetoothSession: Boolean = false
+    private var lastKnownConnectionState: RingConnectionState = repository.connectionState.value
     private val localDataOwner = MutableStateFlow(
         currentUserIdProvider()?.takeIf(String::isNotBlank),
     )
@@ -220,11 +232,32 @@ class RingViewModel(
         }
         viewModelScope.launch {
             repository.connectionState.collect { connectionState ->
+                val previousState = lastKnownConnectionState
+                lastKnownConnectionState = connectionState
                 mutableUiState.update { it.copy(connectionState = connectionState) }
+                val lostActiveConnection =
+                    previousState == RingConnectionState.CONNECTED ||
+                        previousState == RingConnectionState.SYNCING
+                if (connectionState == RingConnectionState.DISCONNECTED &&
+                    lostActiveConnection &&
+                    !userInitiatedDisconnect &&
+                    canAttemptBluetoothReconnect()
+                ) {
+                    startAutoReconnect()
+                }
             }
         }
         viewModelScope.launch {
             repository.connectedDevice.collect { device ->
+                if (device != null &&
+                    repository.acquisitionMode == RingAcquisitionMode.BLUETOOTH &&
+                    currentUserIdProvider().isNullOrBlank()
+                ) {
+                    hasActiveGuestBluetoothSession = true
+                    if (localDataOwner.value.isNullOrBlank()) {
+                        localDataOwner.value = guestWatchOwner(device.address)
+                    }
+                }
                 mutableUiState.update {
                     it.copy(
                         connectedDevice = device,
@@ -239,6 +272,18 @@ class RingViewModel(
                         } else {
                             (repository as? RingFeatureRepository)?.supportedFeatures.orEmpty()
                         },
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(repository.connectedDevice, repository.batteryInfo) { device, battery ->
+                if (device == null) null else battery
+            }.collect { battery ->
+                mutableUiState.update {
+                    it.copy(
+                        batteryLevel = battery?.levelPercent?.coerceIn(0, 100),
+                        isBatteryCharging = battery?.isCharging ?: false,
                     )
                 }
             }
@@ -481,28 +526,121 @@ class RingViewModel(
     }
 
     /**
-     * Restores only the previously persisted device connection after the app process is recreated.
-     * Providers must use their encrypted active binding and must not scan or collect data here.
+     * Clears manual-disconnect suppression when explicitly entering a new session
+     * (login / register / bindPhone / guest browsing) so a newly entered session
+     * can restore its own bound device on Main.
+     */
+    fun onSessionEntered() {
+        userInitiatedDisconnect = false
+        if (!currentUserIdProvider().isNullOrBlank()) {
+            hasActiveGuestBluetoothSession = false
+        }
+    }
+
+    /**
+     * Restores the active Bluetooth device connection when entering Main or returning
+     * to the foreground, unless the user explicitly disconnected. Signed-in accounts
+     * still strictly validate persisted binding ownership; guest mode reconnects only
+     * the in-memory session device.
      */
     fun restoreLastConnection() {
-        if (currentUserIdProvider().isNullOrBlank() || restoreConnectionJob?.isActive == true) return
-        val binding = wearableManager?.activeBinding?.value ?: return
-        if (binding.address.isNullOrBlank()) return
-        if (repository.connectionState.value == RingConnectionState.CONNECTED) return
+        if (userInitiatedDisconnect || restoreConnectionJob?.isActive == true) return
+        val currentState = repository.connectionState.value
+        if (currentState == RingConnectionState.CONNECTED ||
+            currentState == RingConnectionState.CONNECTING ||
+            currentState == RingConnectionState.SYNCING
+        ) {
+            return
+        }
+        val owner = currentUserIdProvider()?.takeIf(String::isNotBlank)
+        if (owner == null) {
+            if (repository.acquisitionMode != RingAcquisitionMode.BLUETOOTH ||
+                !hasActiveGuestBluetoothSession
+            ) {
+                return
+            }
+        } else {
+            val manager = wearableManager ?: return
+            val binding = manager.activeBinding.value
+            if (binding.address.isNullOrBlank() || !manager.boundToCurrentUser) return
+        }
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
         restoreConnectionJob = viewModelScope.launch {
-            mutableUiState.update { it.copy(message = "正在恢复上次设备连接") }
+            mutableUiState.update { it.copy(message = "正在恢复设备连接") }
             val connected = runCatching { repository.autoConnect() }
-                .onFailure { error -> Log.w(TAG, "last device reconnect failed", error) }
+                .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    Log.w(TAG, "last device reconnect failed", error)
+                }
                 .getOrDefault(false)
             mutableUiState.update {
                 it.copy(
                     connectionState = repository.connectionState.value,
                     message = if (connected) {
-                        "已恢复上次设备连接"
+                        "已恢复设备连接"
                     } else {
-                        "未能恢复上次设备连接，请检查设备电量和蓝牙"
+                        "未能恢复设备连接，请检查设备电量和蓝牙"
                     },
                 )
+            }
+        }
+    }
+
+    private fun canAttemptBluetoothReconnect(): Boolean {
+        if (repository.acquisitionMode != RingAcquisitionMode.BLUETOOTH) return false
+        val owner = currentUserIdProvider()?.takeIf(String::isNotBlank)
+        if (owner == null) {
+            return hasActiveGuestBluetoothSession
+        }
+        val manager = wearableManager ?: return true
+        val binding = manager.activeBinding.value
+        return binding.vendor != WearableVendor.VIOMI_CLOUD &&
+            !binding.address.isNullOrBlank() &&
+            manager.boundToCurrentUser
+    }
+
+    private fun startAutoReconnect() {
+        if (autoReconnectJob?.isActive == true) return
+        autoReconnectJob = viewModelScope.launch {
+            for (delayMillis in reconnectDelaysMillis) {
+                if (userInitiatedDisconnect || !canAttemptBluetoothReconnect()) return@launch
+                val stateBeforeDelay = repository.connectionState.value
+                if (stateBeforeDelay == RingConnectionState.CONNECTED ||
+                    stateBeforeDelay == RingConnectionState.SYNCING
+                ) {
+                    return@launch
+                }
+                if (delayMillis > 0L) delay(delayMillis)
+                if (userInitiatedDisconnect || !canAttemptBluetoothReconnect()) return@launch
+                val stateBeforeAttempt = repository.connectionState.value
+                if (stateBeforeAttempt == RingConnectionState.CONNECTED ||
+                    stateBeforeAttempt == RingConnectionState.SYNCING
+                ) {
+                    return@launch
+                }
+                val connected = runCatching { repository.autoConnect() }
+                    .onFailure { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "auto reconnect attempt failed", error)
+                    }
+                    .getOrDefault(false)
+                if (connected) {
+                    mutableUiState.update {
+                        it.copy(
+                            connectionState = repository.connectionState.value,
+                            message = "设备已自动重连",
+                        )
+                    }
+                    return@launch
+                }
+            }
+            if (!userInitiatedDisconnect &&
+                repository.connectionState.value != RingConnectionState.CONNECTED
+            ) {
+                mutableUiState.update {
+                    it.copy(message = "设备连接已断开，请确认蓝牙和设备电量后重试")
+                }
             }
         }
     }
@@ -563,14 +701,23 @@ class RingViewModel(
     }
 
     fun connect(device: RingDevice) {
+        userInitiatedDisconnect = false
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+        restoreConnectionJob?.cancel()
+        restoreConnectionJob = null
         viewModelScope.launch {
-            mutableUiState.update { it.copy(message = "正在连接 ${device.name ?: "智能戒指"}") }
+            mutableUiState.update { it.copy(message = "正在连接 ${device.name ?: "穿戴设备"}") }
             val owner = currentUserIdProvider()?.takeIf(String::isNotBlank)
             runCatching { repository.connect(device) }
                 .onSuccess {
                     val cloudMode = repository.acquisitionMode == RingAcquisitionMode.CLOUD
                     if (!cloudMode && owner == null && currentUserIdProvider().isNullOrBlank()) {
+                        hasActiveGuestBluetoothSession = true
                         localDataOwner.value = guestWatchOwner(device.address)
+                    } else if (owner != null) {
+                        hasActiveGuestBluetoothSession = false
+                        localDataOwner.value = owner
                     }
                     val binding = if (cloudMode || owner == null || owner != currentUserIdProvider()) {
                         null
@@ -583,17 +730,18 @@ class RingViewModel(
                             message = if (binding == null || binding.isSuccess) {
                                 when {
                                     cloudMode -> "云米设备已绑定，正在同步健康数据"
-                                    owner == null -> "游客模式已连接，数据仅保存在本机"
-                                    else -> "设备已连接"
+                                    owner == null -> "游客模式已连接，正在同步本机健康数据"
+                                    else -> "设备已连接，正在同步健康数据"
                                 }
                             } else {
                                 "设备已连接，云端绑定失败，可稍后重新连接重试"
                             },
                         )
                     }
-                    if (cloudMode) syncAll()
+                    syncAll()
                 }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
                     mutableUiState.update { it.copy(message = error.message ?: "连接失败") }
                 }
         }
@@ -618,13 +766,24 @@ class RingViewModel(
     }
 
     fun disconnect() {
+        userInitiatedDisconnect = true
+        hasActiveGuestBluetoothSession = false
         restoreConnectionJob?.cancel()
         restoreConnectionJob = null
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
         viewModelScope.launch {
             runCatching { repository.disconnect() }
                 .onSuccess {
                     mutableUiState.update {
-                        it.copy(isSyncing = false, measuringMetric = null, syncProgress = 0, message = "设备已断开")
+                        it.copy(
+                            isSyncing = false,
+                            measuringMetric = null,
+                            syncProgress = 0,
+                            batteryLevel = null,
+                            isBatteryCharging = false,
+                            message = "设备已断开",
+                        )
                     }
                 }
                 .onFailure { error ->
@@ -641,28 +800,35 @@ class RingViewModel(
     }
 
     fun syncAll() {
-        viewModelScope.launch {
+        if (syncJob?.isActive == true) return
+        syncJob = viewModelScope.launch {
             val cloudMode = repository.acquisitionMode == RingAcquisitionMode.CLOUD
             val connected = if (cloudMode) {
                 repository.connectionState.value == RingConnectionState.CONNECTED
             } else {
-                runCatching { repository.autoConnect() }.getOrDefault(false)
+                repository.connectionState.value == RingConnectionState.CONNECTED ||
+                    runCatching { repository.autoConnect() }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(false)
             }
             if (!connected) {
                 mutableUiState.update {
                     it.copy(
                         isSyncing = false,
                         syncProgress = 0,
-                        message = if (cloudMode) "请先绑定云米设备" else "请先连接设备，再同步睡眠、步数与活动",
+                        message = if (cloudMode) "请先绑定云米设备" else "请先连接穿戴设备，再同步日常健康数据",
                     )
                 }
                 return@launch
+            }
+            if (!cloudMode) {
+                userInitiatedDisconnect = false
             }
             mutableUiState.update {
                 it.copy(
                     isSyncing = true,
                     syncProgress = 5,
-                    message = if (cloudMode) "正在同步云米心率、血氧和血压" else "正在同步睡眠、步数与活动",
+                    message = if (cloudMode) "正在同步云米心率、血氧和血压" else "正在同步日常健康数据",
                 )
             }
             val targetProgress = MutableStateFlow(5)
@@ -715,6 +881,7 @@ class RingViewModel(
                 }
                 .onFailure { error ->
                     progressJob.cancel()
+                    if (error is CancellationException) throw error
                     mutableUiState.update {
                         it.copy(
                             isSyncing = false,
@@ -802,8 +969,16 @@ class RingViewModel(
     }
 
     fun clearPatientSession() {
+        restoreConnectionJob?.cancel()
+        restoreConnectionJob = null
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+        syncJob?.cancel()
+        syncJob = null
         patientRefreshJob?.cancel()
         patientRefreshJob = null
+        userInitiatedDisconnect = true
+        hasActiveGuestBluetoothSession = false
         localDataOwner.value = null
         pushProfileToRepository(repository, null)
         mutableUiState.update(RingUiState::clearedForPatientSession)
@@ -1101,10 +1276,17 @@ private data class CloudUploadUiStatus(
 private const val TAG = "RingViewModel"
 private const val SYNC_PROGRESS_TICK_MILLIS = 180L
 private const val ECG_HISTORY_LIMIT = 10
-private val DAILY_SYNC_METRICS = setOf(
+private val DEFAULT_AUTO_RECONNECT_DELAYS_MILLIS = listOf(2_000L, 5_000L, 12_000L)
+internal val DAILY_SYNC_METRICS = setOf(
     RingMetricType.SLEEP,
     RingMetricType.STEPS,
     RingMetricType.ACTIVITY,
+    RingMetricType.HEART_RATE,
+    RingMetricType.BLOOD_OXYGEN,
+    RingMetricType.BLOOD_PRESSURE,
+    RingMetricType.TEMPERATURE,
+    RingMetricType.HRV,
+    RingMetricType.STRESS,
 )
 private val CLOUD_SYNC_METRICS = setOf(
     RingMetricType.HEART_RATE,

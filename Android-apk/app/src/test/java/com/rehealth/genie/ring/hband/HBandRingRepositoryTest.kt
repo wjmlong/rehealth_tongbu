@@ -2,6 +2,7 @@ package com.rehealth.genie.ring.hband
 
 import com.rehealth.genie.features.BaselineHealthProfile
 import com.rehealth.genie.ring.data.guestWatchOwner
+import com.rehealth.genie.ring.RingBatteryInfo
 import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingDevice
 import com.rehealth.genie.ring.RingMetricType
@@ -352,7 +353,67 @@ class HBandRingRepositoryTest {
     }
 
     @Test
-    fun recentDailyDataUsesTwoDayOverlapAndSkipsLongOriginHistory() = runTest {
+    fun guestSessionReconnectsInMemoryUntilExplicitDisconnectOrLogin() = runTest {
+        var currentUser: String? = null
+        val gateway = FakeHBandGateway(HBandCapabilities(ecg = true))
+        val store = HBandBindingStore()
+        val repository = repository(FakeHBandDao(), store, gateway) { currentUser }
+
+        repository.connect(DEVICE)
+        assertEquals(null, store.activeBinding.value.address)
+
+        gateway.simulateAsyncDisconnect()
+        assertEquals(RingConnectionState.DISCONNECTED, repository.connectionState.value)
+
+        assertTrue(repository.autoConnect())
+        assertEquals(RingConnectionState.CONNECTED, repository.connectionState.value)
+        assertEquals(DEVICE, repository.connectedDevice.value)
+        assertEquals(null, store.activeBinding.value.address)
+
+        gateway.simulateAsyncDisconnect()
+        currentUser = "signed-in-user"
+        assertTrue(!repository.autoConnect())
+
+        currentUser = null
+        repository.connect(DEVICE)
+        repository.disconnect()
+        assertTrue(!repository.autoConnect())
+    }
+
+    @Test
+    fun batteryInfoFlowsFromGatewayAndClearsOnDisconnect() = runTest {
+        val gateway = FakeHBandGateway(HBandCapabilities(ecg = true)).apply {
+            batteryOnConnect = RingBatteryInfo(levelPercent = 82, isCharging = true)
+        }
+        val repository = repository(FakeHBandDao(), HBandBindingStore(), gateway).apply {
+            wearableUserProfile = BaselineHealthProfile(35, "female", 165.0, 55.0)
+        }
+
+        repository.connect(DEVICE)
+        assertEquals(RingBatteryInfo(82, isCharging = true), repository.batteryInfo.value)
+
+        gateway.simulateAsyncDisconnect()
+        assertEquals(null, repository.batteryInfo.value)
+    }
+
+    @Test
+    fun mapHBandBatteryDataUsesPercentOrLevelFallbackAndChargingFlag() {
+        assertEquals(
+            RingBatteryInfo(85, isCharging = false),
+            mapHBandBatteryData(isPercent = true, batteryPercent = 85, batteryLevel = 3, powerModel = 0),
+        )
+        assertEquals(
+            RingBatteryInfo(75, isCharging = true),
+            mapHBandBatteryData(isPercent = false, batteryPercent = 0, batteryLevel = 3, powerModel = 1),
+        )
+        assertEquals(
+            RingBatteryInfo(100, isCharging = false),
+            mapHBandBatteryData(isPercent = false, batteryPercent = 0, batteryLevel = 4, powerModel = 0),
+        )
+    }
+
+    @Test
+    fun recentDailyDataUsesTwoDayOverlapAndKeepsOriginHistory() = runTest {
         val now = System.currentTimeMillis()
         val dao = FakeHBandDao().apply {
             activities += RingActivityEntity(
@@ -389,10 +450,22 @@ class HBandRingRepositoryTest {
         }
         repository.connect(DEVICE)
 
-        repository.sync(setOf(RingMetricType.SLEEP, RingMetricType.STEPS, RingMetricType.ACTIVITY))
+        repository.sync(
+            setOf(
+                RingMetricType.SLEEP,
+                RingMetricType.STEPS,
+                RingMetricType.ACTIVITY,
+                RingMetricType.HEART_RATE,
+                RingMetricType.BLOOD_OXYGEN,
+                RingMetricType.BLOOD_PRESSURE,
+                RingMetricType.TEMPERATURE,
+                RingMetricType.HRV,
+                RingMetricType.STRESS,
+            ),
+        )
 
         assertEquals(2, gateway.lastSyncOptions?.historyDays)
-        assertEquals(false, gateway.lastSyncOptions?.includeOriginHistory)
+        assertEquals(true, gateway.lastSyncOptions?.includeOriginHistory)
     }
 
     @Test
@@ -499,8 +572,10 @@ private class FakeHBandGateway(
 ) : HBandSdkGateway {
     private val state = MutableStateFlow(RingConnectionState.DISCONNECTED)
     private val device = MutableStateFlow<RingDevice?>(null)
+    private val battery = MutableStateFlow<RingBatteryInfo?>(null)
     private val capabilityState = MutableStateFlow(capabilitiesValue)
     private val liveEcgState = MutableStateFlow(RingEcgLiveState())
+    var batteryOnConnect: RingBatteryInfo? = null
     var lastProfile: HBandUserProfile? = null
     var connectCalls = 0
     var connectFailuresRemaining = 0
@@ -514,6 +589,7 @@ private class FakeHBandGateway(
     var menstrualSettingCalls = 0
     override val connectionState: StateFlow<RingConnectionState> = state
     override val connectedDevice: StateFlow<RingDevice?> = device
+    override val batteryInfo: StateFlow<RingBatteryInfo?> = battery
     override val capabilities: StateFlow<HBandCapabilities> = capabilityState
     override val liveEcg: StateFlow<RingEcgLiveState> = liveEcgState
     override suspend fun scan() = emptyList<RingDevice>()
@@ -527,10 +603,20 @@ private class FakeHBandGateway(
         }
         lastConnectedAddress = device.address
         this.device.value = device
+        battery.value = batteryOnConnect
         state.value = RingConnectionState.CONNECTED
         return HBandConnectionInfo(device, "device:1", "1.0", capabilityState.value)
     }
-    override suspend fun disconnect() { device.value = null; state.value = RingConnectionState.DISCONNECTED }
+    override suspend fun disconnect() {
+        device.value = null
+        battery.value = null
+        state.value = RingConnectionState.DISCONNECTED
+    }
+    fun simulateAsyncDisconnect() {
+        device.value = null
+        battery.value = null
+        state.value = RingConnectionState.DISCONNECTED
+    }
     var lastSyncOptions: HBandSyncOptions? = null
     override suspend fun sync(metrics: Set<RingMetricType>, options: HBandSyncOptions): HBandPayload {
         syncCalls++

@@ -1,6 +1,7 @@
 package com.rehealth.genie.ring.provider
 
 import com.rehealth.genie.features.BaselineHealthProfile
+import com.rehealth.genie.ring.RingBatteryInfo
 import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingDevice
 import com.rehealth.genie.ring.RingMetricType
@@ -189,6 +190,32 @@ class ActiveRingRepositoryTest {
         assertEquals(updated, hband.wearableUserProfile)
     }
 
+    @Test
+    fun batteryInfoFollowsActiveVendorAndUpdatesState() = runTest {
+        val mrdProfile = profile(DEFAULT_MRD_PRODUCT_CODE, WearableVendor.MRD)
+        val hbandProfile = profile(HBAND_PRODUCT_CODE, WearableVendor.HBAND)
+        val store = FakeBindingStore(mrdProfile)
+        val mrd = FakeRingRepository("MRD")
+        val hband = FakeRingRepository("HBAND").apply {
+            setBattery(RingBatteryInfo(91, isCharging = false))
+        }
+        val registry = RingProviderRegistry(
+            mapOf(WearableVendor.MRD to { mrd }, WearableVendor.HBAND to { hband }),
+        )
+        val routed = ActiveRingRepository(backgroundScope, store, registry)
+
+        testScheduler.runCurrent()
+        assertEquals(null, routed.batteryInfo.value)
+
+        routed.switchProduct(hbandProfile)
+        testScheduler.runCurrent()
+        assertEquals(RingBatteryInfo(91, isCharging = false), routed.batteryInfo.value)
+
+        hband.setBattery(RingBatteryInfo(95, isCharging = true))
+        testScheduler.runCurrent()
+        assertEquals(RingBatteryInfo(95, isCharging = true), routed.batteryInfo.value)
+    }
+
     private fun profile(productCode: String, vendor: WearableVendor) = WearableProductProfile(
         productCode = productCode,
         vendor = vendor,
@@ -280,12 +307,18 @@ private fun WearableProductProfile.toBinding(changedAt: Long = 0L) = ActiveWeara
 private class FakeRingRepository(private val label: String) : RingRepository, WearableUserProfileSink {
     private val mutableConnectionState = MutableStateFlow(RingConnectionState.DISCONNECTED)
     private val mutableConnectedDevice = MutableStateFlow<RingDevice?>(null)
+    private val mutableBatteryInfo = MutableStateFlow<RingBatteryInfo?>(null)
     var disconnectCalls = 0
     override var wearableUserProfile: BaselineHealthProfile? = null
 
     override val connectionState: StateFlow<RingConnectionState> = mutableConnectionState
     override val connectedDevice: StateFlow<RingDevice?> = mutableConnectedDevice
+    override val batteryInfo: StateFlow<RingBatteryInfo?> = mutableBatteryInfo
     override val supportedMetrics: Set<RingMetricType> = setOf(RingMetricType.HEART_RATE)
+
+    fun setBattery(info: RingBatteryInfo?) {
+        mutableBatteryInfo.value = info
+    }
 
     override suspend fun scan(): List<RingDevice> = listOf(RingDevice(label, label, null))
     override suspend fun connect(device: RingDevice) {

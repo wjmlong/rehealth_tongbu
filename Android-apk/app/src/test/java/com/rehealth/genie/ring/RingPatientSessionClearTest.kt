@@ -42,6 +42,8 @@ class RingPatientSessionClearTest {
             signals = mapOf(RingMetricType.ECG to signal),
             ecgHistory = listOf(signal),
             liveEcg = RingEcgLiveState(samplesMv = floatArrayOf(0.1f)),
+            batteryLevel = 84,
+            isBatteryCharging = true,
             hasBoundBluetoothDevice = true,
             backgroundCollectionEnabled = true,
         )
@@ -59,6 +61,8 @@ class RingPatientSessionClearTest {
         assertNull(cleared.cloudRiskScore)
         assertNull(cleared.lastSyncAt)
         assertEquals(false, cleared.isSyncing)
+        assertNull(cleared.batteryLevel)
+        assertEquals(false, cleared.isBatteryCharging)
         assertEquals(false, cleared.hasBoundBluetoothDevice)
         assertEquals(false, cleared.backgroundCollectionEnabled)
     }

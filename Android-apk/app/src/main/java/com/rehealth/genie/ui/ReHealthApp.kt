@@ -30,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,6 +47,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rehealth.genie.BuildConfig
 import com.rehealth.genie.ReHealthApplication
@@ -144,6 +148,20 @@ fun ReHealthApp() {
             ringViewModel.stopAutoCollection()
         }
     }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, stage) {
+        if (stage != AppStage.Main) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_START) {
+                    ringViewModel.restoreLastConnection()
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+    }
     AnimatedContent(
         targetState = stage,
         transitionSpec = { fadeIn(tween(320)) togetherWith fadeOut(tween(220)) },
@@ -153,6 +171,7 @@ fun ReHealthApp() {
             AppStage.Splash -> SplashScreen { stage = AppStage.Login }
             AppStage.Login -> LoginScreen(
                 onLoginSuccess = {
+                    ringViewModel.onSessionEntered()
                     stage = stageAfterAuthentication(
                         application.onboardingStore.requiresOnboarding(
                             application.sessionStore.userId,
@@ -161,6 +180,7 @@ fun ReHealthApp() {
                     )
                 },
                 onGuestBrowse = {
+                    ringViewModel.onSessionEntered()
                     GuestCleanupWorker.schedule(application)
                     application.syncRepository.resetQueueState()
                     stage = AppStage.Main
@@ -171,11 +191,13 @@ fun ReHealthApp() {
             AppStage.Register -> RegisterScreen(
                 onBackToLogin = { stage = AppStage.Login },
                 onRegistered = {
+                    ringViewModel.onSessionEntered()
                     stage = AppStage.InterviewSession
                 },
             )
             AppStage.BindPhone -> BindPhoneScreen(
                 onBound = {
+                    ringViewModel.onSessionEntered()
                     stage = stageAfterAuthentication(
                         application.onboardingStore.requiresOnboarding(
                             application.sessionStore.userId,

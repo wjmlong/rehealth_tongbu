@@ -1,12 +1,17 @@
 package com.rehealth.genie.ring
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+
+private val emptyBatteryInfo: StateFlow<RingBatteryInfo?> = MutableStateFlow(null)
 
 interface RingRepository {
     val acquisitionMode: RingAcquisitionMode
         get() = RingAcquisitionMode.BLUETOOTH
     val connectionState: StateFlow<RingConnectionState>
     val connectedDevice: StateFlow<RingDevice?>
+    val batteryInfo: StateFlow<RingBatteryInfo?>
+        get() = emptyBatteryInfo
     val supportedMetrics: Set<RingMetricType>
     val manuallyMeasurableMetrics: Set<RingMetricType>
         get() = supportedMetrics

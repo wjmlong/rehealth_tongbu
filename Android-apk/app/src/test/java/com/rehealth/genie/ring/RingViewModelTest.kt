@@ -1,0 +1,492 @@
+package com.rehealth.genie.ring
+
+import com.rehealth.genie.ring.data.RingActivityEntity
+import com.rehealth.genie.ring.data.RingDataDao
+import com.rehealth.genie.ring.data.RingMeasurementEntity
+import com.rehealth.genie.ring.data.RingSignalChunkEntity
+import com.rehealth.genie.ring.data.RingSleepSessionEntity
+import com.rehealth.genie.ring.provider.ActiveRingRepository
+import com.rehealth.genie.ring.provider.ActiveWearableBinding
+import com.rehealth.genie.ring.provider.ActiveWearableBindingStore
+import com.rehealth.genie.ring.provider.ActiveWearableManager
+import com.rehealth.genie.ring.provider.HBAND_PRODUCT_CODE
+import com.rehealth.genie.ring.provider.RingProviderRegistry
+import com.rehealth.genie.ring.provider.WearableProductProfile
+import com.rehealth.genie.ring.provider.WearableVendor
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RingViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `bluetooth connect updates battery triggers full daily sync and avoids ring wording`() = runTest(dispatcher) {
+        val repo = FakeViewModelRingRepository().apply {
+            batteryOnConnect = RingBatteryInfo(levelPercent = 88, isCharging = true)
+            syncRecordsWritten = 4
+        }
+        val connectGate = CompletableDeferred<Unit>()
+        repo.connectGate = connectGate
+        val vm = RingViewModel(
+            repository = repo,
+            dao = FakeViewModelRingDao(),
+            currentUserIdProvider = { "user-1" },
+            reconnectDelaysMillis = emptyList(),
+        )
+
+        vm.connect(RingDevice("AA:BB:CC:DD:EE:FF", null, -48))
+        runCurrent()
+        assertEquals("正在连接 穿戴设备", vm.uiState.value.message)
+        assertFalse(vm.uiState.value.message.orEmpty().contains("智能戒指"))
+
+        connectGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(RingConnectionState.CONNECTED, vm.uiState.value.connectionState)
+        assertEquals(88, vm.uiState.value.batteryLevel)
+        assertTrue(vm.uiState.value.isBatteryCharging)
+        assertEquals(1, repo.syncCalls)
+        assertEquals(
+            setOf(
+                RingMetricType.SLEEP,
+                RingMetricType.STEPS,
+                RingMetricType.ACTIVITY,
+                RingMetricType.HEART_RATE,
+                RingMetricType.BLOOD_OXYGEN,
+                RingMetricType.BLOOD_PRESSURE,
+                RingMetricType.TEMPERATURE,
+                RingMetricType.HRV,
+                RingMetricType.STRESS,
+            ),
+            repo.lastSyncMetrics,
+        )
+        assertNotNull(vm.uiState.value.lastSyncAt)
+    }
+
+    @Test
+    fun `unexpected disconnect triggers backoff reconnect and succeeds on retry`() = runTest(dispatcher) {
+        val repo = FakeViewModelRingRepository().apply {
+            batteryOnConnect = RingBatteryInfo(levelPercent = 76, isCharging = false)
+            autoConnectResults.addAll(listOf(false, false, true))
+        }
+        val vm = RingViewModel(
+            repository = repo,
+            dao = FakeViewModelRingDao(),
+            currentUserIdProvider = { "user-1" },
+            reconnectDelaysMillis = listOf(100L, 200L, 300L),
+        )
+
+        vm.connect(TEST_DEVICE)
+        advanceUntilIdle()
+        assertEquals(RingConnectionState.CONNECTED, vm.uiState.value.connectionState)
+
+        repo.simulateUnexpectedDisconnect()
+        runCurrent()
+        assertEquals(RingConnectionState.DISCONNECTED, vm.uiState.value.connectionState)
+        assertNull(vm.uiState.value.batteryLevel)
+        assertEquals(0, repo.autoConnectCalls)
+
+        advanceTimeBy(99L)
+        runCurrent()
+        assertEquals(0, repo.autoConnectCalls)
+
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(1, repo.autoConnectCalls)
+
+        advanceTimeBy(200L)
+        runCurrent()
+        assertEquals(2, repo.autoConnectCalls)
+
+        advanceTimeBy(300L)
+        runCurrent()
+        assertEquals(3, repo.autoConnectCalls)
+        assertEquals(RingConnectionState.CONNECTED, vm.uiState.value.connectionState)
+        assertEquals(76, vm.uiState.value.batteryLevel)
+    }
+
+    @Test
+    fun `unexpected disconnect stops after max configured attempts`() = runTest(dispatcher) {
+        val repo = FakeViewModelRingRepository().apply {
+            autoConnectResults.addAll(listOf(false, false, false, true))
+        }
+        val vm = RingViewModel(
+            repository = repo,
+            dao = FakeViewModelRingDao(),
+            currentUserIdProvider = { "user-1" },
+            reconnectDelaysMillis = listOf(50L, 100L, 150L),
+        )
+
+        vm.connect(TEST_DEVICE)
+        advanceUntilIdle()
+
+        repo.simulateUnexpectedDisconnect()
+        advanceUntilIdle()
+
+        assertEquals(3, repo.autoConnectCalls)
+        assertEquals(RingConnectionState.DISCONNECTED, vm.uiState.value.connectionState)
+    }
+
+    @Test
+    fun `user disconnect suppresses auto reconnect and foreground restore until next connect`() = runTest(dispatcher) {
+        val repo = FakeViewModelRingRepository()
+        val storeScope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            val manager = createWearableManager(storeScope, repo, address = TEST_DEVICE.address, boundToUser = true)
+            val vm = RingViewModel(
+                repository = repo,
+                dao = FakeViewModelRingDao(),
+                wearableManager = manager,
+                currentUserIdProvider = { "user-1" },
+                reconnectDelaysMillis = listOf(100L, 200L),
+            )
+
+            vm.connect(TEST_DEVICE)
+            advanceUntilIdle()
+
+            vm.disconnect()
+            advanceUntilIdle()
+            assertEquals(0, repo.autoConnectCalls)
+
+            vm.restoreLastConnection()
+            advanceUntilIdle()
+            assertEquals(0, repo.autoConnectCalls)
+
+            vm.connect(TEST_DEVICE)
+            advanceUntilIdle()
+            repo.autoConnectResults.add(true)
+            repo.simulateUnexpectedDisconnect()
+            advanceUntilIdle()
+            assertEquals(1, repo.autoConnectCalls)
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    @Test
+    fun `clearPatientSession cancels pending reconnect and suppresses restore`() = runTest(dispatcher) {
+        val repo = FakeViewModelRingRepository().apply {
+            batteryOnConnect = RingBatteryInfo(levelPercent = 65, isCharging = false)
+            autoConnectResults.add(true)
+        }
+        val vm = RingViewModel(
+            repository = repo,
+            dao = FakeViewModelRingDao(),
+            currentUserIdProvider = { "user-1" },
+            reconnectDelaysMillis = listOf(500L, 1_000L),
+        )
+
+        vm.connect(TEST_DEVICE)
+        advanceUntilIdle()
+
+        repo.simulateUnexpectedDisconnect()
+        advanceTimeBy(100L)
+        runCurrent()
+        assertEquals(0, repo.autoConnectCalls)
+
+        vm.clearPatientSession()
+        advanceUntilIdle()
+        assertEquals(0, repo.autoConnectCalls)
+        assertNull(vm.uiState.value.batteryLevel)
+
+        vm.restoreLastConnection()
+        advanceUntilIdle()
+        assertEquals(0, repo.autoConnectCalls)
+    }
+
+    @Test
+    fun `guest restoreLastConnection reconnects only when active guest session exists and not manually disconnected`() =
+        runTest(dispatcher) {
+            val repo = FakeViewModelRingRepository().apply {
+                autoConnectResults.add(true)
+            }
+            val vm = RingViewModel(
+                repository = repo,
+                dao = FakeViewModelRingDao(),
+                currentUserIdProvider = { null },
+                reconnectDelaysMillis = emptyList(),
+            )
+
+            vm.restoreLastConnection()
+            advanceUntilIdle()
+            assertEquals(0, repo.autoConnectCalls)
+
+            vm.connect(TEST_DEVICE)
+            advanceUntilIdle()
+
+            repo.simulateUnexpectedDisconnect()
+            advanceUntilIdle()
+            assertEquals(0, repo.autoConnectCalls)
+
+            vm.restoreLastConnection()
+            advanceUntilIdle()
+            assertEquals(1, repo.autoConnectCalls)
+            assertEquals(RingConnectionState.CONNECTED, vm.uiState.value.connectionState)
+
+            vm.disconnect()
+            advanceUntilIdle()
+            vm.restoreLastConnection()
+            advanceUntilIdle()
+            assertEquals(1, repo.autoConnectCalls)
+        }
+
+    @Test
+    fun `signedIn restoreLastConnection enforces binding ownership and allows fresh login after logout`() =
+        runTest(dispatcher) {
+            val repo = FakeViewModelRingRepository().apply {
+                autoConnectResults.addAll(listOf(true, true))
+            }
+            val storeScope = CoroutineScope(SupervisorJob() + dispatcher)
+            try {
+                val store = FakeBindingStore(TEST_DEVICE.address, isBoundToUser = false)
+                val manager = createWearableManager(storeScope, repo, store)
+                val vm = RingViewModel(
+                    repository = repo,
+                    dao = FakeViewModelRingDao(),
+                    wearableManager = manager,
+                    currentUserIdProvider = { "user-1" },
+                    reconnectDelaysMillis = emptyList(),
+                )
+
+                vm.restoreLastConnection()
+                advanceUntilIdle()
+                assertEquals(0, repo.autoConnectCalls)
+
+                store.isBoundToUser = true
+                vm.restoreLastConnection()
+                advanceUntilIdle()
+                assertEquals(1, repo.autoConnectCalls)
+
+                vm.disconnect()
+                vm.clearPatientSession()
+                advanceUntilIdle()
+
+                vm.onSessionEntered()
+                vm.restoreLastConnection()
+                advanceUntilIdle()
+                assertEquals(2, repo.autoConnectCalls)
+            } finally {
+                storeScope.cancel()
+            }
+        }
+
+    private fun createWearableManager(
+        scope: CoroutineScope,
+        repository: RingRepository,
+        address: String?,
+        boundToUser: Boolean,
+    ): ActiveWearableManager = createWearableManager(
+        scope,
+        repository,
+        FakeBindingStore(address, isBoundToUser = boundToUser),
+    )
+
+    private fun createWearableManager(
+        scope: CoroutineScope,
+        repository: RingRepository,
+        store: FakeBindingStore,
+    ): ActiveWearableManager {
+        val profile = WearableProductProfile(
+            productCode = HBAND_PRODUCT_CODE,
+            vendor = WearableVendor.HBAND,
+            displayName = "HBand",
+            modelNameHints = emptySet(),
+            expectedMetrics = setOf(RingMetricType.HEART_RATE, RingMetricType.SLEEP, RingMetricType.STEPS),
+        )
+        val registry = RingProviderRegistry(mapOf(WearableVendor.HBAND to { repository }))
+        val activeRepo = ActiveRingRepository(scope, store, registry)
+        return ActiveWearableManager(store, listOf(profile), registry, activeRepo)
+    }
+
+    private companion object {
+        val TEST_DEVICE = RingDevice("AA:BB:CC:DD:EE:FF", "MT116", -50)
+    }
+}
+
+private class FakeViewModelRingRepository : RingRepository {
+    private val mutableConnectionState = MutableStateFlow(RingConnectionState.DISCONNECTED)
+    private val mutableConnectedDevice = MutableStateFlow<RingDevice?>(null)
+    private val mutableBatteryInfo = MutableStateFlow<RingBatteryInfo?>(null)
+
+    var connectGate: CompletableDeferred<Unit>? = null
+    var batteryOnConnect: RingBatteryInfo? = null
+    var syncRecordsWritten = 0
+    var syncCalls = 0
+    var lastSyncMetrics: Set<RingMetricType> = emptySet()
+    var autoConnectCalls = 0
+    val autoConnectResults = ArrayDeque<Boolean>()
+    private var lastDevice: RingDevice = RingDevice("AA:BB:CC:DD:EE:FF", "MT116", -50)
+
+    override val connectionState: StateFlow<RingConnectionState> = mutableConnectionState
+    override val connectedDevice: StateFlow<RingDevice?> = mutableConnectedDevice
+    override val batteryInfo: StateFlow<RingBatteryInfo?> = mutableBatteryInfo
+    override val supportedMetrics: Set<RingMetricType> = setOf(
+        RingMetricType.SLEEP,
+        RingMetricType.STEPS,
+        RingMetricType.ACTIVITY,
+        RingMetricType.HEART_RATE,
+        RingMetricType.BLOOD_OXYGEN,
+        RingMetricType.BLOOD_PRESSURE,
+        RingMetricType.TEMPERATURE,
+        RingMetricType.HRV,
+        RingMetricType.STRESS,
+    )
+
+    override suspend fun scan(): List<RingDevice> = listOf(lastDevice)
+
+    override suspend fun connect(device: RingDevice) {
+        mutableConnectionState.value = RingConnectionState.CONNECTING
+        connectGate?.await()
+        lastDevice = device
+        mutableConnectedDevice.value = device
+        mutableBatteryInfo.value = batteryOnConnect
+        mutableConnectionState.value = RingConnectionState.CONNECTED
+    }
+
+    override suspend fun autoConnect(): Boolean {
+        autoConnectCalls += 1
+        val next = autoConnectResults.removeFirstOrNull() ?: false
+        if (next) {
+            mutableConnectedDevice.value = lastDevice
+            mutableBatteryInfo.value = batteryOnConnect
+            mutableConnectionState.value = RingConnectionState.CONNECTED
+        }
+        return next
+    }
+
+    override suspend fun disconnect() {
+        mutableConnectedDevice.value = null
+        mutableBatteryInfo.value = null
+        mutableConnectionState.value = RingConnectionState.DISCONNECTED
+    }
+
+    fun simulateUnexpectedDisconnect() {
+        mutableConnectedDevice.value = null
+        mutableBatteryInfo.value = null
+        mutableConnectionState.value = RingConnectionState.DISCONNECTED
+    }
+
+    override suspend fun syncAll(): RingSyncResult = sync(supportedMetrics)
+
+    override suspend fun sync(
+        metrics: Set<RingMetricType>,
+        onProgress: (Int) -> Unit,
+    ): RingSyncResult {
+        syncCalls += 1
+        lastSyncMetrics = metrics
+        onProgress(100)
+        return RingSyncResult(
+            collectedTypes = metrics,
+            recordsWritten = syncRecordsWritten,
+            completedAt = 1_700_000_000_000L,
+            requiresUpload = false,
+        )
+    }
+
+    override suspend fun measure(type: RingMetricType): RingSyncResult =
+        RingSyncResult(emptySet(), 0, 1_700_000_000_000L)
+
+    override suspend fun sendCommand(data: ByteArray): Boolean = false
+}
+
+private class FakeBindingStore(
+    address: String?,
+    var isBoundToUser: Boolean,
+) : ActiveWearableBindingStore {
+    private val binding = MutableStateFlow(
+        ActiveWearableBinding(
+            productCode = HBAND_PRODUCT_CODE,
+            vendor = WearableVendor.HBAND,
+            address = address,
+            deviceName = "MT116",
+            modelCode = null,
+            firmwareVersion = null,
+            capabilityJson = null,
+            boundAt = if (address != null) 1L else 0L,
+            lastDeviceChangedAt = if (address != null) 1L else 0L,
+        ),
+    )
+    override val activeBinding: StateFlow<ActiveWearableBinding> = binding.asStateFlow()
+    override fun boundToCurrentUser(): Boolean = isBoundToUser
+    override fun activateProduct(profile: WearableProductProfile, changedAt: Long) = Unit
+    override fun recordConnectedDevice(
+        vendor: WearableVendor,
+        device: RingDevice,
+        modelCode: String?,
+        firmwareVersion: String?,
+        capabilityJson: String?,
+        changedAt: Long,
+    ) {
+        binding.value = binding.value.copy(vendor = vendor, address = device.address, deviceName = device.name)
+    }
+}
+
+private class FakeViewModelRingDao : RingDataDao {
+    override suspend fun insertMeasurements(records: List<RingMeasurementEntity>) = Unit
+    override suspend fun insertSleepSessions(records: List<RingSleepSessionEntity>) = Unit
+    override suspend fun insertActivities(records: List<RingActivityEntity>) = Unit
+    override suspend fun insertSignalChunks(records: List<RingSignalChunkEntity>) = Unit
+    override fun observeMeasurements(metricType: String, limit: Int): Flow<List<RingMeasurementEntity>> = emptyFlow()
+    override fun observeMeasurementsForOwner(ownerUserId: String, metricType: String, limit: Int): Flow<List<RingMeasurementEntity>> = emptyFlow()
+    override fun observeSleepSessions(limit: Int): Flow<List<RingSleepSessionEntity>> = emptyFlow()
+    override fun observeActivities(limit: Int): Flow<List<RingActivityEntity>> = emptyFlow()
+    override fun observeSignalChunks(signalType: String, limit: Int): Flow<List<RingSignalChunkEntity>> = emptyFlow()
+    override fun observeLatestMeasurements(): Flow<List<RingMeasurementEntity>> = emptyFlow()
+    override fun observeLatestMeasurementsForOwner(ownerUserId: String): Flow<List<RingMeasurementEntity>> = emptyFlow()
+    override fun observeLatestMeasurementsForBinding(ownerUserId: String, deviceId: String, source: String): Flow<List<RingMeasurementEntity>> = emptyFlow()
+    override fun observeLatestSleepSession(): Flow<RingSleepSessionEntity?> = emptyFlow()
+    override fun observeLatestSleepSessionForOwner(ownerUserId: String): Flow<RingSleepSessionEntity?> = emptyFlow()
+    override fun observeLatestActivity(): Flow<RingActivityEntity?> = emptyFlow()
+    override fun observeActivitiesForOwner(ownerUserId: String, limit: Int): Flow<List<RingActivityEntity>> = emptyFlow()
+    override fun observeLatestSignalChunks(): Flow<List<RingSignalChunkEntity>> = emptyFlow()
+    override fun observeLatestSignalChunksForOwner(ownerUserId: String): Flow<List<RingSignalChunkEntity>> = emptyFlow()
+    override fun observeSignalChunksForOwner(ownerUserId: String, signalType: String, limit: Int): Flow<List<RingSignalChunkEntity>> = emptyFlow()
+    override suspend fun getMeasurementsSince(since: Long) = emptyList<RingMeasurementEntity>()
+    override suspend fun getMeasurementsSinceForOwner(since: Long, ownerUserId: String) = emptyList<RingMeasurementEntity>()
+    override suspend fun getMeasurementsSinceForBinding(since: Long, ownerUserId: String, deviceId: String, source: String) = emptyList<RingMeasurementEntity>()
+    override suspend fun getLatestMeasuredAtForBinding(ownerUserId: String, deviceId: String, source: String): Long? = null
+    override suspend fun getLatestMeasurement(metricType: String): RingMeasurementEntity? = null
+    override suspend fun getActivitiesSince(since: Long) = emptyList<RingActivityEntity>()
+    override suspend fun getActivitiesSinceForOwner(since: Long, ownerUserId: String) = emptyList<RingActivityEntity>()
+    override suspend fun getSleepSessionsSince(since: Long) = emptyList<RingSleepSessionEntity>()
+    override suspend fun getSleepSessionsSinceForOwner(since: Long, ownerUserId: String) = emptyList<RingSleepSessionEntity>()
+    override suspend fun deleteMeasurementsBySource(source: String, owner: String) = Unit
+    override suspend fun deleteSleepSessionsBySource(source: String, owner: String) = Unit
+    override suspend fun deleteActivitiesBySource(source: String, owner: String) = Unit
+    override suspend fun deleteSignalChunksBySource(source: String, owner: String) = Unit
+}
