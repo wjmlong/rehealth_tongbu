@@ -42,4 +42,16 @@ class ReHealthAppNavigationTest {
             ),
         )
     }
+
+    @Test
+    fun `primary navigation converges to four tabs with insight label and no standalone model tab`() {
+        assertEquals(
+            listOf("首页", "数据", "洞察", "我的"),
+            MainTab.entries.map { it.label },
+        )
+        assertFalse("模型" in MainTab.entries.map { it.label })
+        assertFalse("归因" in MainTab.entries.map { it.label })
+        assertEquals("健康评估引擎与数据隐私", PROFILE_MODEL_PRIVACY_TITLE)
+        assertEquals("端云特征处理流程与数据存储状态", PROFILE_MODEL_PRIVACY_SUBTITLE)
+    }
 }

@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
 import androidx.compose.material.icons.outlined.AddAPhoto
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.Assessment
@@ -46,9 +47,13 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.MicNone
-import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.DataUsage
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.MicNone
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,6 +85,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -95,15 +101,114 @@ import com.rehealth.genie.data.profileAvatarStorageKey
 import com.rehealth.genie.network.PatientInterventionPayload
 import com.rehealth.genie.network.dto.BehaviorRecordDto
 import com.rehealth.genie.phm.Intervention
+import com.rehealth.genie.ring.RingMetricType
+import com.rehealth.genie.ring.RingUiState
+import com.rehealth.genie.ui.components.WatchStatusPill
 import com.rehealth.genie.ui.theme.Canvas
 import com.rehealth.genie.ui.theme.Ink
 import com.rehealth.genie.ui.theme.Line
 import com.rehealth.genie.ui.theme.Mint
 import com.rehealth.genie.ui.theme.MintSoft
 import com.rehealth.genie.ui.theme.Muted
+import kotlin.math.roundToInt
+
+internal const val HOME_WEARABLE_ANALYSIS_ACTION_LABEL = "穿戴数据解读"
+internal const val HOME_WEARABLE_ANALYSIS_PROMPT = "请分析我最近同步的穿戴设备健康数据"
+
+internal enum class HomeVitalKind {
+    HEART_RATE,
+    BLOOD_OXYGEN,
+    STEPS,
+    SLEEP,
+}
+
+internal data class HomeVitalTilePresentation(
+    val kind: HomeVitalKind,
+    val label: String,
+    val value: String,
+    val unit: String,
+    val hasValue: Boolean,
+)
+
+internal data class HomeTodayVitalsPresentation(
+    val tiles: List<HomeVitalTilePresentation>,
+    val showSyncAction: Boolean,
+    val syncEnabled: Boolean,
+    val syncLabel: String,
+    val lastSyncLabel: String?,
+)
+
+internal fun homeTodayVitalsPresentation(state: RingUiState): HomeTodayVitalsPresentation {
+    val heartRate = state.measurements[RingMetricType.HEART_RATE]
+        ?.primaryValue
+        ?.takeIf { it.isFinite() && it > 0.0 }
+        ?.roundToInt()
+        ?.toString()
+    val bloodOxygen = state.measurements[RingMetricType.BLOOD_OXYGEN]
+        ?.primaryValue
+        ?.takeIf { it.isFinite() && it > 0.0 }
+        ?.roundToInt()
+        ?.toString()
+    val stepsValue = state.todayActivitySteps?.takeIf { it >= 0L }?.toDouble()
+        ?: state.activity?.steps?.takeIf { it > 0 }?.toDouble()
+        ?: state.measurements[RingMetricType.STEPS]?.primaryValue?.takeIf { it.isFinite() && it >= 0.0 }
+    val stepsText = formatSteps(stepsValue)
+    val sleepText = formatSleepMinutes(state.sleep)
+
+    val tiles = listOf(
+        HomeVitalTilePresentation(
+            kind = HomeVitalKind.HEART_RATE,
+            label = "心率",
+            value = heartRate ?: "--",
+            unit = "bpm",
+            hasValue = heartRate != null,
+        ),
+        HomeVitalTilePresentation(
+            kind = HomeVitalKind.BLOOD_OXYGEN,
+            label = "血氧",
+            value = bloodOxygen ?: "--",
+            unit = "%",
+            hasValue = bloodOxygen != null,
+        ),
+        HomeVitalTilePresentation(
+            kind = HomeVitalKind.STEPS,
+            label = "今日步数",
+            value = stepsText,
+            unit = "步",
+            hasValue = stepsValue != null,
+        ),
+        HomeVitalTilePresentation(
+            kind = HomeVitalKind.SLEEP,
+            label = "最近睡眠",
+            value = sleepText,
+            unit = "",
+            hasValue = sleepText != "--",
+        ),
+    )
+
+    val isSyncing = state.isSyncing
+    val showSyncAction = state.connectedDevice != null || isSyncing
+    val syncLabel = if (isSyncing) {
+        "同步中 ${state.syncProgress.coerceIn(0, 100)}%"
+    } else {
+        "同步"
+    }
+    return HomeTodayVitalsPresentation(
+        tiles = tiles,
+        showSyncAction = showSyncAction,
+        syncEnabled = state.connectedDevice != null && !isSyncing,
+        syncLabel = syncLabel,
+        lastSyncLabel = state.lastSyncAt?.let(::formatSyncTime),
+    )
+}
 
 @Composable
-internal fun HomeScreen() {
+internal fun HomeScreen(
+    ringState: RingUiState = RingUiState(),
+    onOpenDeviceBinding: () -> Unit = {},
+    onSyncDevice: () -> Unit = {},
+    onNavigateToData: () -> Unit = {},
+) {
     val context = LocalContext.current
     val application = context.applicationContext as ReHealthApplication
     val chatOwnerKey = remember(application.sessionStore.userId, application.sessionStore.username) {
@@ -267,46 +372,38 @@ internal fun HomeScreen() {
             IconButton(onClick = { showConversationManager = true }) {
                 Icon(Icons.Outlined.History, "本机会话", tint = Ink)
             }
-            IconButton(onClick = {}) {
-                Icon(Icons.Outlined.NotificationsNone, "通知", tint = Ink)
-            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 8.dp),
+        ) {
+            WatchStatusPill(
+                state = ringState,
+                onOpenDeviceBinding = onOpenDeviceBinding,
+            )
         }
 
         LazyColumn(
             state = messageListState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             userScrollEnabled = true,
         ) {
             item(key = "hero") {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.height(6.dp))
-                    Box(
-                        modifier = Modifier.size(250.dp).clip(CircleShape)
-                            .background(Brush.radialGradient(listOf(Color.White, MintSoft, Color.Transparent))),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        androidx.compose.foundation.Image(
-                            painter = painterResource(R.drawable.xiaohelin),
-                            contentDescription = "小禾灵",
-                            modifier = Modifier.size(230.dp),
-                            contentScale = ContentScale.Fit,
-                        )
-                    }
-                    Text(
-                        displayName?.let { "$greetingPrefix，$it" } ?: greetingPrefix,
-                        color = Ink,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        "今天想从哪里开始？",
-                        color = Muted,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
-                    )
-                }
+                HomeGreetingBanner(
+                    greeting = displayName?.let { "$greetingPrefix，$it" } ?: greetingPrefix,
+                )
+            }
+            item(key = "today-vitals") {
+                HomeTodayVitalsCard(
+                    state = ringState,
+                    onSyncDevice = onSyncDevice,
+                    onNavigateToData = onNavigateToData,
+                )
             }
             if (behaviorState.hasVisibleCard(today)) {
                 item(key = "today-behavior") {
@@ -354,8 +451,8 @@ internal fun HomeScreen() {
                     input = "请结合我的健康记录给出建议"
                     showActions = false
                 }
-                HomeQuickAction(Icons.Outlined.Devices, "戒指同步", Modifier.weight(1f)) {
-                    input = "请分析我最近同步的可穿戴设备数据"
+                HomeQuickAction(Icons.Outlined.Devices, HOME_WEARABLE_ANALYSIS_ACTION_LABEL, Modifier.weight(1f)) {
+                    input = HOME_WEARABLE_ANALYSIS_PROMPT
                     showActions = false
                 }
             }
@@ -772,6 +869,234 @@ private fun FeedbackButton(
             Spacer(Modifier.width(3.dp))
         }
         Text(label, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun HomeGreetingBanner(greeting: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Brush.horizontalGradient(listOf(Color.White, MintSoft.copy(alpha = 0.65f))))
+            .border(1.dp, Line, RoundedCornerShape(20.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(60.dp)
+                .clip(CircleShape)
+                .background(MintSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.foundation.Image(
+                painter = painterResource(R.drawable.xiaohelin),
+                contentDescription = "小禾灵",
+                modifier = Modifier.size(54.dp),
+                contentScale = ContentScale.Fit,
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp),
+        ) {
+            Text(
+                text = greeting,
+                color = Ink,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "今天想从哪里开始？",
+                color = Muted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 3.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeTodayVitalsCard(
+    state: RingUiState,
+    onSyncDevice: () -> Unit,
+    onNavigateToData: () -> Unit,
+) {
+    val presentation = remember(
+        state.measurements,
+        state.todayActivitySteps,
+        state.activity,
+        state.sleep,
+        state.connectedDevice,
+        state.isSyncing,
+        state.syncProgress,
+        state.lastSyncAt,
+    ) {
+        homeTodayVitalsPresentation(state)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White)
+            .border(1.dp, Line, RoundedCornerShape(18.dp))
+            .padding(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("今日健康概览", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = presentation.lastSyncLabel?.let { "最近同步 $it" } ?: "连接手表同步后自动更新",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (presentation.showSyncAction) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MintSoft)
+                            .clickable(enabled = presentation.syncEnabled, onClick = onSyncDevice)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (state.isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(11.dp),
+                                strokeWidth = 1.6.dp,
+                                color = Mint,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Sync,
+                                contentDescription = null,
+                                tint = Mint,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                        Text(
+                            text = presentation.syncLabel,
+                            color = Mint,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onNavigateToData)
+                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("详情", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = "查看健康数据详情",
+                        tint = Muted,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            presentation.tiles.chunked(2).forEach { rowTiles ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowTiles.forEach { tile ->
+                        HomeVitalTile(
+                            tile = tile,
+                            onClick = onNavigateToData,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeVitalTile(
+    tile: HomeVitalTilePresentation,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val (icon, accentColor) = when (tile.kind) {
+        HomeVitalKind.HEART_RATE -> Icons.Outlined.FavoriteBorder to Color(0xFFFF6078)
+        HomeVitalKind.BLOOD_OXYGEN -> Icons.Outlined.DataUsage to Color(0xFF148BFF)
+        HomeVitalKind.STEPS -> Icons.AutoMirrored.Outlined.DirectionsWalk to Color(0xFF20B77A)
+        HomeVitalKind.SLEEP -> Icons.Outlined.Bedtime to Color(0xFF9668EF)
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFFF7FBF9))
+            .border(1.dp, Line, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(14.dp))
+            }
+            Text(
+                text = tile.label,
+                color = Muted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 6.dp),
+            )
+        }
+        Row(
+            modifier = Modifier.padding(top = 8.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Text(
+                text = tile.value,
+                color = if (tile.hasValue) Ink else Muted,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+            if (tile.hasValue && tile.unit.isNotEmpty()) {
+                Text(
+                    text = tile.unit,
+                    color = Muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    modifier = Modifier.padding(start = 3.dp, bottom = 2.dp),
+                )
+            }
+        }
     }
 }
 

@@ -81,6 +81,7 @@ import com.rehealth.genie.ring.RingFeatureType
 import com.rehealth.genie.ring.RingUiState
 import com.rehealth.genie.ring.RingViewModel
 import com.rehealth.genie.ring.PeriodAggregate
+import com.rehealth.genie.ui.components.WatchStatusPill
 import com.rehealth.genie.ui.theme.Canvas
 import com.rehealth.genie.ui.theme.Ink
 import com.rehealth.genie.ui.theme.Line
@@ -131,6 +132,7 @@ internal fun DataScreen(
     canonicalRiskStatus: androidx.compose.runtime.State<RemoteFeatureEvaluateStatus?>,
     onMeasure: (RingMetricType) -> Unit,
     onSync: () -> Unit,
+    onOpenDeviceBinding: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as ReHealthApplication
@@ -336,23 +338,29 @@ internal fun DataScreen(
         verticalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("健康数据", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        if (periodDays == 0) "今日身体状态" else "${periodLabel}身体状态总览",
-                        color = Muted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 3.dp),
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("健康数据", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (periodDays == 0) "今日身体状态" else "${periodLabel}身体状态总览",
+                            color = Muted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 3.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.size(38.dp).clip(CircleShape)
+                            .border(1.dp, Ink, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Outlined.Assessment, "数据概览", tint = Ink, modifier = Modifier.size(20.dp))
+                    }
                 }
-                Box(
-                    modifier = Modifier.size(38.dp).clip(CircleShape)
-                        .border(1.dp, Ink, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Outlined.Assessment, "数据概览", tint = Ink, modifier = Modifier.size(20.dp))
-                }
+                WatchStatusPill(
+                    state = state,
+                    onOpenDeviceBinding = onOpenDeviceBinding,
+                )
             }
         }
         item {
@@ -377,7 +385,7 @@ internal fun DataScreen(
                     error = rhiRefreshError,
                     modifier = Modifier.weight(1f),
                 )
-                SmartRingOverviewCard(state, Modifier.weight(1f))
+                SmartRingOverviewCard(state, Modifier.weight(1f), onClick = onOpenDeviceBinding)
             }
         }
         item {
@@ -965,7 +973,11 @@ internal fun dataHealthIndexPresentation(
 }
 
 @Composable
-private fun SmartRingOverviewCard(state: RingUiState, modifier: Modifier) {
+private fun SmartRingOverviewCard(
+    state: RingUiState,
+    modifier: Modifier,
+    onClick: () -> Unit = {},
+) {
     val cloudMode = state.acquisitionMode == RingAcquisitionMode.CLOUD
     val hasConnectedDevice = state.connectedDevice != null
     val hasLocalData = state.measurements.isNotEmpty() || state.sleep != null
@@ -973,6 +985,7 @@ private fun SmartRingOverviewCard(state: RingUiState, modifier: Modifier) {
         modifier = modifier.fillMaxHeight().clip(RoundedCornerShape(20.dp))
             .background(Color.White.copy(alpha = 0.9f))
             .border(1.dp, Color(0xFFD6E5E1), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
             .padding(11.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

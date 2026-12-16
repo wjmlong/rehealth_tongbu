@@ -1,22 +1,30 @@
 package com.rehealth.genie.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -34,15 +42,41 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-internal fun Page(title: String, subtitle: String? = null, content: @Composable () -> Unit) {
+internal fun Page(
+    title: String,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(Canvas).statusBarsPadding(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Canvas)
+            .statusBarsPadding()
+            .let { if (onBack != null) it.navigationBarsPadding() else it },
         contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text(title, color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-            subtitle?.let { Text(it, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
+            if (onBack != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = Ink)
+                    }
+                    Column {
+                        Text(title, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        subtitle?.let {
+                            Text(it, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
+                        }
+                    }
+                }
+            } else {
+                Text(title, color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                subtitle?.let { Text(it, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
+            }
         }
         item { content() }
     }

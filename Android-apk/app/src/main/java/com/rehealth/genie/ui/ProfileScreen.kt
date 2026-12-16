@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -112,10 +113,14 @@ private fun Boolean?.toArchiveBoolean(): String = when (this) {
     null -> "待补全"
 }
 
+internal const val PROFILE_MODEL_PRIVACY_TITLE = "健康评估引擎与数据隐私"
+internal const val PROFILE_MODEL_PRIVACY_SUBTITLE = "端云特征处理流程与数据存储状态"
+
 @Composable
 internal fun ProfileScreen(
     state: RingUiState,
     onDeviceBinding: () -> Unit,
+    onOpenModelScreen: () -> Unit = {},
     onRestartOnboarding: () -> Unit,
     onGoToLogin: () -> Unit,
     onStartInterview: () -> Unit = {},
@@ -583,18 +588,24 @@ internal fun ProfileScreen(
                     rhiInputViewModel.clearError()
                     showRhiInputDialog = true
                 }
-                MenuRow(Icons.Outlined.QuestionAnswer, "更新健康问答", onStartInterview)
-                MenuRow(Icons.Outlined.Devices, "设备绑定", onDeviceBinding)
+                MenuRow(Icons.Outlined.QuestionAnswer, "更新健康问答", onClick = onStartInterview)
+                MenuRow(Icons.Outlined.Devices, "设备绑定", onClick = onDeviceBinding)
+                MenuRow(
+                    icon = Icons.Outlined.SmartToy,
+                    label = PROFILE_MODEL_PRIVACY_TITLE,
+                    subtitle = PROFILE_MODEL_PRIVACY_SUBTITLE,
+                    onClick = onOpenModelScreen,
+                )
                 MenuRow(Icons.Outlined.Lock, "隐私中心")
                 MenuRow(Icons.Outlined.Download, "数据导出")
                 MenuRow(Icons.Outlined.DeleteOutline, "数据删除")
                 MenuRow(Icons.Outlined.NotificationsNone, "通知设置")
                 MenuRow(Icons.Outlined.Settings, "关于睿禾精灵")
-                MenuRow(Icons.Outlined.Timeline, "重新体验首次使用流程", onRestartOnboarding)
+                MenuRow(Icons.Outlined.Timeline, "重新体验首次使用流程", onClick = onRestartOnboarding)
                 if (isLoggedIn) {
                     MenuRow(Icons.Outlined.ExitToApp, "退出登录") { showLogoutDialog = true }
                 } else {
-                    MenuRow(Icons.Outlined.ExitToApp, "登录 / 注册账号", onGoToLogin)
+                    MenuRow(Icons.Outlined.ExitToApp, "登录 / 注册账号", onClick = onGoToLogin)
                 }
             }
         }
@@ -1037,13 +1048,23 @@ private fun BooleanFactorSelector(
 }
 
 @Composable
-private fun MenuRow(icon: ImageVector, label: String, onClick: () -> Unit = {}) {
+private fun MenuRow(
+    icon: ImageVector,
+    label: String,
+    subtitle: String? = null,
+    onClick: () -> Unit = {},
+) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = Ink, modifier = Modifier.size(19.dp))
-        Text(label, color = Ink, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 12.dp))
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(label, color = Ink, fontSize = 13.sp)
+            subtitle?.let {
+                Text(it, color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
         Icon(Icons.Outlined.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
     }
     HorizontalDivider(color = Line)

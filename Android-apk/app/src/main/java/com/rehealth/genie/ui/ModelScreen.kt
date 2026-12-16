@@ -41,6 +41,8 @@ import com.rehealth.genie.ui.theme.Muted
 internal fun ModelScreen(
     state: RingUiState,
     canonicalRiskStatus: androidx.compose.runtime.State<RemoteFeatureEvaluateStatus?>,
+    isLoggedIn: Boolean = false,
+    onBack: (() -> Unit)? = null,
 ) {
     val inputs = remember(state.measurements, state.sleep, state.activity) {
         modelInputsFromRingState(state)
@@ -51,7 +53,11 @@ internal fun ModelScreen(
     val step2Complete = readyCoreCount > 0 || canonicalRiskStatus.value?.factorValues?.isNotEmpty() == true
     val step4Complete = state.patientMvp?.interventionPlan?.isNotEmpty() == true
     val riskStatus = canonicalRiskStatus.value
-    Page("端侧健康模型", "端侧特征整理与云端 CVD-16 风险评估 · 仅供健康参考") {
+    Page(
+        title = "端侧健康模型",
+        subtitle = "端侧特征整理与云端 CVD-16 风险评估 · 仅供健康参考",
+        onBack = onBack,
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ReHealthCardBlock {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -129,10 +135,9 @@ internal fun ModelScreen(
             }
             SectionTitle("隐私与数据状态")
             ReHealthCardBlock {
-                StatusRow("原始健康数据上传", "否")
-                StatusRow("图片原图上传", "否")
-                StatusRow("本地数据加密", "已开启")
-                StatusRow("匿名模型改进", "未开启")
+                modelPrivacyStatusRows(isLoggedIn).forEach { (label, value) ->
+                    StatusRow(label, value)
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -258,10 +263,32 @@ internal fun modelInputsFromRingState(state: RingUiState): List<ModelInputStatus
 private fun stageForMeasurement(state: RingUiState, type: RingMetricType): ModelInputStage =
     if (state.measurements[type] != null) ModelInputStage.FEATURE_EXTRACTED else ModelInputStage.AWAITING_DATA
 
+internal fun modelPrivacyStatusRows(isLoggedIn: Boolean): List<Pair<String, String>> = listOf(
+    "云端健康数据同步" to if (isLoggedIn) {
+        "已开启（HTTPS 队列同步）"
+    } else {
+        "未开启（仅保存在本机 7 天）"
+    },
+    "本地存储保护" to "应用私有沙盒隔离（登录凭证 AES-256 加密）",
+    "照片原图云端留存" to "否（仅提取结构化健康记录）",
+    "匿名模型训练共享" to "未开启",
+)
+
 @Composable
 internal fun StatusRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Text(value, color = if (value.contains("待")) Color(0xFFE39A22) else Mint, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = Ink, fontSize = 13.sp, modifier = Modifier.padding(end = 12.dp))
+        Text(
+            value,
+            color = when {
+                value.contains("待") -> Color(0xFFE39A22)
+                value.startsWith("未开启") -> Muted
+                else -> Mint
+            },
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f),
+        )
     }
 }

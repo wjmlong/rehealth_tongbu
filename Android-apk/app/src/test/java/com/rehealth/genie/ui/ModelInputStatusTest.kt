@@ -74,4 +74,19 @@ class ModelInputStatusTest {
         assertEquals(ModelInputStage.AWAITING_DATA, byType[RingMetricType.BLOOD_OXYGEN]?.stage)
         assertEquals(ModelInputStage.AWAITING_DATA, byType[RingMetricType.BLOOD_PRESSURE]?.stage)
     }
+
+    @Test
+    fun `privacy status rows reflect signed-in queue sync and guest 7-day retention accurately`() {
+        val loggedInRows = modelPrivacyStatusRows(isLoggedIn = true).toMap()
+        assertEquals("已开启（HTTPS 队列同步）", loggedInRows["云端健康数据同步"])
+        assertEquals("应用私有沙盒隔离（登录凭证 AES-256 加密）", loggedInRows["本地存储保护"])
+        assertEquals("否（仅提取结构化健康记录）", loggedInRows["照片原图云端留存"])
+        assertEquals("未开启", loggedInRows["匿名模型训练共享"])
+
+        val guestRows = modelPrivacyStatusRows(isLoggedIn = false).toMap()
+        assertEquals("未开启（仅保存在本机 7 天）", guestRows["云端健康数据同步"])
+        assertEquals("应用私有沙盒隔离（登录凭证 AES-256 加密）", guestRows["本地存储保护"])
+        assertEquals("否（仅提取结构化健康记录）", guestRows["照片原图云端留存"])
+        assertEquals("未开启", guestRows["匿名模型训练共享"])
+    }
 }

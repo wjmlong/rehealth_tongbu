@@ -24,7 +24,6 @@ import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.ShowChart
-import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -83,12 +82,18 @@ internal fun shouldReturnToLogin(
     authState == AuthState.Unauthorized &&
     sessionExpired
 
-private enum class Tab(val label: String, val icon: ImageVector) {
-    Home("首页", Icons.Outlined.Home),
-    Data("数据", Icons.Outlined.ShowChart),
-    Attribution("归因", Icons.Outlined.Assessment),
-    Model("模型", Icons.Outlined.SmartToy),
-    Profile("我的", Icons.Outlined.PersonOutline),
+internal enum class MainTab(val label: String) {
+    Home("首页"),
+    Data("数据"),
+    Attribution("洞察"),
+    Profile("我的"),
+}
+
+private fun MainTab.icon(): ImageVector = when (this) {
+    MainTab.Home -> Icons.Outlined.Home
+    MainTab.Data -> Icons.Outlined.ShowChart
+    MainTab.Attribution -> Icons.Outlined.Assessment
+    MainTab.Profile -> Icons.Outlined.PersonOutline
 }
 
 @Composable
@@ -262,9 +267,8 @@ private fun MainShell(
     val ownerKey = remember(application.sessionStore.userId, application.sessionStore.username) {
         accountOwnerKey(application.sessionStore.userId, application.sessionStore.username)
     }
-    var selected by rememberSaveable(ownerKey) { mutableStateOf(Tab.Home) }
-    var attributionReturnTab by rememberSaveable(ownerKey) { mutableStateOf(Tab.Home) }
-    BackHandler(enabled = selected == Tab.Attribution) { selected = attributionReturnTab }
+    var selected by rememberSaveable(ownerKey) { mutableStateOf(MainTab.Home) }
+    var attributionReturnTab by rememberSaveable(ownerKey) { mutableStateOf(MainTab.Home) }
     // D3: observe upload queue state + pending feedback + sync upload queue for the status banner
     val queueState by application.syncRepository.queueState.collectAsState()
     val pendingFeedback by remember(application, ownerKey) {
@@ -281,6 +285,19 @@ private fun MainShell(
     val failedUploadCount = outstandingUploads.count { it.status == "dead_letter" }
     var showDeviceBinding by remember(ownerKey) { mutableStateOf(false) }
     var showInterview by remember(ownerKey) { mutableStateOf(false) }
+    var showModelScreen by remember(ownerKey) { mutableStateOf(false) }
+    val openDeviceBinding: () -> Unit = {
+        ringViewModel.refreshBackgroundCollectionState(application)
+        showDeviceBinding = true
+    }
+    BackHandler(
+        enabled = selected == MainTab.Attribution &&
+            !showInterview &&
+            !showDeviceBinding &&
+            !showModelScreen,
+    ) {
+        selected = attributionReturnTab
+    }
     val simulationScope = rememberCoroutineScope()
     var simulationRunning by remember(ownerKey) { mutableStateOf(false) }
     var simulationReport by remember(ownerKey) { mutableStateOf<FullChainSimulationReport?>(null) }
@@ -348,6 +365,15 @@ private fun MainShell(
         )
         return
     }
+    if (showModelScreen) {
+        ModelScreen(
+            state = ringState,
+            canonicalRiskStatus = canonicalRiskStatus,
+            isLoggedIn = application.sessionStore.isLoggedIn,
+            onBack = { showModelScreen = false },
+        )
+        return
+    }
     Scaffold(
         containerColor = Canvas,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -357,15 +383,15 @@ private fun MainShell(
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Tab.entries.forEach { tab ->
+                MainTab.entries.forEach { tab ->
                     Column(
                         modifier = Modifier.weight(1f).clickable {
-                            if (tab == Tab.Attribution && selected != tab) attributionReturnTab = selected
+                            if (tab == MainTab.Attribution && selected != tab) attributionReturnTab = selected
                             selected = tab
                         },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Icon(tab.icon, tab.label, tint = if (selected == tab) Mint else Muted, modifier = Modifier.size(22.dp))
+                        Icon(tab.icon(), tab.label, tint = if (selected == tab) Mint else Muted, modifier = Modifier.size(22.dp))
                         Text(tab.label, color = if (selected == tab) Mint else Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
                     }
                 }
@@ -384,26 +410,29 @@ private fun MainShell(
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (selected) {
-                        Tab.Home -> HomeScreen()
-                        Tab.Data -> DataScreen(
+                        MainTab.Home -> HomeScreen(
+                            ringState = ringState,
+                            onOpenDeviceBinding = openDeviceBinding,
+                            onSyncDevice = onSync,
+                            onNavigateToData = { selected = MainTab.Data },
+                        )
+                        MainTab.Data -> DataScreen(
                             state = ringState,
                             ringViewModel = ringViewModel,
                             canonicalRiskStatus = canonicalRiskStatus,
                             onMeasure = onMeasure,
                             onSync = onSync,
+                            onOpenDeviceBinding = openDeviceBinding,
                         )
-                        Tab.Attribution -> AttributionScreen(
+                        MainTab.Attribution -> AttributionScreen(
                             ringState = ringState,
                             evaluation = canonicalRiskStatus.value?.toAttributionRiskEvaluation(),
                             onGenerateIntervention = ringViewModel::generateIntervention,
                         )
-                        Tab.Model -> ModelScreen(ringState, canonicalRiskStatus)
-                        Tab.Profile -> ProfileScreen(
+                        MainTab.Profile -> ProfileScreen(
                             state = ringState,
-                            onDeviceBinding = {
-                                ringViewModel.refreshBackgroundCollectionState(application)
-                                showDeviceBinding = true
-                            },
+                            onDeviceBinding = openDeviceBinding,
+                            onOpenModelScreen = { showModelScreen = true },
                             onRestartOnboarding = onRestartOnboarding,
                             onGoToLogin = onGoToLogin,
                             onStartInterview = { showInterview = true },
