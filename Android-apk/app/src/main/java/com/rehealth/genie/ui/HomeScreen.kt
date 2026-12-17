@@ -19,18 +19,21 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -39,14 +42,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
 import androidx.compose.material.icons.outlined.AddAPhoto
-import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -71,20 +72,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,7 +95,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.rehealth.genie.R
 import com.rehealth.genie.ReHealthApplication
 import com.rehealth.genie.data.HealthChatMessageEntity
 import com.rehealth.genie.data.HealthChatConversationEntity
@@ -106,13 +106,15 @@ import com.rehealth.genie.phm.Intervention
 import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingMetricType
 import com.rehealth.genie.ring.RingUiState
-import com.rehealth.genie.ui.components.WatchStatusPill
+import com.rehealth.genie.ui.garden.SpiritGarden
+import com.rehealth.genie.ui.garden.gardenState
 import com.rehealth.genie.ui.theme.Canvas
 import com.rehealth.genie.ui.theme.Ink
 import com.rehealth.genie.ui.theme.Line
 import com.rehealth.genie.ui.theme.Mint
 import com.rehealth.genie.ui.theme.MintSoft
 import com.rehealth.genie.ui.theme.Muted
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 internal const val HOME_WEARABLE_ANALYSIS_ACTION_LABEL = "穿戴数据解读"
@@ -322,17 +324,21 @@ internal fun HomeScreen(
             checkedGoalIds = checkedGoalIds,
         )
     }
+    val garden = remember(dailyBriefing, checkedGoalIds) {
+        gardenState(dailyBriefing, checkedGoalIds)
+    }
     LaunchedEffect(chatOwnerKey, today) {
         behaviorViewModel.refreshToday()
     }
 
     val session = application.sessionStore
     val isLoggedIn = session.isLoggedIn
-    val displayName = session.realname?.takeIf(String::isNotBlank)
-        ?: session.username?.takeIf(String::isNotBlank)
     val messageListState = rememberLazyListState()
+    val homeScope = rememberCoroutineScope()
+    var chatRequest by remember(chatOwnerKey) { mutableIntStateOf(0) }
     val latestMessageId = messages.lastOrNull()?.messageId
-    LaunchedEffect(activeConversationId, latestMessageId, chatState.isLoading) {
+    LaunchedEffect(activeConversationId, latestMessageId, chatState.isLoading, chatRequest) {
+        if (chatRequest == 0) return@LaunchedEffect
         if (messages.isEmpty() && !chatState.isLoading) return@LaunchedEffect
         withFrameNanos { }
         val lastItemIndex = messageListState.layoutInfo.totalItemsCount - 1
@@ -359,6 +365,7 @@ internal fun HomeScreen(
             guestGuideVisible = true
             return
         }
+        chatRequest++
         chatViewModel.send(question)
         input = ""
     }
@@ -454,37 +461,7 @@ internal fun HomeScreen(
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().background(Canvas).statusBarsPadding(),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("小禾灵", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("你的健康伙伴一直在这里", color = Muted, fontSize = 11.sp)
-            }
-            IconButton(onClick = chatViewModel::newConversation) {
-                Icon(Icons.Outlined.AddComment, "新建对话", tint = Ink)
-            }
-            IconButton(onClick = { showConversationManager = true }) {
-                Icon(Icons.Outlined.History, "本机会话", tint = Ink)
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 8.dp),
-        ) {
-            WatchStatusPill(
-                state = ringState,
-                onOpenDeviceBinding = onOpenDeviceBinding,
-            )
-        }
-
+    Column(modifier = Modifier.fillMaxSize().background(Canvas)) {
         val isHomeRefreshing = ringState.isSyncing ||
             ringState.connectionState == RingConnectionState.CONNECTING ||
             behaviorState.isLoading
@@ -499,60 +476,83 @@ internal fun HomeScreen(
             },
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
-            LazyColumn(
-                state = messageListState,
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                userScrollEnabled = true,
-            ) {
-                item(key = "hero") {
-                    HomeGreetingBanner(
-                        greeting = displayName?.let { "$greetingPrefix，$it" } ?: greetingPrefix,
-                    )
-                }
-                item(key = "today-vitals") {
-                    HomeTodayVitalsCard(
-                        state = ringState,
-                        onSyncDevice = onSyncDevice,
-                        onNavigateToData = onNavigateToData,
-                        onOpenMetricDetail = onOpenMetricDetail,
-                    )
-                }
-                item(key = "daily-briefing") {
-                    HomeDailyBriefingCard(
-                        briefing = dailyBriefing,
-                        onToggleGoal = { goal ->
-                            if (!goal.isAutoCompleted) {
-                                checkedGoalIds = briefingStore.toggleGoal(chatOwnerKey, today, goal.id)
-                            }
-                        },
-                        onDiscussWithAssistant = {
-                            askAi(dailyBriefing.chatPrompt)
-                        },
-                    )
-                }
-                if (behaviorState.hasVisibleCard(today)) {
-                    item(key = "today-behavior") {
-                        HomeTodayBehaviorCard(behaviorState)
-                    }
-                }
-                items(messages, key = { it.messageId }) { message ->
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                        HomeChatPreview(message)
-                    }
-                }
-                if (chatState.isLoading) {
-                    item(key = "loading") {
-                        Text(
-                            "小禾灵正在结合你的健康画像思考…",
-                            color = Muted,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp),
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val stageHeight = maxHeight.coerceAtLeast(570.dp)
+                val statusBarHeight = WindowInsets.statusBars.getTop(LocalDensity.current)
+                LazyColumn(
+                    state = messageListState,
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    userScrollEnabled = true,
+                ) {
+                    item(key = "hero") {
+                        SpiritGarden(
+                            owner = chatOwnerKey,
+                            greeting = greetingPrefix,
+                            ring = ringState,
+                            briefing = dailyBriefing,
+                            state = garden,
+                            modifier = Modifier.widthIn(max = stageHeight * .76f).fillMaxWidth().height(stageHeight),
+                            onToggle = { goalId ->
+                                checkedGoalIds = briefingStore.toggleGoal(chatOwnerKey, today, goalId)
+                            },
+                            onDevice = onOpenDeviceBinding,
+                            onSync = onSyncDevice,
+                            onMetric = onOpenMetricDetail,
+                            onNewChat = chatViewModel::newConversation,
+                            onHistory = { showConversationManager = true },
+                            onDetails = {
+                                homeScope.launch { messageListState.animateScrollToItem(2, -statusBarHeight) }
+                            },
                         )
                     }
+                    item(key = "today-vitals") {
+                        HomeTodayVitalsCard(
+                            state = ringState,
+                            onSyncDevice = onSyncDevice,
+                            onNavigateToData = onNavigateToData,
+                            onOpenMetricDetail = onOpenMetricDetail,
+                        )
+                    }
+                    item(key = "daily-briefing") {
+                        HomeDailyBriefingCard(
+                            briefing = dailyBriefing.copy(microGoals = garden.goals),
+                            onToggleGoal = { goal ->
+                                if (!goal.isAutoCompleted) {
+                                    checkedGoalIds = briefingStore.toggleGoal(chatOwnerKey, today, goal.id)
+                                }
+                            },
+                            onDiscussWithAssistant = {
+                                askAi(dailyBriefing.chatPrompt)
+                            },
+                        )
+                    }
+                    if (behaviorState.hasVisibleCard(today)) {
+                        item(key = "today-behavior") {
+                            HomeTodayBehaviorCard(behaviorState)
+                        }
+                    }
+                    items(messages, key = { it.messageId }) { message ->
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                            HomeChatPreview(message)
+                        }
+                    }
+                    if (chatState.isLoading) {
+                        item(key = "loading") {
+                            Text(
+                                "小禾灵正在结合你的健康画像思考…",
+                                color = Muted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    item(key = "bottom-space") { Spacer(Modifier.height(8.dp)) }
                 }
-                item(key = "bottom-space") { Spacer(Modifier.height(8.dp)) }
+                if (messageListState.canScrollBackward) {
+                    Spacer(Modifier.fillMaxWidth().background(Canvas).windowInsetsTopHeight(WindowInsets.statusBars))
+                }
             }
         }
 
@@ -594,7 +594,7 @@ internal fun HomeScreen(
             )
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(
@@ -699,6 +699,7 @@ internal fun HomeScreen(
                 showConversationManager = false
             },
             onSelectConversation = { conversationId ->
+                chatRequest++
                 chatViewModel.selectConversation(conversationId)
                 showConversationManager = false
             },
@@ -987,55 +988,6 @@ private fun FeedbackButton(
             Spacer(Modifier.width(3.dp))
         }
         Text(label, fontSize = 10.sp)
-    }
-}
-
-@Composable
-private fun HomeGreetingBanner(greeting: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(Brush.horizontalGradient(listOf(Color.White, MintSoft.copy(alpha = 0.65f))))
-            .border(1.dp, Line, RoundedCornerShape(20.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(80.dp)
-                .clip(CircleShape)
-                .background(MintSoft),
-            contentAlignment = Alignment.Center,
-        ) {
-            androidx.compose.foundation.Image(
-                painter = painterResource(R.drawable.xiaohelin),
-                contentDescription = "小禾灵",
-                modifier = Modifier.size(74.dp),
-                contentScale = ContentScale.Fit,
-            )
-        }
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 12.dp),
-        ) {
-            Text(
-                text = greeting,
-                color = Ink,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "今天想从哪里开始？",
-                color = Muted,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 3.dp),
-            )
-        }
     }
 }
 
