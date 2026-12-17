@@ -1,7 +1,7 @@
 package com.rehealth.genie.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -52,9 +52,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rehealth.genie.R
-import kotlinx.coroutines.delay
 
-internal const val SPLASH_DURATION_MILLIS = 600L
+internal const val SPLASH_DURATION_MILLIS = 520L
 internal const val SPLASH_PRIVACY_SUBTITLE = "本地优先保存 · 敏感凭证加密保护"
 
 @Composable
@@ -70,13 +69,12 @@ internal fun SplashScreen(onStart: () -> Unit) {
         }
     }
 
+    val entrance = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        delay(SPLASH_DURATION_MILLIS)
+        // Honor Android's animation duration scale, including instant navigation at zero.
+        entrance.animateTo(1f, tween(SPLASH_DURATION_MILLIS.toInt()))
         triggerStart()
     }
-
-    val entrance = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { entrance.animateTo(1f, tween(420)) }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -105,7 +103,7 @@ internal fun SplashScreen(onStart: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().height(heroSize),
                 contentAlignment = Alignment.Center,
             ) {
-                val lift by rememberMascotLift(460)
+                val lift by rememberMascotLift(390)
                 SproutTrail(Modifier.fillMaxSize()) { lift }
                 Image(
                     painter = painterResource(R.drawable.xiaohelin),
@@ -114,6 +112,7 @@ internal fun SplashScreen(onStart: () -> Unit) {
                         val progress = entrance.value
                         scaleX = 0.88f + 0.12f * progress
                         scaleY = scaleX
+                        translationX = size.width * 0.025f
                         translationY = ((1f - progress) * 8.dp.toPx()) - lift * 10.dp.toPx()
                     },
                 )
@@ -155,7 +154,7 @@ internal fun rememberMascotLift(halfCycleMillis: Int) =
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(halfCycleMillis, easing = FastOutSlowInEasing),
+            animation = tween(halfCycleMillis, easing = EaseInOutSine),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "lift",
@@ -184,12 +183,20 @@ private fun SproutTrail(modifier: Modifier, lift: () -> Float) {
         drawCircle(Color(0xFF7BD6B2), h * 0.018f, Offset(x - h * 0.43f, h * 0.33f))
         drawCircle(Color(0xFFF4CB72), h * 0.014f, Offset(x + h * 0.36f, h * 0.21f))
         drawCircle(Color(0xFF43BAA1), h * 0.011f, Offset(x + h * 0.42f, h * 0.68f))
-        val shadow = Offset(x, h * 0.96f)
+    }
+    Canvas(modifier) {
+        val h = size.height
+        val shadow = Offset(center.x, h * 0.96f)
         scale(1f - 0.18f * lift(), 0.12f, shadow) {
             drawCircle(
-                Brush.radialGradient(listOf(Color(0xFF40AC8C).copy(alpha = 0.22f - 0.08f * lift()), Color.Transparent), shadow, h * 0.23f),
+                Brush.radialGradient(
+                    listOf(Color(0xFF40AC8C), Color.Transparent),
+                    shadow,
+                    h * 0.23f,
+                ),
                 h * 0.23f,
                 shadow,
+                alpha = 0.22f - 0.08f * lift(),
             )
         }
     }

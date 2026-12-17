@@ -134,7 +134,8 @@ fun LoginScreen(
                 painter = painterResource(R.drawable.xiaohelin),
                 contentDescription = null,
                 modifier = Modifier.size(76.dp).graphicsLayer {
-                    translationY = -lift * 4.dp.toPx()
+                    translationX = size.width * 0.025f
+                    translationY = -lift * 5.dp.toPx()
                 },
                 contentScale = ContentScale.Fit,
             )
