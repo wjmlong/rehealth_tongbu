@@ -1,6 +1,7 @@
 package com.rehealth.genie.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,6 +40,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
@@ -70,7 +73,7 @@ import com.rehealth.genie.work.MeasurementSyncWorker
 import com.rehealth.genie.work.TelemetryUploadWorker
 import kotlinx.coroutines.launch
 
-internal enum class AppStage { Splash, Login, Register, BindPhone, InterviewSession, Main }
+internal enum class AppStage { Login, Register, BindPhone, InterviewSession, Main }
 
 internal fun stageAfterAuthentication(requiresOnboarding: Boolean): AppStage =
     if (requiresOnboarding) AppStage.InterviewSession else AppStage.Main
@@ -117,7 +120,25 @@ fun ReHealthApp() {
         )
         return
     }
-    ReHealthAuthorizedApp(application)
+    // Draw the first frame before creating the wearable view model and login form.
+    var showSplash by rememberSaveable { mutableStateOf(!application.sessionStore.isLoggedIn) }
+    var ready by remember { mutableStateOf(!showSplash) }
+    if (!ready) {
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            ready = true
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (ready) {
+            Box(if (showSplash) Modifier.clearAndSetSemantics { } else Modifier) {
+                ReHealthAuthorizedApp(application)
+            }
+        }
+        AnimatedVisibility(visible = showSplash, enter = fadeIn(), exit = fadeOut(tween(150))) {
+            SplashScreen { showSplash = false }
+        }
+    }
 }
 
 @Composable
@@ -132,7 +153,7 @@ private fun ReHealthAuthorizedApp(application: ReHealthApplication) {
                     ),
                 )
             } else {
-                AppStage.Splash
+                AppStage.Login
             },
         )
     }
@@ -196,7 +217,6 @@ private fun ReHealthAuthorizedApp(application: ReHealthApplication) {
         label = "app-stage",
     ) { current ->
         when (current) {
-            AppStage.Splash -> SplashScreen { stage = AppStage.Login }
             AppStage.Login -> LoginScreen(
                 onLoginSuccess = {
                     ringViewModel.onSessionEntered()

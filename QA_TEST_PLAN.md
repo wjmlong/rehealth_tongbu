@@ -1,5 +1,11 @@
 # ReHealth MVP QA Test Plan
 
+## Android 启动视觉
+
+1. 在 Android 12 及以上和 Android 8–11 各冷启动一次。已同意隐私条款且无会话时，检查系统启动背景、欢迎页和登录页。小禾灵不应有矩形底或裁脚，系统图标允许桌面自带的蒙版。
+2. 检查小屏、横屏、放大字体和关闭动画时内容不重叠。欢迎页可点击跳过，无操作时约 0.6 秒开始淡出，登录页吉祥物轻微浮动且不推动表单，连续点按不应重复跳转。
+3. 清除测试设备应用数据后确认首次隐私确认仍然生效。已有有效会话时检查原有路由不变。
+
 ## Guest MT116 QA
 
 1. With no session or profile, grant Nearby Devices and connect one MT116. Verify no account binding or profile write. The opt-in device test uses `-e guestWatch MT116 -e class com.rehealth.genie.GuestWatchConnectionTest` and disconnects after five seconds.

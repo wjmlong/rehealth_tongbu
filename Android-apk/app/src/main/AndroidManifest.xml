@@ -121,8 +121,8 @@
     <application
         android:name=".ReHealthApplication"
         android:allowBackup="false"
-        android:icon="@drawable/xiaohelin"
-        android:roundIcon="@drawable/xiaohelin"
+        android:icon="@mipmap/ic_rehealth"
+        android:roundIcon="@mipmap/ic_rehealth"
         android:label="睿禾精灵"
         android:usesCleartextTraffic="${usesCleartextTraffic}"
         android:supportsRtl="true"

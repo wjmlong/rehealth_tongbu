@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -114,7 +115,7 @@ fun LoginScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFFE8FFF7), Color(0xFFF7FFFC), Color(0xFFEAF5FF)),
+                    listOf(Color(0xFFEFFBF6), Color(0xFFF9FFFC), Color(0xFFEAF7F5)),
                 ),
             )
             .statusBarsPadding()
@@ -128,21 +129,15 @@ fun LoginScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(12.dp))
-            Box(
-                modifier = Modifier
-                    .size(62.dp)
-                    .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = brandGreen)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color.White),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.xiaohelin),
-                    contentDescription = "小禾灵",
-                    modifier = Modifier.size(56.dp),
-                    contentScale = ContentScale.Fit,
-                )
-            }
+            val lift by rememberMascotLift(1550)
+            Image(
+                painter = painterResource(R.drawable.xiaohelin),
+                contentDescription = null,
+                modifier = Modifier.size(76.dp).graphicsLayer {
+                    translationY = -lift * 4.dp.toPx()
+                },
+                contentScale = ContentScale.Fit,
+            )
             Text(
                 "睿禾精灵",
                 color = Ink,

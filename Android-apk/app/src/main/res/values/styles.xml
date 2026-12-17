@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.ReHealthGenie" parent="android:style/Theme.Material.Light.NoActionBar">
+    <color name="launch_mint">#EFFBF6</color>
+    <style name="Theme.ReHealthGenie" parent="BaseReHealth" />
+    <style name="BaseReHealth" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/launch_mint</item>
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:statusBarColor">#F8FCFB</item>

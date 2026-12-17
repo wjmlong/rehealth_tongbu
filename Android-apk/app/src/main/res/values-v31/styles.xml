@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.ReHealthGenie" parent="BaseReHealth">
+        <item name="android:windowSplashScreenBackground">@color/launch_mint</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_mascot</item>
+    </style>
+</resources>
