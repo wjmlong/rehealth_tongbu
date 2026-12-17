@@ -1122,12 +1122,19 @@ private fun SmartRingOverviewCard(
             modifier = Modifier.padding(top = 2.dp),
         )
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (cloudMode || state.activeProductCode != DEFAULT_MRD_PRODUCT_CODE) {
-                Icon(
-                    Icons.Outlined.Watch,
-                    contentDescription = if (cloudMode) "云米云端手表" else "穿戴手表",
-                    tint = Mint,
-                    modifier = Modifier.size(56.dp),
+            if (cloudMode) {
+                androidx.compose.foundation.Image(
+                    painter = painterResource(R.drawable.mt116_watch),
+                    contentDescription = "云米云端手表",
+                    modifier = Modifier.fillMaxWidth().height(92.dp),
+                    contentScale = ContentScale.Fit,
+                )
+            } else if (state.activeProductCode != DEFAULT_MRD_PRODUCT_CODE) {
+                androidx.compose.foundation.Image(
+                    painter = painterResource(R.drawable.mt116_watch),
+                    contentDescription = "MT116 智能健康手表",
+                    modifier = Modifier.fillMaxWidth().height(94.dp),
+                    contentScale = ContentScale.Fit,
                 )
             } else {
                 androidx.compose.foundation.Image(

@@ -1004,7 +1004,7 @@ private fun HomeGreetingBanner(greeting: String) {
     ) {
         Box(
             modifier = Modifier
-                .size(60.dp)
+                .size(80.dp)
                 .clip(CircleShape)
                 .background(MintSoft),
             contentAlignment = Alignment.Center,
@@ -1012,7 +1012,7 @@ private fun HomeGreetingBanner(greeting: String) {
             androidx.compose.foundation.Image(
                 painter = painterResource(R.drawable.xiaohelin),
                 contentDescription = "小禾灵",
-                modifier = Modifier.size(54.dp),
+                modifier = Modifier.size(74.dp),
                 contentScale = ContentScale.Fit,
             )
         }

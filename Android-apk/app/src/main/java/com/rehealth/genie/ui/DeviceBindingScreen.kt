@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -60,7 +61,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.rehealth.genie.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -77,6 +81,7 @@ import com.rehealth.genie.ring.RingDevice
 import com.rehealth.genie.ring.RingUiState
 import com.rehealth.genie.ring.WearableDailySettingToggle
 import com.rehealth.genie.ring.WearableDailySettings
+import com.rehealth.genie.ring.provider.DEFAULT_MRD_PRODUCT_CODE
 import com.rehealth.genie.ui.theme.Canvas
 import com.rehealth.genie.ui.theme.Ink
 import com.rehealth.genie.ui.theme.Mint
@@ -761,16 +766,19 @@ private fun MyDeviceStatusCard(
             val highlightIcon = state.connectedDevice != null || state.hasBoundBluetoothDevice
             Box(
                 modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(if (highlightIcon) MintSoft else Color(0xFFF1F4F3)),
+                    .size(62.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (highlightIcon) MintSoft else Color(0xFFF3F6F5)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    Icons.Outlined.Watch,
-                    contentDescription = null,
-                    tint = if (highlightIcon) Mint else Muted,
-                    modifier = Modifier.size(24.dp),
+                Image(
+                    painter = painterResource(
+                        if (state.activeProductCode == DEFAULT_MRD_PRODUCT_CODE) R.drawable.smart_ring
+                        else R.drawable.mt116_watch,
+                    ),
+                    contentDescription = deviceDisplayName(state),
+                    modifier = Modifier.size(56.dp),
+                    contentScale = ContentScale.Fit,
                 )
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {

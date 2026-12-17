@@ -138,13 +138,18 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.TimeoutCancellationException
@@ -398,7 +403,7 @@ internal class RealHBandSdkGateway(
                     finishStage()
                 }
                 if (metrics.any { it in DEVICE_MANUAL_HISTORY_METRICS }) {
-                    accumulated += optionalHistory { readManualMeasurementHistory(metrics) }
+                    accumulated += readManualMeasurementHistory(metrics) { publishProgress(it) }
                     finishStage()
                 }
                 if (RingMetricType.BODY_COMPOSITION in metrics) {
@@ -1186,7 +1191,7 @@ internal class RealHBandSdkGateway(
     }
 
     private suspend fun readBloodComponentUnits(): BloodComponentUnits {
-        val setting = readCustomSettingSnapshot(UNIT_READ_TIMEOUT_MILLIS)
+        val setting = lastCustomSettingData ?: readCustomSettingSnapshot(UNIT_READ_TIMEOUT_MILLIS)
             ?: return BloodComponentUnits()
         return BloodComponentUnits(
             uricAcid = when (setting.uricAcidUnit) {
@@ -1203,7 +1208,7 @@ internal class RealHBandSdkGateway(
     }
 
     private suspend fun readBloodGlucoseUnit(): String {
-        val setting = readCustomSettingSnapshot(UNIT_READ_TIMEOUT_MILLIS)
+        val setting = lastCustomSettingData ?: readCustomSettingSnapshot(UNIT_READ_TIMEOUT_MILLIS)
         return when (setting?.bloodGlucoseUnit) {
             EBloodGlucoseUnit.mmol_L -> "mmol/L"
             EBloodGlucoseUnit.mg_dl -> "mg/dL"
@@ -1212,7 +1217,7 @@ internal class RealHBandSdkGateway(
     }
 
     private suspend fun readTemperatureUnit(): ETemperatureUnit =
-        readCustomSettingSnapshot(UNIT_READ_TIMEOUT_MILLIS)
+        (lastCustomSettingData ?: readCustomSettingSnapshot(UNIT_READ_TIMEOUT_MILLIS))
             ?.temperatureUnit
             ?: ETemperatureUnit.CELSIUS
 
@@ -1573,6 +1578,52 @@ internal class RealHBandSdkGateway(
     private suspend fun optionalHistory(read: suspend () -> HBandPayload): HBandPayload =
         withTimeoutOrNull(HISTORY_OPERATION_TIMEOUT_MILLIS) { read() } ?: HBandPayload()
 
+    private suspend fun awaitStageWithIdleTimeout(
+        complete: CompletableDeferred<*>,
+        lastActivityAt: AtomicLong,
+        packetCount: AtomicInteger,
+        maxTimeoutMillis: Long,
+        idleAfterDataMillis: Long,
+        noDataTimeoutMillis: Long,
+        stageLabel: String,
+    ) {
+        val startedAt = clock()
+        lastActivityAt.set(startedAt)
+        withTimeoutOrNull(maxTimeoutMillis) {
+            coroutineScope {
+                val done = CompletableDeferred<Unit>()
+                val awaiter = launch {
+                    runCatching { complete.await() }
+                    done.complete(Unit)
+                }
+                val watchdog = launch {
+                    while (!done.isCompleted) {
+                        delay(IDLE_POLL_INTERVAL_MILLIS)
+                        if (!manager.isCurrentDeviceConnected) {
+                            debugLog { "$stageLabel ended early: disconnected" }
+                            done.complete(Unit)
+                            break
+                        }
+                        val idleMillis = clock() - lastActivityAt.get()
+                        val hasData = packetCount.get() > 0
+                        val threshold = if (hasData) idleAfterDataMillis else noDataTimeoutMillis
+                        if (idleMillis >= threshold) {
+                            debugLog { "$stageLabel idle-completed packets=${packetCount.get()} idleMs=$idleMillis" }
+                            done.complete(Unit)
+                            break
+                        }
+                    }
+                }
+                try {
+                    done.await()
+                } finally {
+                    awaiter.cancel()
+                    watchdog.cancel()
+                }
+            }
+        }
+    }
+
     private suspend fun readTemperatureHistory(): HBandPayload {
         val records = mutableListOf<HBandMetricSample>()
         val complete = CompletableDeferred<Unit>()
@@ -1609,7 +1660,10 @@ internal class RealHBandSdkGateway(
         return HBandPayload(measurements = records)
     }
 
-    private suspend fun readManualMeasurementHistory(metrics: Set<RingMetricType>): HBandPayload {
+    private suspend fun readManualMeasurementHistory(
+        metrics: Set<RingMetricType>,
+        onProgress: (Float) -> Unit = {},
+    ): HBandPayload {
         val requested = buildList {
             if (RingMetricType.BLOOD_PRESSURE in metrics) add(DeviceManualDataType.BLOOD_PRESSURE)
             if (RingMetricType.HEART_RATE in metrics) add(DeviceManualDataType.HEART_RATE)
@@ -1625,6 +1679,13 @@ internal class RealHBandSdkGateway(
 
         val records = mutableListOf<HBandMetricSample>()
         val complete = CompletableDeferred<Boolean>()
+        val lastActivityAt = AtomicLong(clock())
+        val packetCount = AtomicInteger(0)
+        fun markPacket() {
+            lastActivityAt.set(clock())
+            val count = packetCount.incrementAndGet()
+            onProgress((count / 12f).coerceIn(0.1f, 0.9f))
+        }
         val bloodGlucoseUnit = if (RingMetricType.BLOOD_GLUCOSE in metrics) readBloodGlucoseUnit() else ""
         val bloodComponentUnits = if (RingMetricType.BLOOD_COMPONENT in metrics) {
             readBloodComponentUnits()
@@ -1636,6 +1697,7 @@ internal class RealHBandSdkGateway(
 
         val listener = object : IDeviceManualDetectDataListener {
             override fun onBloodPressureDataChange(data: List<BloodPressureManualData>?) {
+                markPacket()
                 data.orEmpty().forEach { item ->
                     val measuredAt = item.timeStamp.toEpochMillisFromSeconds() ?: return@forEach
                     if (validBloodPressure(item.systolic, item.diastolic)) {
@@ -1651,6 +1713,7 @@ internal class RealHBandSdkGateway(
             }
 
             override fun onHeartRateDataChange(data: List<HeartRateManualData>?) {
+                markPacket()
                 data.orEmpty().forEach { item ->
                     val measuredAt = item.timeStamp.toEpochMillisFromSeconds() ?: return@forEach
                     item.rate?.lastOrNull { it > 0 }?.let { value ->
@@ -1660,6 +1723,7 @@ internal class RealHBandSdkGateway(
             }
 
             override fun onBloodGlucoseDataChange(data: List<BloodGlucoseManualData>?) {
+                markPacket()
                 data.orEmpty().forEach { item ->
                     val measuredAt = item.timeStamp.toEpochMillisFromSeconds() ?: return@forEach
                     positiveSample(
@@ -1672,6 +1736,7 @@ internal class RealHBandSdkGateway(
             }
 
             override fun onPressureManualDataChange(data: List<PressureManualData>?) {
+                markPacket()
                 data.orEmpty().forEach { item ->
                     val measuredAt = item.timeStamp.toEpochMillisFromSeconds() ?: return@forEach
                     if (item.pressure in MIN_STRESS_SCORE..MAX_STRESS_SCORE) {
@@ -1681,6 +1746,7 @@ internal class RealHBandSdkGateway(
             }
 
             override fun onBloodOxygenDataChange(data: List<BloodOxygenManualData>?) {
+                markPacket()
                 data.orEmpty().forEach { item ->
                     val measuredAt = item.timeStamp.toEpochMillisFromSeconds() ?: return@forEach
                     item.oxygen?.lastOrNull { it in MIN_VALID_SPO2..MAX_VALID_SPO2 }?.let { value ->
@@ -1690,6 +1756,7 @@ internal class RealHBandSdkGateway(
             }
 
             override fun onBodyTemperatureDataChange(data: List<BodyTemperatureManualData>?) {
+                markPacket()
                 data.orEmpty().forEach { item ->
                     val measuredAt = item.timeStamp.toEpochMillisFromSeconds() ?: return@forEach
                     val raw = item.temperature.takeIf { it.isFinite() && it > 0f } ?: return@forEach
@@ -1701,6 +1768,7 @@ internal class RealHBandSdkGateway(
             }
 
             override fun onMetoManualDataChange(data: List<MetoManualData>?) {
+                markPacket()
                 data.orEmpty().forEach { item ->
                     val measuredAt = item.timeStamp.toEpochMillisFromSeconds() ?: return@forEach
                     if (item.meto > 0) {
@@ -1710,6 +1778,7 @@ internal class RealHBandSdkGateway(
             }
 
             override fun onHrvManualDataChange(data: List<HrvManualData>?) {
+                markPacket()
                 data.orEmpty().forEach { item ->
                     val measuredAt = item.timeStamp.toEpochMillisFromSeconds() ?: return@forEach
                     item.hrv?.lastOrNull { it > 0 }?.let { value ->
@@ -1719,6 +1788,7 @@ internal class RealHBandSdkGateway(
             }
 
             override fun onBloodComponentManualDataChange(data: List<BloodComponentManualData>?) {
+                markPacket()
                 data.orEmpty().forEach { item ->
                     val measuredAt = item.timeStamp.toEpochMillisFromSeconds() ?: return@forEach
                     records += item.toPayload(measuredAt, bloodComponentUnits).measurements
@@ -1726,6 +1796,7 @@ internal class RealHBandSdkGateway(
             }
 
             override fun onMiniCheckupManualDataChange(data: List<MiniCheckupManualData>?) {
+                markPacket()
                 data.orEmpty().forEach { item ->
                     val measuredAt = item.timeStamp.toEpochMillisFromSeconds() ?: return@forEach
                     if (RingMetricType.HRV in metrics) {
@@ -1749,7 +1820,10 @@ internal class RealHBandSdkGateway(
             override fun onEmotionManualDataChange(data: List<EmotionManualData>?) = Unit
             override fun onFatigueManualDataChange(data: List<FatigueManualData>?) = Unit
             override fun onSkinConductanceManualDataChange(data: List<SkinConductanceManualData>?) = Unit
-            override fun onReadProgress(progress: Float) = Unit
+            override fun onReadProgress(progress: Float) {
+                lastActivityAt.set(clock())
+                onProgress(normalizeVendorProgress(progress))
+            }
             override fun onReadComplete() {
                 debugLog { "manualHistory metrics=$metrics completed records=${records.size}" }
                 complete.complete(true)
@@ -1762,7 +1836,16 @@ internal class RealHBandSdkGateway(
         withContext(Dispatchers.Main.immediate) {
             manager.readDeviceManualData(writeResponse, 0L, requested, emptyList(), listener)
         }
-        return if (complete.await()) HBandPayload(measurements = records) else HBandPayload()
+        awaitStageWithIdleTimeout(
+            complete = complete,
+            lastActivityAt = lastActivityAt,
+            packetCount = packetCount,
+            maxTimeoutMillis = MANUAL_HISTORY_TIMEOUT_MILLIS,
+            idleAfterDataMillis = STAGE_IDLE_AFTER_DATA_MILLIS,
+            noDataTimeoutMillis = STAGE_NO_DATA_TIMEOUT_MILLIS,
+            stageLabel = "manualHistory",
+        )
+        return HBandPayload(measurements = records)
     }
 
     private suspend fun readEcgHistory(): HBandPayload {
@@ -1920,7 +2003,7 @@ internal class RealHBandSdkGateway(
         withContext(Dispatchers.Main.immediate) {
             manager.readSportStep(writeResponse, ISportDataListener { deferred.complete(it) })
         }
-        val data = deferred.await()
+        val data = withTimeoutOrNull(DAILY_SPORT_TIMEOUT_MILLIS) { deferred.await() } ?: return HBandPayload()
         if (data.step <= 0 && data.dis <= 0.0 && data.kcal <= 0.0) return HBandPayload()
         val observedAt = clock()
         val start = Instant.ofEpochMilli(observedAt).atZone(ZoneId.systemDefault()).toLocalDate()
@@ -1937,19 +2020,36 @@ internal class RealHBandSdkGateway(
     ): HBandPayload {
         val sleep = mutableListOf<HBandSleepRecord>()
         val complete = CompletableDeferred<Unit>()
+        val lastActivityAt = AtomicLong(clock())
+        val packetCount = AtomicInteger(0)
         val listener = object : ISleepDataListener {
             override fun onSleepDataChange(day: String?, data: SleepData?) {
+                lastActivityAt.set(clock())
+                packetCount.incrementAndGet()
                 data?.toDomainSleep()?.let(sleep::add)
             }
-            override fun onSleepProgress(progress: Float) = onProgress(normalizeVendorProgress(progress))
-            override fun onSleepProgressDetail(day: String?, progress: Int) =
+            override fun onSleepProgress(progress: Float) {
+                lastActivityAt.set(clock())
+                onProgress(normalizeVendorProgress(progress))
+            }
+            override fun onSleepProgressDetail(day: String?, progress: Int) {
+                lastActivityAt.set(clock())
                 onProgress(normalizeVendorProgress(progress.toFloat()))
+            }
             override fun onReadSleepComplete() { complete.complete(Unit) }
         }
         withContext(Dispatchers.Main.immediate) {
             manager.readSleepData(writeResponse, listener, watchDataDays(requestedDays))
         }
-        complete.await()
+        awaitStageWithIdleTimeout(
+            complete = complete,
+            lastActivityAt = lastActivityAt,
+            packetCount = packetCount,
+            maxTimeoutMillis = SLEEP_HISTORY_TIMEOUT_MILLIS,
+            idleAfterDataMillis = STAGE_IDLE_AFTER_DATA_MILLIS,
+            noDataTimeoutMillis = STAGE_NO_DATA_TIMEOUT_MILLIS,
+            stageLabel = "sleepHistory",
+        )
         return HBandPayload(sleep = sleep)
     }
 
@@ -1961,10 +2061,19 @@ internal class RealHBandSdkGateway(
         val records = mutableListOf<HBandMetricSample>()
         val activities = HBandDailyActivityAccumulator()
         val complete = CompletableDeferred<Unit>()
+        val lastActivityAt = AtomicLong(clock())
+        val packetCount = AtomicInteger(0)
+        var vendorReportedProgress = false
         val reportsFahrenheit = RingMetricType.TEMPERATURE in metrics &&
             readTemperatureUnit() == ETemperatureUnit.FAHRENHEIT
+        val originDays = watchDataDays(requestedDays).coerceAtMost(MAX_ORIGIN_HISTORY_DAYS)
         val listener = object : IOriginDataListener {
             override fun onOringinFiveMinuteDataChange(data: OriginData?) {
+                lastActivityAt.set(clock())
+                val count = packetCount.incrementAndGet()
+                if (!vendorReportedProgress) {
+                    onProgress((count / 48f).coerceIn(0.08f, 0.92f))
+                }
                 if (data == null) return
                 val measuredAt = data.getmTime()?.toEpochMillis() ?: return
                 if (RingMetricType.STEPS in metrics || RingMetricType.ACTIVITY in metrics) {
@@ -1996,6 +2105,11 @@ internal class RealHBandSdkGateway(
                 }
             }
             override fun onOringinHalfHourDataChange(data: OriginHalfHourData?) {
+                lastActivityAt.set(clock())
+                val count = packetCount.incrementAndGet()
+                if (!vendorReportedProgress) {
+                    onProgress((count / 48f).coerceIn(0.08f, 0.92f))
+                }
                 if (data == null) return
                 if (RingMetricType.HEART_RATE in metrics) {
                     data.halfHourRateDatas.orEmpty().forEach { item ->
@@ -2021,15 +2135,34 @@ internal class RealHBandSdkGateway(
                 }
             }
             override fun onReadOriginProgressDetail(day: Int, date: String?, total: Int, current: Int) {
-                if (total > 0) onProgress((current.toFloat() / total).coerceIn(0f, 1f))
+                lastActivityAt.set(clock())
+                if (total > 0) {
+                    vendorReportedProgress = true
+                    onProgress((current.toFloat() / total).coerceIn(0f, 1f))
+                }
             }
-            override fun onReadOriginProgress(progress: Float) = onProgress(normalizeVendorProgress(progress))
+            override fun onReadOriginProgress(progress: Float) {
+                lastActivityAt.set(clock())
+                val normalized = normalizeVendorProgress(progress)
+                if (normalized > 0f) {
+                    vendorReportedProgress = true
+                    onProgress(normalized)
+                }
+            }
             override fun onReadOriginComplete() { complete.complete(Unit) }
         }
         withContext(Dispatchers.Main.immediate) {
-            manager.readOriginData(writeResponse, listener, watchDataDays(requestedDays))
+            manager.readOriginData(writeResponse, listener, originDays)
         }
-        complete.await()
+        awaitStageWithIdleTimeout(
+            complete = complete,
+            lastActivityAt = lastActivityAt,
+            packetCount = packetCount,
+            maxTimeoutMillis = ORIGIN_HISTORY_TIMEOUT_MILLIS,
+            idleAfterDataMillis = ORIGIN_IDLE_AFTER_DATA_MILLIS,
+            noDataTimeoutMillis = STAGE_NO_DATA_TIMEOUT_MILLIS,
+            stageLabel = "originHistory",
+        )
         return HBandPayload(
             measurements = records,
             activities = activities.records(),
@@ -2378,10 +2511,19 @@ internal class RealHBandSdkGateway(
         const val SCAN_TIMEOUT_MILLIS = 10_000L
         const val CONNECT_TIMEOUT_MILLIS = 35_000L
         const val COMMAND_TIMEOUT_MILLIS = 8_000L
-        const val HISTORY_TIMEOUT_MILLIS = 180_000L
-        const val HISTORY_OPERATION_TIMEOUT_MILLIS = 25_000L
+        const val HISTORY_TIMEOUT_MILLIS = 75_000L
+        const val HISTORY_OPERATION_TIMEOUT_MILLIS = 12_000L
+        const val DAILY_SPORT_TIMEOUT_MILLIS = 6_000L
+        const val SLEEP_HISTORY_TIMEOUT_MILLIS = 12_000L
+        const val ORIGIN_HISTORY_TIMEOUT_MILLIS = 20_000L
+        const val MANUAL_HISTORY_TIMEOUT_MILLIS = 14_000L
+        const val STAGE_IDLE_AFTER_DATA_MILLIS = 3_500L
+        const val ORIGIN_IDLE_AFTER_DATA_MILLIS = 4_500L
+        const val STAGE_NO_DATA_TIMEOUT_MILLIS = 6_500L
+        const val IDLE_POLL_INTERVAL_MILLIS = 400L
+        const val MAX_ORIGIN_HISTORY_DAYS = 2
         const val MEASUREMENT_TIMEOUT_MILLIS = 45_000L
-        const val UNIT_READ_TIMEOUT_MILLIS = 5_000L
+        const val UNIT_READ_TIMEOUT_MILLIS = 2_000L
         const val DAILY_SETTING_READ_TIMEOUT_MILLIS = 2_500L
         const val SPO2_AUTO_DETECT_PROBE_TIMEOUT_MILLIS = 1_500L
         const val DAILY_SETTINGS_REFRESH_TIMEOUT_MILLIS = 12_000L

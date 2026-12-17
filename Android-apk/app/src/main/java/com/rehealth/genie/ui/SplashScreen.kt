@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -80,17 +82,37 @@ internal fun SplashScreen(onStart: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(56.dp))
-            Text("睿禾精灵", color = Color(0xFF08765D), fontSize = 34.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(30.dp))
+            Text("睿禾精灵", color = Color(0xFF08765D), fontSize = 38.sp, fontWeight = FontWeight.Bold)
             Text("你的端侧 AI 健康伙伴", color = Ink, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
-            Spacer(Modifier.height(36.dp))
-            androidx.compose.foundation.Image(
-                painter = painterResource(R.drawable.xiaohelin),
-                contentDescription = "小禾灵",
-                modifier = Modifier.size(260.dp),
-                contentScale = ContentScale.Fit,
-            )
-            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.9f)
+                        .aspectRatio(1f)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(Color.White.copy(alpha = 0.72f), Color.Transparent),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.foundation.Image(
+                        painter = painterResource(R.drawable.xiaohelin),
+                        contentDescription = "小禾灵",
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .aspectRatio(1f),
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Shield, null, tint = Mint, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(7.dp))
@@ -102,7 +124,7 @@ internal fun SplashScreen(onStart: () -> Unit) {
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 6.dp),
             )
-            Spacer(Modifier.height(38.dp))
+            Spacer(Modifier.height(22.dp))
         }
     }
 }
