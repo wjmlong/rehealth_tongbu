@@ -3,14 +3,42 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$workspaceParent = Split-Path -Parent $repoRoot
 $runtimeDir = Join-Path $PSScriptRoot '.local-runtime'
 $secretsDir = Join-Path $PSScriptRoot 'secrets'
-$python = Join-Path $repoRoot 'model-service\.venv\Scripts\python.exe'
-$java = if ($env:JAVA_HOME) {
-    Join-Path $env:JAVA_HOME 'bin\java.exe'
-} else {
-    'D:\Android_Studio\jbr\bin\java.exe'
+
+function Resolve-PreferredBinary {
+    param(
+        [Parameter(Mandatory)][string[]]$Candidates,
+        [Parameter(Mandatory)][string]$FallbackPath
+    )
+    foreach ($candidate in $Candidates) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            return $candidate
+        }
+    }
+    return $FallbackPath
 }
+
+$pathPython = Get-Command python -ErrorAction SilentlyContinue
+$python = Resolve-PreferredBinary -Candidates @(
+    $env:REHEALTH_PYTHON_BIN,
+    (Join-Path $repoRoot 'model-service\.venv\Scripts\python.exe'),
+    (Join-Path $workspaceParent '.local\model\Scripts\python.exe'),
+    $(if ($null -ne $pathPython) { $pathPython.Source } else { '' })
+) -FallbackPath (Join-Path $repoRoot 'model-service\.venv\Scripts\python.exe')
+
+$portableJdk = Get-ChildItem -Path (Join-Path $workspaceParent '.local') -Directory -Filter 'jdk-17*' -ErrorAction SilentlyContinue |
+    ForEach-Object { Join-Path $_.FullName 'bin\java.exe' } |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+    Select-Object -First 1
+$pathJava = Get-Command java -ErrorAction SilentlyContinue
+$java = Resolve-PreferredBinary -Candidates @(
+    $(if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin\java.exe' } else { '' }),
+    $portableJdk,
+    $(if ($null -ne $pathJava) { $pathJava.Source } else { '' }),
+    'D:\Android_Studio\jbr\bin\java.exe'
+) -FallbackPath 'D:\Android_Studio\jbr\bin\java.exe'
 
 New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
 
