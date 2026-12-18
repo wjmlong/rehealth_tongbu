@@ -92,7 +92,8 @@ internal fun SpiritGarden(
     onMetric: (RingMetricType) -> Unit,
     onNewChat: () -> Unit,
     onHistory: () -> Unit,
-    onDetails: () -> Unit,
+    onHealthOverview: () -> Unit,
+    onBriefing: () -> Unit,
 ) {
     val prefs = LocalContext.current.getSharedPreferences("spirit_garden", Context.MODE_PRIVATE)
     var night by remember(owner) { mutableStateOf(prefs.getBoolean("$owner.night", false)) }
@@ -182,13 +183,19 @@ internal fun SpiritGarden(
             Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.glass().clickable { panel = GardenPanel.HEALTH }
-                .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.glass()
+                    .clickable(role = Role.Button, onClickLabel = "滚动到今日健康概览") {
+                        panel = null
+                        onHealthOverview()
+                    }
+                    .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Image(painterResource(R.drawable.xiaohelin), null,
                     Modifier.size(34.dp).background(Color(0xFFDDF6D7), CircleShape))
                 Spacer(Modifier.width(6.dp))
-                Text("小禾灵", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = jade, maxLines = 1)
+                Text("健康概览", fontSize = if (small) 14.sp else 15.sp, fontWeight = FontWeight.Bold, color = jade, maxLines = 1)
             }
             Spacer(Modifier.weight(1f))
             val watch = watchStatusPillPresentation(ring)
@@ -213,7 +220,7 @@ internal fun SpiritGarden(
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem({ Text("新建对话") }, { menu = false; onNewChat() })
                     DropdownMenuItem({ Text("本机会话") }, { menu = false; onHistory() })
-                    DropdownMenuItem({ Text("今日简报") }, { menu = false; panel = null; onDetails() })
+                    DropdownMenuItem({ Text("今日简报") }, { menu = false; panel = null; onBriefing() })
                 }
             }
         }

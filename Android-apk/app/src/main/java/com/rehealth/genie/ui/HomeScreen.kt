@@ -478,12 +478,20 @@ internal fun HomeScreen(
         ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val stageHeight = maxHeight.coerceAtLeast(570.dp)
-                val statusBarHeight = WindowInsets.statusBars.getTop(LocalDensity.current)
+                val cardSpacing = 8.dp
+                val cardTopInset = with(LocalDensity.current) {
+                    WindowInsets.statusBars.getTop(this) + cardSpacing.roundToPx()
+                }
+                fun scrollToCard(index: Int) {
+                    homeScope.launch {
+                        messageListState.animateScrollToItem(index, scrollOffset = -cardTopInset)
+                    }
+                }
                 LazyColumn(
                     state = messageListState,
                     modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(cardSpacing),
                     userScrollEnabled = true,
                 ) {
                     item(key = "hero") {
@@ -502,9 +510,8 @@ internal fun HomeScreen(
                             onMetric = onOpenMetricDetail,
                             onNewChat = chatViewModel::newConversation,
                             onHistory = { showConversationManager = true },
-                            onDetails = {
-                                homeScope.launch { messageListState.animateScrollToItem(2, -statusBarHeight) }
-                            },
+                            onHealthOverview = { scrollToCard(1) },
+                            onBriefing = { scrollToCard(2) },
                         )
                     }
                     item(key = "today-vitals") {
