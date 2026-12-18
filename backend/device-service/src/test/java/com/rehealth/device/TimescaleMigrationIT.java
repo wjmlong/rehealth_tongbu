@@ -67,7 +67,7 @@ class TimescaleMigrationIT {
         clean.flyway().validate();
         MigrateResult second = clean.flyway().migrate();
 
-        assertEquals(5, first.migrationsExecuted);
+        assertEquals(6, first.migrationsExecuted);
         assertEquals(0, second.migrationsExecuted);
         try (Connection connection = clean.connect(); Statement statement = connection.createStatement()) {
             assertEquals(5, scalarInt(statement, """
@@ -108,7 +108,7 @@ class TimescaleMigrationIT {
 
         TimescaleTestDatabase upgraded = createTimescaleDatabase();
         assertEquals(2, upgraded.flywayAtVersion("2").migrate().migrationsExecuted);
-        assertEquals(3, upgraded.flyway().migrate().migrationsExecuted);
+        assertEquals(4, upgraded.flyway().migrate().migrationsExecuted);
         upgraded.flyway().validate();
     }
 

@@ -1,0 +1,409 @@
+name: rehealth
+
+x-common: &common
+  restart: unless-stopped
+  init: true
+  networks:
+    - rehealth-net
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  software-db:
+    <<: *common
+    container_name: rehealth-software-db
+    image: mysql:8.0-debian
+    environment:
+      MYSQL_DATABASE: rehealth_software
+      MYSQL_USER: rehealth_software
+      MYSQL_PASSWORD_FILE: /run/secrets/software_db_password
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/software_db_root_password
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+      - --max-connections=200
+    secrets:
+      - software_db_password
+      - software_db_root_password
+    volumes:
+      - /home/lab/data/rehealth/mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$(tr -d '\\r\\n' < /run/secrets/software_db_password) mysqladmin ping -h 127.0.0.1 -u rehealth_software --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 45s
+
+  hardware-db:
+    <<: *common
+    container_name: rehealth-hardware-db
+    image: timescale/timescaledb:2.21.1-pg17
+    environment:
+      POSTGRES_DB: rehealth_hardware
+      POSTGRES_USER: rehealth_hardware
+      POSTGRES_PASSWORD_FILE: /run/secrets/hardware_db_password
+      TZ: UTC
+    secrets:
+      - hardware_db_password
+    volumes:
+      - /home/lab/data/rehealth/timescale:/var/lib/postgresql/data
+      - ./deploy/timescale/init.sql:/docker-entrypoint-initdb.d/001-init-timescale.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rehealth_hardware -d rehealth_hardware"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  redis:
+    <<: *common
+    container_name: rehealth-redis
+    image: redis:7.4.5-alpine
+    command: ["sh", "-ec", "exec redis-server --appendonly yes --requirepass \"$$(tr -d '\\r\\n' < /run/secrets/redis_password)\""]
+    secrets:
+      - redis_password
+    volumes:
+      - /home/lab/data/rehealth/redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$(tr -d '\\r\\n' < /run/secrets/redis_password) redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  kafka:
+    <<: *common
+    container_name: rehealth-kafka
+    image: apache/kafka:4.3.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: CONTROLLER://:9093,INTERNAL://:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+    volumes:
+      - /home/lab/data/rehealth/kafka:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+
+  kafka-init:
+    container_name: rehealth-kafka-init
+    image: apache/kafka:4.3.1
+    restart: "no"
+    networks:
+      - rehealth-net
+    environment:
+      REHEALTH_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REHEALTH_KAFKA_MAIN_PARTITIONS: "12"
+      REHEALTH_KAFKA_DLQ_PARTITIONS: "3"
+      REHEALTH_KAFKA_REPLICATION_FACTOR: "1"
+    command: ["/bin/sh", "/etc/rehealth/kafka/provision-topics.sh"]
+    volumes:
+      - ./deploy/kafka/provision-topics.sh:/etc/rehealth/kafka/provision-topics.sh:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  model-service:
+    <<: *common
+    container_name: rehealth-model-service
+    image: rehealth/model-service:190-20261218
+    build:
+      context: .
+      dockerfile: docker/model-service.Dockerfile
+    environment:
+      REHEALTH_RUNTIME_MODE: ${REHEALTH_RUNTIME_MODE:-development}
+      REHEALTH_CVD_ARTIFACT_ROOT: /opt/rehealth/models
+      REHEALTH_CVD_MODEL_PATH: /opt/rehealth/models/rehealth_v2_final.pkl
+      REHEALTH_CVD_FEATURE_ORDER_PATH: /opt/rehealth/models/feature_cols_v2.pkl
+      REHEALTH_CVD_MODEL_META_PATH: /opt/rehealth/models/model_meta_v2.json
+      REHEALTH_CVD_CAT_COLS_PATH: /opt/rehealth/models/cat_cols_v2.pkl
+      REHEALTH_AGENT_INTERNAL_TOKEN_FILE: /run/secrets/internal_service_credential
+      REHEALTH_AGENT_PROVIDER_ENABLED: ${REHEALTH_AGENT_PROVIDER_ENABLED:-false}
+      REHEALTH_AGENT_PROVIDER_BASE_URL: ${REHEALTH_AGENT_PROVIDER_BASE_URL:-https://api.deepseek.com}
+      REHEALTH_AGENT_PROVIDER_MODEL: ${REHEALTH_AGENT_PROVIDER_MODEL:-deepseek-v4-flash}
+    secrets:
+      - internal_service_credential
+      - provider_credential
+    volumes:
+      - /home/lab/data/rehealth/models:/opt/rehealth/models:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  pias:
+    <<: *common
+    container_name: rehealth-pias
+    image: rehealth/pias:190-20261218
+    build:
+      context: .
+      dockerfile: docker/pias.Dockerfile
+    environment:
+      REHEALTH_RUNTIME_MODE: ${REHEALTH_RUNTIME_MODE:-development}
+      REHEALTH_INTERNAL_SERVICE_CREDENTIAL_FILE: /run/secrets/internal_service_credential
+    secrets:
+      - internal_service_credential
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health/readiness', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+      start_period: 25s
+
+  jeecg-boot:
+    <<: *common
+    container_name: rehealth-jeecg-boot
+    image: rehealth/jeecg-system:190-20261218
+    build:
+      context: .
+      dockerfile: docker/jeecg.Dockerfile
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_PROFILES_ACTIVE: ${REHEALTH_RUNTIME_MODE:-development}
+      REHEALTH_RUNTIME_MODE: ${REHEALTH_RUNTIME_MODE:-development}
+      REHEALTH_INSURANCE_TENANT_MEMBERSHIP_DEV_SCOPE_ENABLED: ${REHEALTH_INSURANCE_TENANT_MEMBERSHIP_DEV_SCOPE_ENABLED:-true}
+      SPRING_QUARTZ_PROPERTIES_ORG_QUARTZ_JOBSTORE_TABLEPREFIX: qrtz_
+      SPRING_CLOUD_NACOS_CONFIG_ENABLED: "false"
+      SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+      SPRING_CLOUD_NACOS_CONFIG_IMPORT_CHECK_ENABLED: "false"
+      SPRING_DATASOURCE_DYNAMIC_PRIMARY: master
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_URL: "jdbc:mysql://software-db:3306/rehealth_software?characterEncoding=UTF-8&useUnicode=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai"
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_USERNAME: rehealth_software
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_HARDWARE_URL: "jdbc:mysql://software-db:3306/rehealth_software?characterEncoding=UTF-8&useUnicode=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai"
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_HARDWARE_USERNAME: rehealth_software
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      JEECG_REDISSON_ADDRESS: redis:6379
+      REHEALTH_SOFTWARE_DB_ENABLED: "true"
+      REHEALTH_QA_SYNTHETIC_ATTRIBUTION_HISTORY_ENABLED: ${REHEALTH_QA_SYNTHETIC_ATTRIBUTION_HISTORY_ENABLED:-true}
+      REHEALTH_DEVICE_SERVICE_ENABLED: "true"
+      REHEALTH_DEVICE_SERVICE_BASE_URL: http://device-service:8091
+      REHEALTH_TIMESCALE_ENABLED: "true"
+      REHEALTH_MODEL_SERVICE_BASE_URL: http://model-service:8000
+      REHEALTH_REQUIRE_REAL_MODEL: "true"
+      REHEALTH_ATTRIBUTION_SERVICE_BASE_URL: http://pias:8010
+      REHEALTH_ATTRIBUTION_MODE: pias
+      REHEALTH_ATTRIBUTION_PROVENANCE: pias
+      REHEALTH_INTERNAL_SERVICE_CREDENTIAL_FILE: /run/secrets/internal_service_credential
+      REHEALTH_DEVICE_SERVICE_INTERNAL_TOKEN_FILE: /run/secrets/internal_service_credential
+      REHEALTH_ATTRIBUTION_SERVICE_INTERNAL_TOKEN_FILE: /run/secrets/internal_service_credential
+      REHEALTH_AGENT_INTERNAL_TOKEN_FILE: /run/secrets/internal_service_credential
+      REHEALTH_HEALTH_AGENT_ENGINE: ${REHEALTH_HEALTH_AGENT_ENGINE:-langchain4j}
+      REHEALTH_LLM_BASE_URL: ${REHEALTH_LLM_BASE_URL:-https://api.deepseek.com}
+      REHEALTH_LLM_MODEL: ${REHEALTH_LLM_MODEL:-deepseek-v4-flash}
+      REHEALTH_LLM_MAX_TOKENS: ${REHEALTH_LLM_MAX_TOKENS:-1600}
+      REHEALTH_VISION_ENABLED: ${REHEALTH_VISION_ENABLED:-false}
+      REHEALTH_VISION_BASE_URL: ${REHEALTH_VISION_BASE_URL:-https://api.openai.com/v1}
+      REHEALTH_VISION_MODEL: ${REHEALTH_VISION_MODEL:-gpt-5.6-luna}
+      REHEALTH_VISION_TIMEOUT_SECONDS: ${REHEALTH_VISION_TIMEOUT_SECONDS:-75}
+      REHEALTH_KAFKA_CONSUMER_ENABLED: "true"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JEECG_SMS_DEV_MODE: ${JEECG_SMS_DEV_MODE:-true}
+      JEECG_SMS_DYPNS_ENABLED: ${JEECG_SMS_DYPNS_ENABLED:-false}
+      JEECG_SMS_DYPNS_SIGN_NAME: ${JEECG_SMS_DYPNS_SIGN_NAME:-}
+      JEECG_SMS_DYPNS_REGISTER_TEMPLATE_CODE: ${JEECG_SMS_DYPNS_REGISTER_TEMPLATE_CODE:-100001}
+      JEECG_SMS_DYPNS_SCHEME_NAME: ${JEECG_SMS_DYPNS_SCHEME_NAME:-rehealth-register}
+      JEECG_SMS_DYPNS_CODE_LENGTH: ${JEECG_SMS_DYPNS_CODE_LENGTH:-6}
+      JEECG_SMS_DYPNS_VALID_MINUTES: ${JEECG_SMS_DYPNS_VALID_MINUTES:-5}
+      JEECG_SMS_DYPNS_INTERVAL_SECONDS: ${JEECG_SMS_DYPNS_INTERVAL_SECONDS:-60}
+      JEECG_SMS_ALIYUN_ENABLED: ${JEECG_SMS_ALIYUN_ENABLED:-false}
+      JEECG_SMS_ALIYUN_SIGN_NAME: ${JEECG_SMS_ALIYUN_SIGN_NAME:-}
+      JEECG_SMS_ALIYUN_LOGIN_TEMPLATE_CODE: ${JEECG_SMS_ALIYUN_LOGIN_TEMPLATE_CODE:-}
+      REHEALTH_VIOMI_ENABLED: ${REHEALTH_VIOMI_ENABLED:-true}
+      REHEALTH_VIOMI_APP_ID: ${REHEALTH_VIOMI_APP_ID:-}
+      REHEALTH_VIOMI_APP_KEY: ${REHEALTH_VIOMI_APP_KEY:-}
+      REHEALTH_VIOMI_REQUIRE_AUTH: "true"
+      REHEALTH_VIOMI_COMMAND_HEART_RATE: ${REHEALTH_VIOMI_COMMAND_HEART_RATE:-0}
+      REHEALTH_VIOMI_COMMAND_BLOOD_PRESSURE: ${REHEALTH_VIOMI_COMMAND_BLOOD_PRESSURE:-0}
+      REHEALTH_VIOMI_COMMAND_BLOOD_OXYGEN: ${REHEALTH_VIOMI_COMMAND_BLOOD_OXYGEN:-0}
+    secrets:
+      - software_db_password
+      - redis_password
+      - internal_service_credential
+      - provider_credential
+      - vision_provider_credential
+      - aliyun_sms_access_key_id
+      - aliyun_sms_access_key_secret
+    depends_on:
+      software-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      model-service:
+        condition: service_healthy
+      pias:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/jeecg-boot/rehealth/mobile/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+  device-service:
+    <<: *common
+    container_name: rehealth-device-service
+    image: rehealth/device-service:190-20261218
+    build:
+      context: .
+      dockerfile: docker/device-service.Dockerfile
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_PROFILES_ACTIVE: ${REHEALTH_RUNTIME_MODE:-development}
+      REHEALTH_HARDWARE_DB_ENABLED: "true"
+      REHEALTH_HARDWARE_DB_URL: jdbc:postgresql://hardware-db:5432/rehealth_hardware
+      REHEALTH_HARDWARE_DB_USERNAME: rehealth_hardware
+      REHEALTH_HARDWARE_DB_PASSWORD_FILE: /run/secrets/hardware_db_password
+      REHEALTH_IDENTITY_ENABLED: "true"
+      REHEALTH_IDENTITY_BASE_URL: http://jeecg-boot:8080/jeecg-boot/rehealth/internal/v1/identity
+      REHEALTH_IDENTITY_READINESS_URL: http://jeecg-boot:8080/jeecg-boot/rehealth/internal/v1/identity/ready
+      REHEALTH_INTERNAL_SERVICE_CREDENTIAL_FILE: /run/secrets/internal_service_credential
+      REHEALTH_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REHEALTH_KAFKA_PUBLISHER_ENABLED: "true"
+      REHEALTH_KAFKA_SECURITY_PROTOCOL: PLAINTEXT
+      MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: always
+      SERVER_PORT: "8091"
+    secrets:
+      - hardware_db_password
+      - internal_service_credential
+    depends_on:
+      hardware-db:
+        condition: service_healthy
+      jeecg-boot:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8091/actuator/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+      start_period: 40s
+
+  edge:
+    <<: *common
+    container_name: rehealth-edge
+    image: nginx:1.27-alpine
+    ports:
+      - "127.0.0.1:18085:8080"
+      - "10.16.16.190:18085:8080"
+    volumes:
+      - ./edge/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      jeecg-boot:
+        condition: service_healthy
+      device-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/healthz | grep -q ok"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  website-redis:
+    <<: *common
+    container_name: rehealth-website-redis
+    image: redis:7.4.5-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - /home/lab/data/rehealth/website-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  website-backend:
+    <<: *common
+    container_name: rehealth-website-backend
+    image: rehealth/website-backend:190-20261218
+    build:
+      context: .
+      dockerfile: docker/website-backend.Dockerfile
+    environment:
+      APP_ENV: development
+      REDIS_URL: redis://website-redis:6379/0
+      REHEALTH_CORS_ORIGINS: http://10.16.16.190:18086,http://localhost:18086,http://127.0.0.1:18086
+      WEB_CONCURRENCY: "2"
+      REHEALTH_APP_BASE_URL: http://jeecg-boot:8080/jeecg-boot
+      REHEALTH_AUTH_BASE_URL: http://jeecg-boot:8080/jeecg-boot
+      REHEALTH_APP_TIMEOUT_SECONDS: "15"
+      REHEALTH_AUTH_TIMEOUT_SECONDS: "15"
+      REHEALTH_APP_TLS_VERIFY: "false"
+      REHEALTH_AUTH_TLS_VERIFY: "false"
+      REHEALTH_WEBSITE_SESSION_MINUTES: "120"
+      REHEALTH_SESSION_COOKIE_SECURE: "false"
+    depends_on:
+      website-redis:
+        condition: service_healthy
+      jeecg-boot:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  website-web:
+    <<: *common
+    container_name: rehealth-website-web
+    image: nginx:1.27-alpine
+    ports:
+      - "127.0.0.1:18086:80"
+      - "10.16.16.190:18086:80"
+    volumes:
+      - ./website/frontend:/usr/share/nginx/html:ro
+      - ./edge/website-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      website-backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:80/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+secrets:
+  software_db_password:
+    file: /home/lab/data/rehealth/secrets/software_db_password
+  software_db_root_password:
+    file: /home/lab/data/rehealth/secrets/software_db_root_password
+  hardware_db_password:
+    file: /home/lab/data/rehealth/secrets/hardware_db_password
+  redis_password:
+    file: /home/lab/data/rehealth/secrets/redis_password
+  internal_service_credential:
+    file: /home/lab/data/rehealth/secrets/internal_service_credential
+  provider_credential:
+    file: /home/lab/data/rehealth/secrets/provider_credential
+  vision_provider_credential:
+    file: /home/lab/data/rehealth/secrets/vision_provider_credential
+  aliyun_sms_access_key_id:
+    file: /home/lab/data/rehealth/secrets/aliyun_sms_access_key_id
+  aliyun_sms_access_key_secret:
+    file: /home/lab/data/rehealth/secrets/aliyun_sms_access_key_secret
+
+networks:
+  rehealth-net:
+    name: rehealth-net
+    driver: bridge

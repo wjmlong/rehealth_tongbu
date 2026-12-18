@@ -1,7 +1,22 @@
 # ReHealth 当前状态
 
-> 最后核对：2026-12-16。本文档是仓库唯一的当前状态入口；历史验收记录只保存在
+> 最后核对：2026-12-18。本文档是仓库唯一的当前状态入口；历史验收记录只保存在
 > `docs/archive/acceptance/`，不得作为当前实现或发布状态的依据。
+
+## 2026-12-18 Mac 后端退役、190 + 47.80.30.228 frp 永久切换、新正式签名密钥与真机公网 HTTPS 闭环
+
+- **Mac 后端正式退役与 `10.16.16.190` 永久切换**：原 Mac 常驻后端（`wjmlong_mac` / `Horse-Plus7_mac`）及 `ssh -R` 反向隧道于 2026-12-18 退役；全套 12 个长驻容器（`software-db` MySQL 8.0、`hardware-db` TimescaleDB PG17、`redis`、`kafka`、`model-service` 加载真实 `rehealth_v2_final.pkl`、`pias`、`jeecg-boot`、`device-service`、`edge`、`website-redis`、`website-backend`、`website-web`）永久托管于 AI Lab **`10.16.16.190`**（`/home/lab/apps/rehealth`，数据/模型/密钥/每日 03:30 备份位于 `/home/lab/data/rehealth`），经 `frpc`（`rehealth-api` `127.0.0.1:18085 -> 18080`）接入阿里云 **`47.80.30.228`** `frps` 与宝塔 Nginx `:443` 对外提供 `https://rehealth.youngjimmy.store/jeecg-boot/`；内网官网与保险工作台为 `http://10.16.16.190:18086`。
+- **生产修复与部署套件回流 Git**：
+  - TimescaleDB 迁移编号冲突修复：`V5__outbox_claim_and_batch_digest.sql` 重命名为 `V6__outbox_claim_and_batch_digest.sql`（与 `V5__add_sleep_total_minutes.sql` 共存），同步更新 `TimescaleMigrationIT`（`5->6`、`3->4`）；
+  - `model-service/requirements.txt` 锁定 `numpy==1.26.4`（配合 `catboost==1.2.8` / `scipy==1.17.1` / `pandas==2.3.3`）防止 `NumPy 2.4+ X86_V2` 在旧指令集宿主机崩溃；
+  - 190 实测验证部署套件（`docker-compose.190.yml`、`docker/*.Dockerfile`、`docker/*.sh`、`edge/nginx.conf` 含 `/jeecg-boot/rehealth/mobile/measurements/` 直连 `device-service:8091` 写 TimescaleDB + Outbox、`edge/website-nginx.conf`、`ops/*.sh` 与 `ops/OPS_RUNBOOK.md`，不含 `.env`/`secrets`/`artifacts`）已归档至 `backend/deploy/rehealth-190/`。
+- **新正式 Android Release 签名密钥（替代丢失的原 Mac 密钥库）**：
+  - 在仓库外生成 10,000 天有效期的 RSA-4096 PKCS12 密钥库（别名 `rehealth_release`，`CN=ReHealth AI, OU=Mobile, O=Ruihe Health, L=Shanghai, ST=Shanghai, C=CN`），双备份存于 Windows `d:\rehealth\.local\secrets\` 与 `10.16.16.190:/home/lab/data/rehealth/secrets/android-signing/`（`0700`/`0600`，不入 Git）；
+  - **新签名证书 SHA-256 指纹**：`13:A6:39:D5:3F:47:D3:B4:FA:B3:94:D2:EB:DD:78:93:FE:37:E4:7A:7E:50:01:D2:0C:FA:E3:7A:1C:C8:40:6E`；
+  - `verifyPublishConfiguration assembleRelease` 与 `apksigner verify --print-certs`（APK Signature Scheme v2）全部通过，最新 `1.0.0 (versionCode 1)` 签名 Release APK 大小 `50,417,558` 字节，SHA-256：`9ce7796edfa973bbbf0d10426f477c5c6c353b20d8ad5b367b6c3f92dd9410cf`（已同步备份至 `190`）。
+- **OnePlus 10T 真机公网 HTTPS 注册与全链路验收**：
+  - OnePlus 10T（`1334da01` / `CPH2415` / Android 15）在清除 `adb reverse` 后直连公网 `https://rehealth.youngjimmy.store/jeecg-boot/` 完成手机号 `13900181220` 短信注册、自动登录进入首页、四 Tab（首页 3D 小禾灵 / 数据页 MT116 卡片与真实云端心血管风险评估 / 洞察页 RHI/RDI/CVD-16 / 我的页已登录档案）实时联调及冷重启会话保持，logcat 零 `FATAL EXCEPTION`/ANR/`502`；
+  - 黑盒与数据库级验证（`13900181218` + `local_app_9101_02` + `local_insurance_manager_01`）确认 HTTP→HTTPS 301、伪造内部头 401 拦截、遥测批次经 `device-service` 落 `rehealth_hardware` TimescaleDB（含 `total_sleep_minutes`）与 `hardware_outbox=PUBLISHED`、真实 CatBoost v2 (`rehealth_v2_final.pkl`, `isMock=false`) 原生 SHAP 评分、PIAS 归因与 `10.16.16.190:18086` 保险工作台全部 HTTP 200。
 
 ## 2026-12-16 RH-5 / RH-6 / RH-7 / RH-11 保险二期闭环、官网安全收敛与 Android 上架合规
 
