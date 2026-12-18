@@ -120,7 +120,7 @@ private class SpiritView(context: Context, initial: GardenPose, val failed: () -
                 }
                 val interval = if (visible && animate) 33L else 100L
                 handler.postDelayed(this, (interval - (SystemClock.uptimeMillis() - start)).coerceAtLeast(1L))
-            } catch (e: RuntimeException) {
+            } catch (e: Exception) {
                 if (!closed) {
                     Log.w("GardenGL", "3D unavailable, showing the illustrated companion", e)
                     this@SpiritView.post { if (!closed) failed() }

@@ -96,7 +96,7 @@ internal fun SpiritGarden(
 ) {
     val prefs = LocalContext.current.getSharedPreferences("spirit_garden", Context.MODE_PRIVATE)
     var night by remember(owner) { mutableStateOf(prefs.getBoolean("$owner.night", false)) }
-    var hat by remember(owner) { mutableStateOf(Headwear.entries.firstOrNull { it.name == prefs.getString("$owner.hat", "") } ?: Headwear.BLOOM) }
+    var hat by remember(owner) { mutableStateOf(Headwear.entries.firstOrNull { it.name == prefs.getString("$owner.hat", "") } ?: Headwear.NONE) }
     var glasses by remember(owner) { mutableStateOf(Eyewear.entries.firstOrNull { it.name == prefs.getString("$owner.eyes", "") } ?: Eyewear.NONE) }
     var accessory by remember(owner) { mutableStateOf(Accessory.entries.firstOrNull { it.name == prefs.getString("$owner.bag", "") } ?: Accessory.NONE) }
     var panel by rememberSaveable(owner) { mutableStateOf<GardenPanel?>(null) }

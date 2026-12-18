@@ -1,10 +1,13 @@
 package com.rehealth.genie.ui.garden
 
 import android.content.res.Resources
+import android.graphics.BitmapFactory
 import android.opengl.GLES20 as GL
+import android.opengl.GLUtils
 import android.opengl.Matrix
 import androidx.annotation.RawRes
 import com.rehealth.genie.R
+import java.nio.Buffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -12,12 +15,16 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Immutable parametric meshes, uploaded once per EGL context. Position and normal are interleaved. */
-internal class GardenMesh private constructor(rows: Int, columns: Int, point: (Double, Double) -> FloatArray) {
+/** Uploaded once per EGL context. The character has UVs, the procedural props do not. */
+internal class GardenMesh private constructor(private val count: Int, val textured: Boolean) {
     private val buffers = IntArray(2)
-    private val count = rows * columns * 6
 
-    init {
+    constructor(part: SpiritPart) : this(part.indices.remaining() / 2, true) {
+        upload(part.vertices, part.vertices.remaining(), part.indices)
+    }
+
+    private constructor(rows: Int, columns: Int, point: (Double, Double) -> FloatArray) :
+        this(rows * columns * 6, false) {
         val stride = columns + 1
         val vertices = ByteBuffer.allocateDirect((rows + 1) * stride * 24)
             .order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -32,9 +39,13 @@ internal class GardenMesh private constructor(rows: Int, columns: Int, point: (D
         }
         vertices.position(0)
         indices.position(0)
+        upload(vertices, vertices.capacity() * 4, indices)
+    }
+
+    private fun upload(vertices: Buffer, size: Int, indices: Buffer) {
         GL.glGenBuffers(2, buffers, 0)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buffers[0])
-        GL.glBufferData(GL.GL_ARRAY_BUFFER, vertices.capacity() * 4, vertices, GL.GL_STATIC_DRAW)
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, size, vertices, GL.GL_STATIC_DRAW)
         GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, buffers[1])
         GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, count * 2, indices, GL.GL_STATIC_DRAW)
     }
@@ -42,8 +53,15 @@ internal class GardenMesh private constructor(rows: Int, columns: Int, point: (D
     fun draw() {
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buffers[0])
         GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, buffers[1])
-        GL.glVertexAttribPointer(0, 3, GL.GL_FLOAT, false, 24, 0)
-        GL.glVertexAttribPointer(1, 3, GL.GL_FLOAT, false, 24, 12)
+        val stride = if (textured) 32 else 24
+        GL.glVertexAttribPointer(0, 3, GL.GL_FLOAT, false, stride, 0)
+        GL.glVertexAttribPointer(1, 3, GL.GL_FLOAT, false, stride, 12)
+        if (textured) {
+            GL.glEnableVertexAttribArray(2)
+            GL.glVertexAttribPointer(2, 2, GL.GL_FLOAT, false, stride, 24)
+        } else {
+            GL.glDisableVertexAttribArray(2)
+        }
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_SHORT, 0)
     }
 
@@ -86,9 +104,9 @@ internal class GardenMesh private constructor(rows: Int, columns: Int, point: (D
         /** The arms curve from the outside hinges to the ears along the cheeks. */
         fun temple() = GardenMesh(10, 28) { v, u ->
             val angle = 2 * PI * v
-            val x = .478 + .20 * (2 * u - u * u)
-            val z = .60 - .595 * u
-            val slope = .40 * (1 - u) / .595
+            val x = .46 + .218 * (2 * u - u * u)
+            val z = .546 - .541 * u
+            val slope = .436 * (1 - u) / .541
             val nx = cos(angle) / sqrt(1 + slope * slope)
             val nz = nx * slope
             floatArrayOf(
@@ -112,7 +130,6 @@ internal class GardenMesh private constructor(rows: Int, columns: Int, point: (D
 
 internal class GardenPainter(private val resources: Resources) {
     val sphere = GardenMesh.bud()
-    val head = GardenMesh.bud(.135, detail = 40)
     val body = GardenMesh.bud(.19, detail = 26)
     val sprout = GardenMesh.bud(.53, .48, 28)
     val hoop = GardenMesh.loop(.075)
@@ -136,6 +153,7 @@ internal class GardenPainter(private val resources: Resources) {
         GL.glAttachShader(it, shader(GL.GL_FRAGMENT_SHADER, R.raw.garden_fragment))
         GL.glBindAttribLocation(it, 0, "position")
         GL.glBindAttribLocation(it, 1, "normal")
+        GL.glBindAttribLocation(it, 2, "texcoord")
         GL.glLinkProgram(it)
         val result = IntArray(1)
         GL.glGetProgramiv(it, GL.GL_LINK_STATUS, result, 0)
@@ -147,6 +165,34 @@ internal class GardenPainter(private val resources: Resources) {
         GL.glEnable(GL.GL_BLEND)
         GL.glBlendFunc(GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
     }
+    class Part(part: SpiritPart) {
+        val x = part.x
+        val y = part.y
+        val z = part.z
+        val mesh = GardenMesh(part)
+    }
+
+    // This context only binds one texture. EGL teardown frees it and the model buffers.
+    val character: Map<String, Part> = run {
+        val asset = SpiritModel(resources.openRawResource(R.raw.xiaohelin).use { it.readBytes() })
+        val bitmap = checkNotNull(BitmapFactory.decodeByteArray(asset.atlas, 0, asset.atlas.size))
+        try {
+            val texture = IntArray(1)
+            GL.glGenTextures(1, texture, 0)
+            GL.glActiveTexture(GL.GL_TEXTURE0)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, texture[0])
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR_MIPMAP_LINEAR)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+            GLUtils.texImage2D(GL.GL_TEXTURE_2D, 0, bitmap, 0)
+            GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
+            GL.glUniform1i(GL.glGetUniformLocation(program, "atlas"), 0)
+            check(GL.glGetError() == GL.GL_NO_ERROR)
+        } finally {
+            bitmap.recycle()
+        }
+        asset.parts.mapValues { Part(it.value) }
+    }
+
     private val projection = GL.glGetUniformLocation(program, "projection")
     private val model = GL.glGetUniformLocation(program, "model")
     private val tint = GL.glGetUniformLocation(program, "tint")
@@ -163,6 +209,14 @@ internal class GardenPainter(private val resources: Resources) {
         Matrix.orthoM(matrix, 0, -span * w / h / 2, span * w / h / 2, -span * (1 - ground), span * ground, -8f, 8f)
         GL.glUniformMatrix4fv(projection, 1, false, matrix, 0)
         GL.glUniform1f(night, dusk)
+    }
+
+    fun part(
+        parent: FloatArray, part: Part, roll: Float = 0f, pitch: Float = 0f,
+        yScale: Float = 1f, finish: Int = SKIN, color: Int = 0xFFFFFF,
+    ) {
+        draw(parent, part.x, part.y, part.z, 1f, yScale, 1f, color, part.mesh,
+            roll = roll, pitch = pitch, finish = finish)
     }
 
     fun draw(
@@ -185,9 +239,8 @@ internal class GardenPainter(private val resources: Resources) {
 
     companion object {
         const val SATIN = 0
-        const val FACE = 1
+        const val SKIN = 1
         const val IRIS = 2
-        const val TORSO = 3
         const val LIGHT = 4
         const val SHADOW = 5
     }
