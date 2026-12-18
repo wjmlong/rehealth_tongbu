@@ -1,6 +1,7 @@
 package com.rehealth.genie.ui.garden
 
 import java.io.File
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -30,6 +31,26 @@ class SpiritModelTest {
             while (indices.hasRemaining()) {
                 assertTrue((indices.get().toInt() and 65535) < count, name)
             }
+        }
+    }
+
+    @Test
+    fun profileCurvesOutBelowBothEyesAndReturnsAtTheChin() {
+        val vertices = SpiritModel(raw).parts.getValue("Head").vertices.asFloatBuffer()
+        fun front(x: Float, y: Float): Float {
+            var depth = 0f
+            for (i in 0 until vertices.limit() step 8) {
+                if (abs(vertices[i] - x) < .038f && abs(vertices[i + 1] - y) < .035f) {
+                    depth = maxOf(depth, vertices[i + 2])
+                }
+            }
+            assertTrue(depth > .2f, "Missing face surface near ($x, $y)")
+            return depth
+        }
+        for (x in listOf(-.275f, .275f)) {
+            val cheek = front(x, -.285f)
+            assertTrue(cheek > front(x, -.106f) + .03f)
+            assertTrue(cheek > front(x, -.50f) + .09f)
         }
     }
 

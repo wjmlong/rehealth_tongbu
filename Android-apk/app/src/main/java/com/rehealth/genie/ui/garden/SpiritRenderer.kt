@@ -147,11 +147,11 @@ internal class SpiritRenderer(resources: Resources) {
         for (i in signs.indices) {
             val s = signs[i]
             val eye = eyes[i]
-            Matrix.translateM(eye, 0, face, 0, s * .237f, -.105f, .532f)
+            Matrix.translateM(eye, 0, face, 0, s * .237f, -.105f, .565f)
             Matrix.rotateM(eye, 0, s * 19f, 0f, 1f, 0f)
-            Matrix.rotateM(eye, 0, 6f, 1f, 0f, 0f)
+            Matrix.rotateM(eye, 0, 2f, 1f, 0f, 0f)
             if (smiling || open < .20f) {
-                draw(eye, .04f * s, -.031f, .003f, .093f, .052f, .09f, 0x113834, arc)
+                draw(eye, .04f * s, -.031f, .007f, .093f, .052f, .09f, 0x113834, arc)
             } else {
                 part(face, eyeParts[i], yScale = open, finish = IRIS)
             }
@@ -163,28 +163,28 @@ internal class SpiritRenderer(resources: Resources) {
                     draw(eye, -.069f, .065f, .107f, .058f, .013f, .005f, 0xBCD6E8, roll = 46f)
                 }
                 draw(face, 0f, -.124f, 0f, s, 1f, 1f, frame, temple)
-                draw(face, s * .46f, -.124f, .545f, .024f, .024f, .024f, 0xFFD07D)
+                draw(face, s * .46f, -.124f, .578f, .024f, .024f, .024f, 0xFFD07D)
             }
         }
         if (glasses != Eyewear.NONE) {
-            draw(face, 0f, -.124f, .678f, .102f, .016f, .018f,
+            draw(face, 0f, -.124f, .711f, .102f, .016f, .018f,
                 if (glasses == Eyewear.ROUND) 0x8B572D else 0x243548)
         }
     }
 
     private fun headwear(hat: Headwear) = with(gl) {
         when (hat) {
-            Headwear.BLOOM -> flower(face, .435f, .306f, .341f, .16f)
+            Headwear.BLOOM -> flower(face, .442f, .356f, .376f, .16f)
             Headwear.CROWN -> {
-                draw(face, 0f, .468f, 0f, 1f, 1f, 1f, 0xFFBB32, crown)
-                draw(face, 0f, .494f, 0f, .331f, .329f, .417f, 0xFFD972, hoop, pitch = 90f)
+                draw(face, 0f, .465f, -.082f, 1.53f, 1f, 1.53f, 0xFFBB32, crown)
+                draw(face, 0f, .491f, -.082f, .51f, .51f, .48f, 0xFFD972, hoop, pitch = 90f)
                 for (i in 0..4) {
                     val a = i * 2f * PI.toFloat() / 5f
-                    draw(face, .38f * sin(a), .792f, .38f * cos(a), .042f, .043f, .042f, 0xFFF0A1)
+                    draw(face, .58f * sin(a), .789f, .58f * cos(a) - .082f, .042f, .043f, .042f, 0xFFF0A1)
                 }
-                draw(face, 0f, .59f, .351f, .081f, .091f, .032f, 0xFFE9A0)
-                draw(face, 0f, .591f, .371f, .058f, .069f, .034f, 0xF94C63)
-                draw(face, -.022f, .616f, .399f, .013f, .014f, .008f, 0xFFE9DD)
+                draw(face, 0f, .587f, .457f, .081f, .091f, .032f, 0xFFE9A0)
+                draw(face, 0f, .588f, .477f, .058f, .069f, .034f, 0xF94C63)
+                draw(face, -.022f, .613f, .505f, .013f, .014f, .008f, 0xFFE9DD)
             }
             Headwear.NONE -> Unit
         }

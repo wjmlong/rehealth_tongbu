@@ -3,6 +3,7 @@
 Y up, face toward +Z. Pivots and node names are shared with the Android renderer.
 No input artwork, external textures, Blender installation or network access required.
 """
+import argparse
 import json
 import math
 from pathlib import Path
@@ -11,13 +12,15 @@ import zlib
 
 import numpy as np
 
+from mesh_head import CREDIT, Head, align, depth
+
 OUT = Path(__file__).resolve().parents[2] / 'app/src/main/res/raw/xiaohelin.glb'
 PI = math.pi
 # Pixel rectangles on the base colour atlas. Four texel gutters avoid bilinear bleed.
 TILES = {
     'head': (0, 0, 1024, 512), 'eye': (0, 512, 512, 512),
-    'smile': (512, 512, 256, 192), 'bud': (768, 512, 128, 192),
-    'ear': (896, 512, 128, 192), 'torso': (512, 704, 256, 256),
+    'smile': (512, 512, 256, 192),
+    'torso': (512, 704, 256, 256),
     'arm': (768, 704, 128, 256), 'foot': (896, 704, 128, 256),
     'collar': (512, 960, 128, 64), 'ring': (640, 960, 128, 64),
     'brow': (768, 960, 128, 64),
@@ -37,30 +40,24 @@ def smooth(a, b, value):
     return t * t * (3 - 2 * t)
 
 
-def head_radius(y):
-    # Wider at the cheeks, with a soft flat chin and a rounded forehead.
-    power = .92 + .23 * np.tanh(3.6 * y)
-    return np.maximum(0, 1 - y * y) ** (power * .5) * (1 - .045 * y)
-
-
-def head_depth(x, y):
-    return .565 * np.sqrt(np.maximum(0, head_radius(y / .567) ** 2 - (x / .659) ** 2))
-
-
 def paint(tile, u, v):
     # Coordinates within each tile run from -1 to +1, with +v at the top.
     if tile == 'head':
-        y = np.sin(v * PI / 2)
-        x = np.abs(head_radius(y) * np.sin(PI * u))
-        front = smooth(-.12, .28, np.cos(PI * u))
-        mask = np.hypot((x - .14) * 1.16, (y + .32) * 1.005)
-        mask += .025 * np.exp(-x * 8) * smooth(0, .7, y)
-        base = blend(colour('75D9AA'), colour('93E4A4'), smooth(-.72, .89, y))
-        face = blend(base, colour('FFF6EA'), (1 - smooth(.55, 1.10, mask)) * front)
-        blush = np.exp(-((x - .555) / .165) ** 2 - ((y + .467) / .164) ** 2)
-        face = blend(face, colour('FF946F'), .46 * blush * front)
-        contact = np.hypot((x - .423) / .22, (y + .197) / .263)
-        return face * (1 - .044 * front * (1 - smooth(.91, 1.14, contact)))[..., None]
+        # Inverse of skin_uv. The upper lobes frame the brows and the lower edge
+        # follows the rounded chin, with a faint green bounce under the cheeks.
+        x, y = (u+1)*.62, v*.78+.18
+        mask = np.hypot((x-.114)/.55, (y+.246)/.637)
+        mask += .084*np.exp(-(x/.109)**2)*smooth(-.02, .32, y)
+        mint = blend(colour('57C99F'), colour('8AE1A2'), smooth(-.46, .51, y))
+        mint = blend(mint, colour('B4F08A'), .63*smooth(.41, .95, y))
+        face = blend(mint, colour('FFF5DF'), (1-smooth(.56, 1.055, mask))*smooth(-.594, -.453, y))
+        blush = np.exp(-((x-.374)/.119)**2 - ((y+.285)/.091)**2)
+        face = blend(face, colour('FF977B'), .45*blush)
+        # Keep the eyelid shadow soft enough to disappear when smiling.
+        lid = np.exp(-((x-.275)/.151)**2 - ((y-.015)/.060)**2)
+        ear = np.exp(-((x-.91)/.147)**2 - ((y+.15)/.138)**2)
+        face = blend(face, colour('C3F8A4'), .52*ear)
+        return face*(1-.036*lid)[..., None]
     if tile == 'eye':
         # Inward gaze and curved lid on a convex patch that follows the cheek.
         r = np.hypot((u + .126) / .754, (v + .112) / .891)
@@ -83,6 +80,11 @@ def paint(tile, u, v):
         return colour('087B4A')
     if tile == 'collar':
         return blend(colour('B9F191'), colour('66BD68'), smooth(-1, 1, v))
+    if tile == 'painted':
+        # Both sides of the neck use the same jade before the shoulder shadow.
+        jade = blend(colour('57C99F'), colour('70DFAE'), smooth(.93, -.34, v))
+        shade = .16*np.exp(-((v-.75)/.132)**2) + .12*np.exp(-((v+.49)/.135)**2)
+        return jade * (1-shade[..., None])
     if tile == 'torso':
         base = blend(colour('68DBAD'), colour('52C798'), smooth(-1, .75, v))
         base = blend(base, colour('A8EDAC'), .50 * np.exp(-((v - .05) ** 2 * 4 + u ** 2 * 20)))
@@ -92,13 +94,10 @@ def paint(tile, u, v):
         badge = np.hypot(u*1.06, (v-.028)*.55)
         occlusion = .29*shoulder + .13*joint + .16*np.exp(-((badge-.08)/.018)**2)
         return base * (1 - occlusion[..., None] * np.array([1., .79, .67]))
-    lo, hi = {'bud': ('8EDFA7', '96E69E'), 'ear': ('73D6A5', 'C4F4AA'),
-              'arm': ('95E8B6', '42B990'), 'foot': ('98EBB7', '38A87F')}[tile]
+    lo, hi = {'arm': ('95E8B6', '42B990'), 'foot': ('98EBB7', '38A87F')}[tile]
     base = blend(colour(lo), colour(hi), smooth(-.88, .85, v))
-    if tile in ('arm', 'foot'):
-        distance = v + (.05 if tile == 'arm' else .21)
-        return base * (1 - .25*smooth(-.16, .48, distance))[..., None]
-    return base
+    distance = v + (.05 if tile == 'arm' else .21)
+    return base * (1 - .22*smooth(-.16, .48, distance))[..., None]
 
 
 def atlas():
@@ -135,14 +134,6 @@ def patch(tile, columns, rows, surface, *, flip=False, seam=False):
         if magnitude[j].max() < 1e-12:
             normals[j] = normals[k, :-1].mean(axis=0)
     normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
-    if tile == 'bud':
-        # Blend leaf shading into the crown at the intersection of their surfaces.
-        sphere = pos / np.array([.659, .567, .565])
-        radius = np.linalg.norm(sphere, axis=-1)
-        adjacent = sphere / np.array([.659, .567, .565])
-        adjacent /= np.linalg.norm(adjacent, axis=-1, keepdims=True)
-        normals = blend(adjacent, normals, smooth(.96, 1.24, radius))
-        normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
     x, y, w, h = TILES[tile]
     uv = np.stack((x + w/2 + u*(w/2-4), y + h/2 - v*(h/2-4)), axis=-1)/1024
     vertices = np.concatenate([pos, normals, uv], axis=-1).reshape(-1, 8)
@@ -168,39 +159,39 @@ def ovoid(tile, centre, size, taper=0, bend=0, roll=0, detail=16):
     return patch(tile, detail*2, detail, form, seam=True)
 
 
-def cheeks(u, v):
-    y = np.sin(PI/2*v)
-    r = head_radius(y)
-    x, z = r*np.sin(PI*u), r*np.cos(PI*u)
-    groove = np.exp(-((x + .21 - .44*z) / .29)**2) * smooth(.02, .45, z)
-    return .659*x, .567*y - .044*groove*smooth(.46, .86, y), .565*z
+EYE_X, EYE_Y = .275, -.108
 
 
-def eye(side):
+def eye(head, side):
     def dome(u, v):
         # Map a square onto a disc so the whole iris can be edited in a flat UV tile.
         s = u*np.sqrt(1 - .5*v*v)
         t = v*np.sqrt(1 - .5*u*u)
-        x = .143*s
-        y = .147*t * (1 + .085*t)
-        z = head_depth(side*.28+x, y-.119) + .0018 + .022*(1-s*s-t*t)
+        x = .149*s
+        y = .152*t * (1 + .062*t)
+        surface = head.depth(side*EYE_X+x, y+EYE_Y) + .0025
+        # A polished, convex lens spans the recessed socket. Only the outer
+        # rim follows the uneven lid, keeping the pupil free of cheek ridges.
+        r2 = s*s + t*t
+        lens = .549 - .005*side - .047*side*s - .021*t + .031*(1-r2)
+        z = surface + np.maximum(lens - surface, 0)*(1 - smooth(.56, 1., r2))
         return x, y, z, s*side, t
     return patch('eye', 24, 24, dome)
 
 
-def smile(u, v):
+def smile(head, u, v):
     # The corners tuck upward. All points track the chin, also in profile.
     spread = np.sqrt(1 - .999*u*u)
     x = .071*u
-    y = -.319 + .041*u*u + (.045 - .009*u*u)*spread*v
-    return x, y, head_depth(x, y) + .0045
+    y = -.316 + .038*u*u + (.047 - .009*u*u)*spread*v
+    return x, y, head.depth(x, y) + .0045
 
 
-def eyebrow(side):
+def eyebrow(head, side):
     def arch(u, v):
         x = side*.258 + .052*u
-        y = .16 + .017*(1-u*u) - side*.007*u + .014*v*np.sqrt(1-.998*u*u)
-        return x, y, head_depth(x, y) + .004 + .005*(1-v*v)*(1-u*u)
+        y = .176 + .017*(1-u*u) - side*.007*u + .014*v*np.sqrt(1-.998*u*u)
+        return x, y, head.depth(x, y) + .004 + .005*(1-v*v)*(1-u*u)
     return patch('brow', 16, 5, arch)
 
 
@@ -223,25 +214,55 @@ def scarf_leaf(u, v):
     return x, y, torso_depth(x, y) + .006
 
 
-def sculpt():
+def painted_body(body):
+    # The comparison GLB keeps the entire original mesh. Its chest details are
+    # projected in the unposed coordinates of the download, then aligned once.
+    data, faces = body
+    raw = data[:, :3]
+    chest = raw[faces]
+    chest = chest[chest[:, :, 2].max(axis=1) > .06]
+    x, _, z = raw.T
+    u = np.abs(x-.032)*1.14 + .52*smooth(.224, .08, z)
+    aligned = align(raw)
+    v = 1 + (aligned[:, 1]+.52)/.46
+    left, top, w, h = TILES['painted']
+    uv = np.column_stack([left+w/2 + u.clip(0, 1)*(w/2-4), top+h/2 - v.clip(-1, 1)*(h/2-4)])/1024
+    skin = np.hstack([aligned, data[:, 3:6], uv])
+
+    def surface(x, y, offset):
+        z = depth(chest, x, y) + offset
+        return tuple(align(np.stack([x, y, z], axis=-1)).transpose(2, 0, 1))
+
+    def emblem(u, v):
+        r = .066 + .0095*np.cos(PI*v)
+        return surface(.032+r*np.cos(PI*u), -.444+r*np.sin(PI*u), .008+.0095*np.sin(PI*v))
+
+    def collar(u, v):
+        return surface(.03+.10*u, -.361+.053*np.hypot(u, .14)+.012*(v+1), .004)
+
+    return [(skin, faces), patch('ring', 48, 10, emblem, seam=True), patch('collar', 16, 6, collar)]
+
+
+def sculpt(original_body=False):
     # Each part has its own origin for motion, expressions or hiding under headwear.
-    yield 'Body', (0, 0, 0), [
-        ovoid('torso', (0, .475, 0), (.342, .35, .298), .228, detail=24),
-        patch('collar', 16, 6, scarf_leaf),
-        patch('ring', 48, 10, ring, seam=True),
-    ]
-    face = [patch('head', 76, 48, cheeks, seam=True), patch('smile', 22, 8, smile)]
-    for s in (-1, 1):
-        face += [eyebrow(s), ovoid('ear', (.578*s, -.27, .115),
-                                   (.111, .218, .114), .022, .02*s, -36*s)]
-    yield 'Head', (0, 1.325, 0), face
-    yield 'Leaves', (0, 0, 0), [
-        ovoid('bud', (-.252, .425, -.115), (.191, .39, .195), .505, -.005, 2, 20),
-        ovoid('bud', (.285, .385, -.123), (.189, .292, .184), .46, .08, 0, 20),
-        ovoid('bud', (-.043, .471, .071), (.284, .471, .261), .42, .218, -2, 26),
-    ]
+    head = Head(TILES['head'], original_body)
+    if not original_body:
+        yield 'Body', (0, 0, 0), [
+            ovoid('torso', (0, .475, 0), (.342, .35, .298), .228, detail=24),
+            patch('collar', 16, 6, scarf_leaf),
+            patch('ring', 48, 10, ring, seam=True),
+        ]
+    features = [patch('smile', 22, 8, lambda u, v: smile(head, u, v)),
+                eyebrow(head, -1), eyebrow(head, 1)]
+    if original_body:
+        features.extend(painted_body(head.body))
+    yield 'Head', (0, 1.325, 0), [head.head, *features]
+    if not original_body:
+        yield 'Leaves', (0, 0, 0), [head.leaves]
     for s, side in [(-1, 'L'), (1, 'R')]:
-        yield 'Eye'+side, (.28*s, -.119, 0), [eye(s)]
+        yield 'Eye'+side, (EYE_X*s, EYE_Y, 0), [eye(head, s)]
+        if original_body:
+            continue
         yield 'Arm'+side, (.208*s, .642, .022), [
             ovoid('arm', (0, -.165, 0), (.096, .261, .108), .145, .011*s)]
         yield 'Foot'+side, (.162*s, .238, -.005), [
@@ -276,8 +297,8 @@ class Model:
                                    max=array.max(axis=0).reshape(-1).tolist()))
         return len(self.accessors)-1
 
-    def geometry(self):
-        for name, origin, parts in sculpt():
+    def geometry(self, parts_by_node):
+        for name, origin, parts in parts_by_node:
             verts, indices, offset = [], [], 0
             for vertices, triangles in parts:
                 verts.append(vertices)
@@ -343,8 +364,8 @@ class Model:
         view = self.block(atlas())
         materials = [dict(name=name, pbrMetallicRoughness=dict(baseColorTexture=dict(index=0),
                           metallicFactor=0, roughnessFactor=roughness))
-                     for name, roughness in [('Mint satin', .65), ('Jade eyes', .27)]]
-        doc = dict(asset=dict(version='2.0', generator='ReHealth / Xiaoheling'), scene=0,
+                     for name, roughness in [('Mint satin', .65), ('Jade eyes', .36)]]
+        doc = dict(asset=dict(version='2.0', generator='ReHealth / Xiaoheling', copyright=CREDIT), scene=0,
                    scenes=[dict(name='ReHealth', nodes=[0])], nodes=self.nodes, meshes=self.meshes,
                    accessors=self.accessors, bufferViews=self.views, buffers=[dict(byteLength=len(self.bin))],
                    animations=self.animations, materials=materials, textures=[dict(source=0)],
@@ -362,8 +383,17 @@ class Model:
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--painted', type=Path, metavar='OUTPUT.glb',
+                        help='Keep the original Meshy body and export a separate comparison GLB')
+    args = parser.parse_args()
+    if args.painted and args.painted.resolve() in (OUT.resolve(), Path(__file__).with_name('Meshy-6-Lite.glb').resolve()):
+        parser.error('The comparison GLB must not overwrite the original model or the garden rig.')
+    if args.painted:
+        TILES['painted'] = (768, 512, 256, 192)
     model = Model()
-    model.geometry()
+    model.geometry(sculpt(original_body=bool(args.painted)))
     model.clip()
-    model.clip(wave=True)
-    model.save(OUT)
+    if not args.painted:
+        model.clip(wave=True)
+    model.save(args.painted or OUT)

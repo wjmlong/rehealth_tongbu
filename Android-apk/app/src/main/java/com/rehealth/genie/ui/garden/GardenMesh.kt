@@ -105,8 +105,8 @@ internal class GardenMesh private constructor(private val count: Int, val textur
         fun temple() = GardenMesh(10, 28) { v, u ->
             val angle = 2 * PI * v
             val x = .46 + .218 * (2 * u - u * u)
-            val z = .546 - .541 * u
-            val slope = .436 * (1 - u) / .541
+            val z = .579 - .574 * u
+            val slope = .436 * (1 - u) / .574
             val nx = cos(angle) / sqrt(1 + slope * slope)
             val nz = nx * slope
             floatArrayOf(

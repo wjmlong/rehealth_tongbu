@@ -13,6 +13,11 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// SpiritModelTest reads the packaged character directly from the source tree.
+tasks.withType<Test>().configureEach {
+    inputs.file(layout.projectDirectory.file("src/main/res/raw/xiaohelin.glb"))
+}
+
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }

@@ -1224,6 +1224,12 @@ private fun AboutReHealthDialog(
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
                 )
+                Text(
+                    text = "小禾灵头部改编自 Meshy 的 Sproutling Mascot（CC BY 4.0）。已重新上色、制作五官并添加动画。",
+                    color = Muted,
+                    fontSize = 11.sp,
+                    lineHeight = 17.sp,
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
