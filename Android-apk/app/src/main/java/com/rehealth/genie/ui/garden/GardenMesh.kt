@@ -16,11 +16,17 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Uploaded once per EGL context. The character has UVs, the procedural props do not. */
-internal class GardenMesh private constructor(private val count: Int, val textured: Boolean) {
-    private val buffers = IntArray(2)
+internal class GardenMesh private constructor(
+    private val count: Int, val textured: Boolean, private val skinned: Boolean = false,
+) {
+    private val buffers = IntArray(if (skinned) 3 else 2)
 
-    constructor(part: SpiritPart) : this(part.indices.remaining() / 2, true) {
+    constructor(part: SpiritPart) : this(part.indices.remaining() / 2, true, part.influences != null) {
         upload(part.vertices, part.vertices.remaining(), part.indices)
+        part.influences?.let {
+            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buffers[2])
+            GL.glBufferData(GL.GL_ARRAY_BUFFER, it.remaining(), it, GL.GL_STATIC_DRAW)
+        }
     }
 
     private constructor(rows: Int, columns: Int, point: (Double, Double) -> FloatArray) :
@@ -43,7 +49,7 @@ internal class GardenMesh private constructor(private val count: Int, val textur
     }
 
     private fun upload(vertices: Buffer, size: Int, indices: Buffer) {
-        GL.glGenBuffers(2, buffers, 0)
+        GL.glGenBuffers(buffers.size, buffers, 0)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buffers[0])
         GL.glBufferData(GL.GL_ARRAY_BUFFER, size, vertices, GL.GL_STATIC_DRAW)
         GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, buffers[1])
@@ -62,7 +68,20 @@ internal class GardenMesh private constructor(private val count: Int, val textur
         } else {
             GL.glDisableVertexAttribArray(2)
         }
+        if (skinned) {
+            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buffers[2])
+            GL.glEnableVertexAttribArray(3)
+            GL.glEnableVertexAttribArray(4)
+            // JOINTS_0 / WEIGHTS_0 have a zero fourth slot in the packed GLB.
+            GL.glVertexAttribPointer(3, 3, GL.GL_UNSIGNED_BYTE, false, 8, 0)
+            GL.glVertexAttribPointer(4, 3, GL.GL_UNSIGNED_BYTE, true, 8, 4)
+        }
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_SHORT, 0)
+        if (skinned) {
+            GL.glDisableVertexAttribArray(3)
+            GL.glDisableVertexAttribArray(4)
+            GL.glVertexAttrib3f(4, 0f, 0f, 0f)
+        }
     }
 
     companion object {
@@ -115,6 +134,28 @@ internal class GardenMesh private constructor(private val count: Int, val textur
             )
         }
 
+        /** Radii sampled every 15 degrees through the painted torso in the
+         * oblique plane of the strap, starting at the hip and moving toward +Z. */
+        fun shoulderStrap(): GardenMesh {
+            val profile = doubleArrayOf(
+                .450, .436, .409, .385, .365, .347, .332, .323, .311, .302, .313, .343,
+                .349, .318, .297, .291, .288, .291, .301, .317, .341, .377, .410, .438,
+            )
+            return GardenMesh(10, 72) { v, u ->
+                val a = u * 2 * PI
+                val b = v * 2 * PI
+                val index = u * profile.size
+                val i = index.toInt()
+                val t = index - i
+                val radius = (1 - t) * profile[i % profile.size] + t * profile[(i + 1) % profile.size] +
+                    .017 * cos(b)
+                floatArrayOf(
+                    (cos(a) * radius).toFloat(), (sin(a) * radius).toFloat(), (.021 * sin(b)).toFloat(),
+                    (cos(a) * cos(b)).toFloat(), (sin(a) * cos(b)).toFloat(), sin(b).toFloat(),
+                )
+            }
+        }
+
         fun loop(tube: Double, start: Double = 0.0, sweep: Double = 2 * PI) =
             GardenMesh(10, 48) { v, u ->
                 val a = start + u * sweep
@@ -135,6 +176,7 @@ internal class GardenPainter(private val resources: Resources) {
     val hoop = GardenMesh.loop(.075)
     val crown = GardenMesh.crown()
     val temple = GardenMesh.temple()
+    val strap = GardenMesh.shoulderStrap()
     val arc = GardenMesh.loop(.16, .12 * PI, .76 * PI)
 
     private fun shader(type: Int, @RawRes resource: Int): Int {
@@ -154,6 +196,8 @@ internal class GardenPainter(private val resources: Resources) {
         GL.glBindAttribLocation(it, 0, "position")
         GL.glBindAttribLocation(it, 1, "normal")
         GL.glBindAttribLocation(it, 2, "texcoord")
+        GL.glBindAttribLocation(it, 3, "joints")
+        GL.glBindAttribLocation(it, 4, "weights")
         GL.glLinkProgram(it)
         val result = IntArray(1)
         GL.glGetProgramiv(it, GL.GL_LINK_STATUS, result, 0)
@@ -173,7 +217,10 @@ internal class GardenPainter(private val resources: Resources) {
     }
 
     // This context only binds one texture. EGL teardown frees it and the model buffers.
-    val character: Map<String, Part> = run {
+    val character: Map<String, Part>
+    val limbPivots: List<FloatArray>
+
+    init {
         val asset = SpiritModel(resources.openRawResource(R.raw.xiaohelin).use { it.readBytes() })
         val bitmap = checkNotNull(BitmapFactory.decodeByteArray(asset.atlas, 0, asset.atlas.size))
         try {
@@ -190,9 +237,11 @@ internal class GardenPainter(private val resources: Resources) {
         } finally {
             bitmap.recycle()
         }
-        asset.parts.mapValues { Part(it.value) }
+        character = asset.parts.mapValues { Part(it.value) }
+        limbPivots = asset.limbPivots
     }
 
+    private val bones = GL.glGetUniformLocation(program, "bones[0]")
     private val projection = GL.glGetUniformLocation(program, "projection")
     private val model = GL.glGetUniformLocation(program, "model")
     private val tint = GL.glGetUniformLocation(program, "tint")
@@ -209,6 +258,10 @@ internal class GardenPainter(private val resources: Resources) {
         Matrix.orthoM(matrix, 0, -span * w / h / 2, span * w / h / 2, -span * (1 - ground), span * ground, -8f, 8f)
         GL.glUniformMatrix4fv(projection, 1, false, matrix, 0)
         GL.glUniform1f(night, dusk)
+    }
+
+    fun poseBody(matrices: FloatArray) {
+        GL.glUniformMatrix4fv(bones, matrices.size / 16, false, matrices, 0)
     }
 
     fun part(

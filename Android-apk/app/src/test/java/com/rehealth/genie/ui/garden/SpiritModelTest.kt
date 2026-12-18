@@ -13,7 +13,7 @@ class SpiritModelTest {
     @Test
     fun shippedCharacterHasValidGeometryAndAtlas() {
         val asset = SpiritModel(raw)
-        assertEquals(9, asset.parts.size)
+        assertEquals(5, asset.parts.size)
         assertEquals("PNG", String(asset.atlas, 1, 3, Charsets.US_ASCII))
         for ((name, part) in asset.parts) {
             val vertices = part.vertices.asFloatBuffer()
@@ -32,6 +32,60 @@ class SpiritModelTest {
                 assertTrue((indices.get().toInt() and 65535) < count, name)
             }
         }
+    }
+
+    @Test
+    fun paintedBodyFollowsAllSixBonesAndJoinsHeadWithoutGaps() {
+        val asset = SpiritModel(raw)
+        val body = asset.parts.getValue("Body")
+        val influences = checkNotNull(body.influences)
+        val vertices = body.vertices.asFloatBuffer()
+        val head = asset.parts.getValue("Head").vertices.asFloatBuffer()
+        fun point(v: java.nio.FloatBuffer, i: Int) = Triple(v[i], v[i + 1], v[i + 2])
+        val headPositions = (0 until head.limit() step 8)
+            .filter { head[it + 1] < -.5f }.associateBy { point(head, it) }
+        val used = BooleanArray(6)
+        var boundary = 0
+        for (i in 0 until vertices.limit() step 8) {
+            fun byte(offset: Int) = influences[i + offset].toInt() and 255
+            assertEquals(0, byte(7))
+            assertEquals(255, byte(4) + byte(5) + byte(6))
+            for (slot in 0..2) {
+                val joint = byte(slot)
+                assertTrue(joint in used.indices)
+                if (byte(4 + slot) > 0) used[joint] = true
+            }
+            val other = headPositions[point(vertices, i)] ?: continue
+            boundary++
+            assertEquals(1, byte(1))
+            assertEquals(255, byte(5))
+            for (k in 3..5) assertEquals(head[other + k], vertices[i + k])
+        }
+        assertTrue(boundary > 60, "Missing neck seam")
+        assertTrue(used.all { it })
+    }
+
+    @Test
+    fun backOfHeadCurvesOutwardBetweenEarsAndBelowSprouts() {
+        val head = SpiritModel(raw).parts.getValue("Head")
+        val v = head.vertices.asFloatBuffer()
+        val indices = head.indices.asShortBuffer()
+        fun inShell(i: Int) = abs(v[i]) < .43f && abs(v[i + 1]) < .225f && v[i + 2] < -.30f
+        var edges = 0
+        for (triangle in 0 until indices.limit() step 3) {
+            for (corner in 0..2) {
+                val a = (indices[triangle + corner].toInt() and 65535) * 8
+                val b = (indices[triangle + (corner + 1) % 3].toInt() and 65535) * 8
+                if (!inShell(a) || !inShell(b)) continue
+                // On a convex surface adjacent outward normals diverge
+                // along the edge. A dent reverses the sign of this dot product.
+                var divergence = 0f
+                for (k in 0..2) divergence += (v[a + k] - v[b + k]) * (v[a + k + 3] - v[b + k + 3])
+                assertTrue(divergence > 0f, "Inward crease at triangle ${triangle / 3}")
+                edges++
+            }
+        }
+        assertTrue(edges > 4000, "Missing back of head")
     }
 
     @Test

@@ -10,11 +10,13 @@ import struct
 
 import numpy as np
 
+from surface import polish
+
 
 SOURCE = Path(__file__).with_name('Meshy-6-Lite.glb')
 SOURCE_SHA = '8158605a1e1dc368489fb47a994934d5acd5c7ec9ede18adf674f81b5397775e'
 CREDIT = ('Adapted from Sproutling Mascot by Meshy (https://www.meshy.ai), CC BY 4.0 '
-          '(https://creativecommons.org/licenses/by/4.0/). Separated, textured, animated '
+          '(https://creativecommons.org/licenses/by/4.0/). Resurfaced, textured, rigged, animated '
           'and fitted with new facial features for ReHealth.')
 
 
@@ -33,22 +35,25 @@ def read_source():
     return read(0, '<f4').astype(float), read(1, '<u4').astype(int)
 
 
-def align(points):
-    # Undo tilt from the reference pose so the head can move about its own pivot.
+# Undo the tilt of the original Meshy pose. Work in head coordinates for
+# surfacing and skinning, but place the jewellery in the source coordinates.
+def axes():
     roll, yaw = np.radians([8.94, -6.2])
     c, s = np.cos(roll), np.sin(roll)
     u, v = np.cos(yaw), np.sin(yaw)
-    axes = np.array([[u*c, -s, v*c], [u*s, c, v*s], [-v, 0, u]])
-    return (points - [-.005, .186, -.008]) @ axes * 1.235
+    return np.array([[u*c, -s, v*c], [u*s, c, v*s], [-v, 0, u]])
 
 
-def normals(points, faces):
-    a, b, c = points[faces].transpose(1, 0, 2)
-    cross = np.cross(b-a, c-a)
-    result = np.zeros_like(points)
-    for i in range(3):
-        np.add.at(result, faces[:, i], cross)
-    return result / np.linalg.norm(result, axis=1, keepdims=True)
+BASIS = axes()
+ORIGIN = np.array([-.005, .186, -.008])
+
+
+def align(points):
+    return (points - ORIGIN) @ BASIS * 1.235
+
+
+def unalign(points):
+    return points @ BASIS.T / 1.235 + ORIGIN
 
 
 def skin_uv(points, tile):
@@ -58,7 +63,8 @@ def skin_uv(points, tile):
     t = np.clip((.33-z)/.29, 0, 1)
     pigment = np.abs(x) + (1.18-np.abs(x))*t*t*(3-2*t)
     u = pigment/1.24
-    v = (.96-y)/1.56
+    # Ease to the lower jade edge in the last strip above the neck.
+    v = (.96-y)/1.56 + .049*np.clip((-.46-y)/.05, 0, 1)
     left, top, width, height = tile
     return (np.stack([u, v], axis=-1).clip(0, 1) * [width-8, height-8] + [left+4, top+4])/1024
 
@@ -69,36 +75,29 @@ def indexed(vertices, faces):
 
 
 def seal(vertices, faces):
-    # Join each open loop to its centre. The cap on the scalp sits below the
-    # leaf geometry, so swapping it for a crown won't expose the hollow head.
+    # Cap only the scalp under the removable leaves. The neck is shared
+    # with the skinned body and stays open to avoid an internal ridge.
     edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
     _, ids, counts = np.unique(np.sort(edges, axis=1), return_index=True, return_counts=True, axis=0)
     boundary = edges[ids[counts == 1]]
-    for upper in (False, True):
-        rim = boundary[(vertices[boundary[:, 0], 1] > 0) == upper]
-        center = vertices[rim[:, 0]].mean(axis=0)
-        center[1] = .455 if upper else -.572
-        center[3:6] = [0, 1 if upper else -1, 0]
-        fan = np.column_stack((rim[:, 1], rim[:, 0], np.full(len(rim), len(vertices))))
-        vertices = np.vstack([vertices, center])
-        faces = np.vstack([faces, fan])
-    return vertices, faces
+    rim = boundary[vertices[boundary[:, 0], 1] > 0]
+    center = vertices[rim[:, 0]].mean(axis=0)
+    center[1] = .455
+    center[3:6] = [0, 1, 0]
+    fan = np.column_stack((rim[:, 1], rim[:, 0], np.full(len(rim), len(vertices))))
+    return np.vstack([vertices, center]), np.vstack([faces, fan])
 
 
 class Head:
-    def __init__(self, tile, original_body=False):
+    def __init__(self, tile, fixed_pose=False):
         raw, faces = read_source()
-        xyz = align(raw)
-        # Compute smooth normals before splitting the mesh to avoid a lighting seam.
-        vertices = np.hstack([xyz, normals(xyz, faces), skin_uv(xyz, tile)])
+        xyz, normals = polish(align(raw), faces)
+        vertices = np.hstack([xyz, normals, skin_uv(xyz, tile)])
         centroid_y = xyz[faces, 1].mean(axis=1)
         lower = faces[(centroid_y >= -.522) & (centroid_y <= .507)]
-        if original_body:
-            # Match the colour at the UV seam to the top of the painted body.
-            vertices[:, 7] += .024*np.clip((-.46-xyz[:, 1])/.05, 0, 1)
-            vertices[:, 7] = vertices[:, 7].clip(4/1024, 508/1024)
+        self.body = indexed(vertices, faces[centroid_y < -.522])
+        if fixed_pose:
             self.head = indexed(vertices, faces[centroid_y >= -.522])
-            self.body = indexed(np.hstack([raw, vertices[:, 3:6]]), faces[centroid_y < -.522])
         else:
             self.leaves = indexed(vertices, faces[centroid_y > .507])
             self.head = seal(*indexed(vertices, lower))

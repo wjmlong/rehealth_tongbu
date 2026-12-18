@@ -19,8 +19,8 @@ internal class SpiritRenderer(resources: Resources) {
     private val head = gl.character.getValue("Head")
     private val leaves = gl.character.getValue("Leaves")
     private val torso = gl.character.getValue("Body")
-    private val arms = listOf("ArmL", "ArmR").map(gl.character::getValue)
-    private val feet = listOf("FootL", "FootR").map(gl.character::getValue)
+    // Spine, head, then left/right arms and left/right feet, in GLB skin order.
+    private val joints = FloatArray(6 * 16)
     private val eyeParts = listOf("EyeL", "EyeR").map(gl.character::getValue)
     private val root = FloatArray(16)
     private val face = FloatArray(16)
@@ -89,31 +89,22 @@ internal class SpiritRenderer(resources: Resources) {
         Matrix.rotateM(root, 0, 2f * wave, 0f, 0f, 1f)
         val stretch = 1f + .013f * wave - .04f * hop
         Matrix.scaleM(root, 0, 1f, stretch, 1f)
+        animateBody(wave, hop, quiet, happy)
         part(root, torso, color = tint)
-        for (i in signs.indices) {
-            val sideSign = signs[i]
-            val kick = 23.5f + 6.5f * sideSign + 5f * wave + sideSign * 12f * hop
-            part(root, feet[i], roll = kick, pitch = 15f + sideSign * 7f * wave, color = tint)
-            val swing = 53f + 8f * wave + 50f * hop + if (i == 1 && happy) 24f else 0f
-            part(root, arms[i], roll = sideSign * swing, color = tint)
-        }
         when (pose.accessory) {
             Accessory.SCARF -> {
-                draw(root, 0f, .708f, 0f, .353f, .344f, 1.12f, 0xFF7959, hoop, pitch = 85f)
-                draw(root, .23f, .532f, .28f, .082f, .224f, .052f, 0xFF7959, roll = 26f)
-                draw(root, .178f, .67f, .296f, .111f, .103f, .081f, 0xFFC254)
+                draw(root, .028f, .708f, .09f, .353f, .344f, 1.12f, 0xFF7959, hoop, pitch = 85f)
+                draw(root, .26f, .532f, .362f, .082f, .224f, .052f, 0xFF7959, roll = 26f)
+                draw(root, .208f, .67f, .377f, .111f, .103f, .081f, 0xFFC254)
             }
             Accessory.SATCHEL -> {
-                draw(root, 0f, .481f, 0f, .389f, .349f, .215f, 0x9E532E, hoop, roll = -34f, pitch = 90f)
-                draw(root, .267f, .301f, .259f, .181f, .153f, .105f, 0xF6A23F)
-                draw(root, .267f, .36f, .31f, .172f, .091f, .074f, 0xFFCF62)
-                draw(root, .267f, .3f, .388f, .032f, .032f, .016f, 0xFFFADC)
+                draw(root, .04f, .52f, .079f, 1f, 1f, 1f, 0x9E532E, strap, roll = -31f, pitch = 90f)
+                draw(root, .297f, .301f, .341f, .181f, .153f, .105f, 0xF6A23F)
+                draw(root, .297f, .36f, .392f, .172f, .091f, .074f, 0xFFCF62)
+                draw(root, .297f, .3f, .47f, .032f, .032f, .016f, 0xFFFADC)
             }
             Accessory.NONE -> Unit
         }
-        Matrix.translateM(face, 0, root, 0, head.x, head.y, head.z)
-        Matrix.rotateM(face, 0, 9f + 2.5f * sin(time * 1.38f) - hop * 11f, 0f, 0f, 1f)
-        Matrix.rotateM(face, 0, (if (quiet) 9f else -1f) - hop * 9f, 1f, 0f, 0f)
         draw(face, 0f, 0f, 0f, 1f, 1f, 1f, tint, head.mesh, finish = SKIN)
         if (pose.hat != Headwear.CROWN) part(face, leaves, color = tint)
         drawEyes(pose.glasses, smiling, openness)
@@ -139,6 +130,36 @@ internal class SpiritRenderer(resources: Resources) {
                     .081f, .099f, .078f, 0x64DFFE, sprout)
             }
         }
+    }
+
+    private fun animateBody(wave: Float, hop: Float, quiet: Boolean, happy: Boolean) {
+        Matrix.setIdentityM(joints, 0)
+        Matrix.translateM(joints, 0, head.x, head.y, head.z)
+        Matrix.rotateM(joints, 0, 9f, 0f, 0f, 1f)
+
+        // Pivot at the base of the skull. Both halves of the neck boundary
+        // share this exact transform, including during a quick tap reaction.
+        Matrix.translateM(joints, 16, joints, 0, 0f, -.48f, 0f)
+        Matrix.rotateM(joints, 16, 2.5f * sin(time * 1.38f) - hop * 11f, 0f, 0f, 1f)
+        Matrix.rotateM(joints, 16, (if (quiet) 9f else -1f) - hop * 9f, 1f, 0f, 0f)
+        Matrix.translateM(joints, 16, 0f, .48f, 0f)
+        Matrix.multiplyMM(face, 0, root, 0, joints, 16)
+
+        for (i in gl.limbPivots.indices) {
+            val pivot = gl.limbPivots[i]
+            val offset = (i + 2) * 16
+            val sign = signs[i % 2]
+            Matrix.translateM(joints, offset, joints, 0, pivot[0], pivot[1], pivot[2])
+            if (i < 2) {
+                val swing = 5f * wave + 19f * hop + if (i == 1 && happy) 8f else 0f
+                Matrix.rotateM(joints, offset, sign * swing, 0f, 0f, 1f)
+            } else {
+                Matrix.rotateM(joints, offset, 3f * wave + sign * 7f * hop, 0f, 0f, 1f)
+                Matrix.rotateM(joints, offset, sign * 6f * wave, 1f, 0f, 0f)
+            }
+            Matrix.translateM(joints, offset, -pivot[0], -pivot[1], -pivot[2])
+        }
+        gl.poseBody(joints)
     }
 
     private fun happyHalo(pose: GardenPose) = pose.mood == SpiritMood.BRIGHT && pose.hat != Headwear.CROWN

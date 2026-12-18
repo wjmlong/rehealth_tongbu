@@ -1225,7 +1225,7 @@ private fun AboutReHealthDialog(
                     lineHeight = 19.sp,
                 )
                 Text(
-                    text = "小禾灵头部改编自 Meshy 的 Sproutling Mascot（CC BY 4.0）。已重新上色、制作五官并添加动画。",
+                    text = "小禾灵模型改编自 Meshy 的 Sproutling Mascot（CC BY 4.0）。睿禾修整了曲面，重新上色、制作五官并添加骨骼动画。",
                     color = Muted,
                     fontSize = 11.sp,
                     lineHeight = 17.sp,

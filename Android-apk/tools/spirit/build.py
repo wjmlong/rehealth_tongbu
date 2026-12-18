@@ -1,4 +1,4 @@
-"""Build the small rigged-by-parts Xiaoheling asset. Run with Python 3 and NumPy.
+"""Build the skinned Xiaoheling asset. Run with Python 3 and NumPy.
 
 Y up, face toward +Z. Pivots and node names are shared with the Android renderer.
 No input artwork, external textures, Blender installation or network access required.
@@ -12,16 +12,17 @@ import zlib
 
 import numpy as np
 
-from mesh_head import CREDIT, Head, align, depth
+from mesh_head import CREDIT, Head, align, depth, unalign
+from skin import PIVOTS, influences
+from surface import smooth
 
 OUT = Path(__file__).resolve().parents[2] / 'app/src/main/res/raw/xiaohelin.glb'
 PI = math.pi
 # Pixel rectangles on the base colour atlas. Four texel gutters avoid bilinear bleed.
 TILES = {
-    'head': (0, 0, 1024, 512), 'eye': (0, 512, 512, 512),
+    'head': (0, 0, 1024, 448), 'eye': (0, 512, 512, 512),
     'smile': (512, 512, 256, 192),
-    'torso': (512, 704, 256, 256),
-    'arm': (768, 704, 128, 256), 'foot': (896, 704, 128, 256),
+    'painted': (768, 624, 256, 256),
     'collar': (512, 960, 128, 64), 'ring': (640, 960, 128, 64),
     'brow': (768, 960, 128, 64),
 }
@@ -33,11 +34,6 @@ def colour(rgb):
 
 def blend(a, b, weight):
     return a + (b - a) * np.asarray(weight)[..., None]
-
-
-def smooth(a, b, value):
-    t = np.clip((value - a) / (b - a), 0, 1)
-    return t * t * (3 - 2 * t)
 
 
 def paint(tile, u, v):
@@ -85,19 +81,7 @@ def paint(tile, u, v):
         jade = blend(colour('57C99F'), colour('70DFAE'), smooth(.93, -.34, v))
         shade = .16*np.exp(-((v-.75)/.132)**2) + .12*np.exp(-((v+.49)/.135)**2)
         return jade * (1-shade[..., None])
-    if tile == 'torso':
-        base = blend(colour('68DBAD'), colour('52C798'), smooth(-1, .75, v))
-        base = blend(base, colour('A8EDAC'), .50 * np.exp(-((v - .05) ** 2 * 4 + u ** 2 * 20)))
-        # The head shades the shoulders. Local contact shadows keep the limbs distinct in flat light.
-        shoulder = smooth(-.04, .68, v)
-        joint = np.exp(-((np.abs(u)-.22)/.087)**2 - ((v-.19)/.30)**2)
-        badge = np.hypot(u*1.06, (v-.028)*.55)
-        occlusion = .29*shoulder + .13*joint + .16*np.exp(-((badge-.08)/.018)**2)
-        return base * (1 - occlusion[..., None] * np.array([1., .79, .67]))
-    lo, hi = {'arm': ('95E8B6', '42B990'), 'foot': ('98EBB7', '38A87F')}[tile]
-    base = blend(colour(lo), colour(hi), smooth(-.88, .85, v))
-    distance = v + (.05 if tile == 'arm' else .21)
-    return base * (1 - .22*smooth(-.16, .48, distance))[..., None]
+    raise ValueError(tile)
 
 
 def atlas():
@@ -107,6 +91,11 @@ def atlas():
         u = np.clip((i + .5 - w / 2) / (w / 2 - 4), -1, 1)
         v = np.clip((h / 2 - j - .5) / (h / 2 - 4), -1, 1)
         image[y:y+h, x:x+w] = np.rint(paint(tile, u, v))
+
+    # At grazing angles mip filtering can sample far beyond the chin into
+    # the mouth and iris tiles. Extend the jade edge into the unused band.
+    edge = TILES['head'][3]
+    image[edge:512] = image[edge-1]
 
     def chunk(tag, data):
         return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data))
@@ -146,19 +135,6 @@ def patch(tile, columns, rows, surface, *, flip=False, seam=False):
     return vertices, idx[:, ::-1] if flip else idx
 
 
-def ovoid(tile, centre, size, taper=0, bend=0, roll=0, detail=16):
-    def form(u, v):
-        a, t = PI*u, PI/2*v
-        y = np.sin(t)
-        r = np.cos(t) * (1 - y*taper)
-        x = size[0]*r*np.sin(a) + bend*((y+1)*.5)**2
-        z = size[2]*r*np.cos(a)
-        y = y*size[1]
-        s, c = math.sin(math.radians(roll)), math.cos(math.radians(roll))
-        return centre[0] + c*x - s*y, centre[1] + s*x + c*y, centre[2] + z
-    return patch(tile, detail*2, detail, form, seam=True)
-
-
 EYE_X, EYE_Y = .275, -.108
 
 
@@ -195,38 +171,18 @@ def eyebrow(head, side):
     return patch('brow', 16, 5, arch)
 
 
-def torso_depth(x, y):
-    v = (y - .475) / .35
-    radius = np.sqrt(np.maximum(0, 1-v*v)) * (1-.228*v)
-    return .298 * np.sqrt(np.maximum(0, radius**2 - (x/.342)**2))
-
-
-def ring(u, v):
-    a, b = PI*u, PI*v
-    radius = .079 + .0115*np.cos(b)
-    x, y = radius*np.cos(a), radius*np.sin(a)
-    return x, .492+y, torso_depth(x, .492+y) + .0095 + .0115*np.sin(b)
-
-
-def scarf_leaf(u, v):
-    x = .123*u
-    y = .654 + .084*np.hypot(u, .14) + .024*(v+1)
-    return x, y, torso_depth(x, y) + .006
-
-
 def painted_body(body):
-    # The comparison GLB keeps the entire original mesh. Its chest details are
-    # projected in the unposed coordinates of the download, then aligned once.
+    # Project the chest details on the repaired sculpt before rigging it.
     data, faces = body
-    raw = data[:, :3]
+    aligned = data[:, :3]
+    raw = unalign(aligned)
     chest = raw[faces]
     chest = chest[chest[:, :, 2].max(axis=1) > .06]
-    x, _, z = raw.T
-    u = np.abs(x-.032)*1.14 + .52*smooth(.224, .08, z)
-    aligned = align(raw)
     v = 1 + (aligned[:, 1]+.52)/.46
     left, top, w, h = TILES['painted']
-    uv = np.column_stack([left+w/2 + u.clip(0, 1)*(w/2-4), top+h/2 - v.clip(-1, 1)*(h/2-4)])/1024
+    # The jade gradient varies only in height. Stay in the centre of the
+    # tile on both sides of the neck to avoid stretching UVs at the seam.
+    uv = np.column_stack([np.full_like(v, left+w/2), top+h/2 - v.clip(-1, 1)*(h/2-4)])/1024
     skin = np.hstack([aligned, data[:, 3:6], uv])
 
     def surface(x, y, offset):
@@ -243,30 +199,19 @@ def painted_body(body):
     return [(skin, faces), patch('ring', 48, 10, emblem, seam=True), patch('collar', 16, 6, collar)]
 
 
-def sculpt(original_body=False):
-    # Each part has its own origin for motion, expressions or hiding under headwear.
-    head = Head(TILES['head'], original_body)
-    if not original_body:
-        yield 'Body', (0, 0, 0), [
-            ovoid('torso', (0, .475, 0), (.342, .35, .298), .228, detail=24),
-            patch('collar', 16, 6, scarf_leaf),
-            patch('ring', 48, 10, ring, seam=True),
-        ]
+def sculpt(fixed_pose=False):
+    head = Head(TILES['head'], fixed_pose)
+    if not fixed_pose:
+        yield 'Body', (0, 0, 0), painted_body(head.body)
     features = [patch('smile', 22, 8, lambda u, v: smile(head, u, v)),
                 eyebrow(head, -1), eyebrow(head, 1)]
-    if original_body:
+    if fixed_pose:
         features.extend(painted_body(head.body))
     yield 'Head', (0, 1.325, 0), [head.head, *features]
-    if not original_body:
+    if not fixed_pose:
         yield 'Leaves', (0, 0, 0), [head.leaves]
     for s, side in [(-1, 'L'), (1, 'R')]:
         yield 'Eye'+side, (EYE_X*s, EYE_Y, 0), [eye(head, s)]
-        if original_body:
-            continue
-        yield 'Arm'+side, (.208*s, .642, .022), [
-            ovoid('arm', (0, -.165, 0), (.096, .261, .108), .145, .011*s)]
-        yield 'Foot'+side, (.162*s, .238, -.005), [
-            ovoid('foot', (.011*s, -.104, .01), (.131, .204, .136), -.26)]
 
 
 def rotation(roll, yaw=0, pitch=0):
@@ -284,6 +229,7 @@ class Model:
         self.views, self.accessors, self.meshes = [], [], []
         self.nodes = [dict(name='Xiaoheling', children=[], rotation=rotation(0, -12))]
         self.animations = []
+        self.body_id = None
 
     def block(self, data, **args):
         self.bin.extend(bytes(-len(self.bin) % 4))
@@ -316,16 +262,44 @@ class Model:
             primitive = dict(attributes=attrib, indices=index, material=int(name.startswith('Eye')))
             node = dict(name=name, translation=origin, mesh=len(self.meshes))
             self.meshes.append(dict(name=name, primitives=[primitive]))
-            parent = head if name.startswith('Eye') or name == 'Leaves' else self.nodes[0]
-            parent.setdefault('children', []).append(len(self.nodes))
-            if name == 'Head':
-                head = node
-                node['rotation'] = rotation(10, -2, -1)
-            elif name.startswith('Arm'):
-                node['rotation'] = rotation(53 if name.endswith('R') else -53)
-            elif name.startswith('Foot'):
-                node['rotation'] = rotation(30 if name.endswith('R') else 17, 0, 15)
+            if name == 'Body':
+                # A glTF skinned mesh is a scene root. The bones inherit
+                # the motion of Xiaoheling and are applied exactly once.
+                self.body_id = len(self.nodes)
+                node = dict(name=name, mesh=node['mesh'], skin=0)
+                weights = influences(v[:, :3], parts[0][1], len(parts[0][0]))
+                skin_view = self.block(weights.tobytes(), target=34962, byteStride=8)
+                attrib['JOINTS_0'] = self.accessor(skin_view, weights[:, :4], 'VEC4', component=5121)
+                attrib['WEIGHTS_0'] = self.accessor(skin_view, weights[:, 4:], 'VEC4', 4, 5121)
+                self.accessors[-1]['normalized'] = True
+            else:
+                parent = head if name.startswith('Eye') or name == 'Leaves' else self.nodes[0]
+                parent.setdefault('children', []).append(len(self.nodes))
+                if name == 'Head':
+                    head = node
+                    head_id = len(self.nodes)
+                    node['rotation'] = rotation(10, -2, -1)
             self.nodes.append(node)
+        if self.body_id is not None:
+            self.bind(head_id)
+
+    def bind(self, head_id):
+        spine = dict(name='Spine', translation=self.nodes[head_id]['translation'],
+                     rotation=rotation(9), children=[])
+        joints = [len(self.nodes), head_id]
+        self.nodes[0]['children'].append(len(self.nodes))
+        self.nodes.append(spine)
+        # Body vertices are in head space. Inverse binds cancel only the
+        # limb pivots, leaving the common head-space to world transform.
+        inverse = np.tile(np.eye(4, dtype='<f4').reshape(16), (2+len(PIVOTS), 1))
+        for name, pivot in PIVOTS.items():
+            position = align(pivot)
+            inverse[len(joints), 12:15] = -position
+            spine['children'].append(len(self.nodes))
+            joints.append(len(self.nodes))
+            self.nodes.append(dict(name=name, translation=position.tolist()))
+        ibm = self.accessor(self.block(inverse.tobytes()), inverse, 'MAT4')
+        self.skin = dict(joints=joints, skeleton=0, inverseBindMatrices=ibm)
 
     def clip(self, wave=False):
         samplers, channels = [], []
@@ -351,10 +325,10 @@ class Model:
                 track(i, 'rotation', times, [rotation(10+b*2, -2+math.sin(a)*3, -1+2*b)
                                              for b, a in zip(bob, phase+.6)])
             if name.startswith('Arm'):
-                lift = (1-np.cos(phase))*.5*(75+16*np.sin(phase*4)) if wave and side == 1 else 0
-                track(i, 'rotation', times, [rotation(angle*side) for angle in 53+8*bob+lift])
+                lift = (1-np.cos(phase))*.5*(24+5*np.sin(phase*4)) if wave and side == 1 else 0
+                track(i, 'rotation', times, [rotation(angle*side) for angle in 5*bob+lift])
             if name.startswith('Foot'):
-                track(i, 'rotation', times, [rotation(23.5+6.5*side+b*4, 0, 15+side*b*6) for b in bob])
+                track(i, 'rotation', times, [rotation(b*3, 0, side*b*6) for b in bob])
             if name.startswith('Eye'):
                 t = length*.74
                 track(i, 'scale', [0, t-.09, t, t+.08, length], [(1, h, 1) for h in (1, 1, .06, 1, 1)])
@@ -370,6 +344,9 @@ class Model:
                    accessors=self.accessors, bufferViews=self.views, buffers=[dict(byteLength=len(self.bin))],
                    animations=self.animations, materials=materials, textures=[dict(source=0)],
                    images=[dict(name='Xiaoheling', mimeType='image/png', bufferView=view)])
+        if self.body_id is not None:
+            doc['skins'] = [self.skin]
+            doc['scenes'][0]['nodes'].append(self.body_id)
         data = json.dumps(doc, separators=(',', ':'), allow_nan=False).encode()
         data += b' ' * (-len(data) % 4)
         self.bin.extend(bytes(-len(self.bin) % 4))
@@ -385,14 +362,12 @@ class Model:
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--painted', type=Path, metavar='OUTPUT.glb',
-                        help='Keep the original Meshy body and export a separate comparison GLB')
+                        help='Export the same painted model in a fixed pose without the body rig')
     args = parser.parse_args()
     if args.painted and args.painted.resolve() in (OUT.resolve(), Path(__file__).with_name('Meshy-6-Lite.glb').resolve()):
         parser.error('The comparison GLB must not overwrite the original model or the garden rig.')
-    if args.painted:
-        TILES['painted'] = (768, 512, 256, 192)
     model = Model()
-    model.geometry(sculpt(original_body=bool(args.painted)))
+    model.geometry(sculpt(fixed_pose=bool(args.painted)))
     model.clip()
     if not args.painted:
         model.clip(wave=True)

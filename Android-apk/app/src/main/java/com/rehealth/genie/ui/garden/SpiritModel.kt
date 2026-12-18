@@ -10,6 +10,7 @@ internal data class SpiritPart(
     val z: Float,
     val vertices: ByteBuffer,
     val indices: ByteBuffer,
+    val influences: ByteBuffer?,
 )
 
 /**
@@ -19,6 +20,7 @@ internal data class SpiritPart(
 internal class SpiritModel(bytes: ByteArray) {
     val parts: Map<String, SpiritPart>
     val atlas: ByteArray
+    val limbPivots: List<FloatArray>
 
     init {
         val file = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -46,12 +48,22 @@ internal class SpiritModel(bytes: ByteArray) {
 
         val nodes = doc.getJSONArray("nodes")
         val meshes = doc.getJSONArray("meshes")
+        val joints = doc.getJSONArray("skins").getJSONObject(0).getJSONArray("joints")
+        val names = listOf("Spine", "Head", "ArmL", "ArmR", "FootL", "FootR")
+        require(joints.length() == names.size)
+        limbPivots = names.mapIndexed { i, name ->
+            val joint = nodes.getJSONObject(joints.getInt(i))
+            require(joint.getString("name") == name)
+            val xyz = joint.getJSONArray("translation")
+            FloatArray(3) { xyz.getDouble(it).toFloat().also { v -> require(v.isFinite()) } }
+        }.drop(2)
+
         parts = buildMap {
             for (i in 0 until nodes.length()) {
                 val node = nodes.getJSONObject(i)
                 if (!node.has("mesh")) continue
                 val name = node.getString("name")
-                val pos = node.getJSONArray("translation")
+                val pos = node.optJSONArray("translation")
                 val primitive = meshes.getJSONObject(node.getInt("mesh"))
                     .getJSONArray("primitives").getJSONObject(0)
                 val attributes = primitive.getJSONObject("attributes")
@@ -60,14 +72,29 @@ internal class SpiritModel(bytes: ByteArray) {
                 val vertexView = position.getInt("bufferView")
                 val count = position.getInt("count")
                 require(views.getJSONObject(vertexView).getInt("byteStride") == 32 && count in 1..65535)
-                fun checkLayout(field: JSONObject, type: String, offset: Int) {
-                    require(field.getInt("bufferView") == vertexView && field.getInt("count") == count)
-                    require(field.getInt("componentType") == 5126 && field.getString("type") == type)
+                fun checkLayout(
+                    field: JSONObject, type: String, offset: Int, view: Int = vertexView, component: Int = 5126,
+                ) {
+                    require(field.getInt("bufferView") == view && field.getInt("count") == count)
+                    require(field.getInt("componentType") == component && field.getString("type") == type)
                     require(field.optInt("byteOffset", 0) == offset)
                 }
                 checkLayout(position, "VEC3", 0)
                 checkLayout(attribute("NORMAL"), "VEC3", 12)
                 checkLayout(attribute("TEXCOORD_0"), "VEC2", 24)
+                val influences = if (name == "Body") {
+                    require(node.getInt("skin") == 0 && pos == null)
+                    val jointIds = attribute("JOINTS_0")
+                    val weights = attribute("WEIGHTS_0")
+                    val view = jointIds.getInt("bufferView")
+                    checkLayout(jointIds, "VEC4", 0, view, 5121)
+                    checkLayout(weights, "VEC4", 4, view, 5121)
+                    require(views.getJSONObject(view).getInt("byteStride") == 8 && weights.getBoolean("normalized"))
+                    block(view).also { require(it.remaining() == count * 8) }
+                } else {
+                    require(pos != null && !node.has("skin"))
+                    null
+                }
                 val indices = accessors.getJSONObject(primitive.getInt("indices"))
                 require(indices.getInt("componentType") == 5123 && indices.optInt("byteOffset", 0) == 0)
                 val vertices = block(vertexView)
@@ -75,12 +102,14 @@ internal class SpiritModel(bytes: ByteArray) {
                 require(vertices.remaining() == count * 32 && triangles.remaining() % 6 == 0)
                 require(triangles.remaining() / 2 == indices.getInt("count"))
                 put(name, SpiritPart(
-                    pos.getDouble(0).toFloat(), pos.getDouble(1).toFloat(), pos.getDouble(2).toFloat(),
-                    vertices, triangles,
+                    pos?.getDouble(0)?.toFloat() ?: 0f,
+                    pos?.getDouble(1)?.toFloat() ?: 0f,
+                    pos?.getDouble(2)?.toFloat() ?: 0f,
+                    vertices, triangles, influences,
                 ))
             }
         }
-        require(parts.keys == setOf("Body", "Head", "Leaves", "ArmL", "ArmR", "FootL", "FootR", "EyeL", "EyeR"))
+        require(parts.keys == setOf("Body", "Head", "Leaves", "EyeL", "EyeR"))
         val png = block(doc.getJSONArray("images").getJSONObject(0).getInt("bufferView"))
         atlas = ByteArray(png.remaining()).also { png.get(it) }
     }
