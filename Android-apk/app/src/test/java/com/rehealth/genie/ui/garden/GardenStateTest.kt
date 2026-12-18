@@ -15,6 +15,19 @@ class GardenStateTest {
     private val today = LocalDate.of(2026, 12, 17)
 
     @Test
+    fun firstVisitAndUnknownSceneUseTheMintBackdrop() {
+        assertEquals(GardenScene.MINT, GardenScene.fromSaved(null))
+        assertEquals(GardenScene.MINT, GardenScene.fromSaved("unknown"))
+    }
+
+    @Test
+    fun worldPickerRestoresEachSceneIncludingAnExplicitReturnToMint() {
+        val scenes = listOf(GardenScene.MINT, GardenScene.DAY, GardenScene.NIGHT)
+        assertEquals(scenes, GardenScene.entries.toList())
+        for (scene in scenes) assertEquals(scene, GardenScene.fromSaved(scene.name))
+    }
+
+    @Test
     fun noSamplesOrActionsShowsWaitingInsteadOfAnInventedScore() {
         val briefing = buildHomeDailyBriefing(RingUiState(), today, emptySet())
         val garden = gardenState(briefing, emptySet())

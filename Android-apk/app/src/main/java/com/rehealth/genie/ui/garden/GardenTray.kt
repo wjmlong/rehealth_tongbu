@@ -1,8 +1,6 @@
 package com.rehealth.genie.ui.garden
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +17,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,18 +29,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.rehealth.genie.R
 import com.rehealth.genie.ring.RingMetricType
 import com.rehealth.genie.ring.RingUiState
 import com.rehealth.genie.ui.HomeDailyBriefing
 import com.rehealth.genie.ui.homeTodayVitalsPresentation
 import com.rehealth.genie.ui.theme.Ink
-import com.rehealth.genie.ui.theme.Mint
 import com.rehealth.genie.ui.theme.Muted
 import com.rehealth.genie.ui.toMetricType
 
@@ -60,7 +53,7 @@ internal fun GardenTray(
     onDevice: () -> Unit,
     onMetric: (RingMetricType) -> Unit,
     onSync: () -> Unit,
-    onNight: (Boolean) -> Unit,
+    onScene: (GardenScene) -> Unit,
     onHat: (Headwear) -> Unit,
     onGlasses: (Eyewear) -> Unit,
     onAccessory: (Accessory) -> Unit,
@@ -86,26 +79,7 @@ internal fun GardenTray(
                     Text("左右拖动小禾灵，看看背面吧", color = Muted, fontSize = 12.sp,
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp))
                 }
-                GardenPanel.WORLD -> {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        listOf(false, true).forEach { dark ->
-                            val current = dark == pose.night
-                            val tileShape = RoundedCornerShape(20.dp)
-                            Column(Modifier.weight(1f).clip(tileShape)
-                                .background(if (current) Color(0xFFD8F6E4) else Color(0xFFF0F1EB))
-                                .border(if (current) 2.dp else 0.dp, if (current) Mint else Color.Transparent, tileShape)
-                                .clickable { onNight(dark) }) {
-                                Image(painterResource(if (dark) R.drawable.garden_night else R.drawable.garden_day),
-                                    null, Modifier.fillMaxWidth().height(117.dp), contentScale = ContentScale.Crop,
-                                    alignment = androidx.compose.ui.BiasAlignment(0f, -.5f))
-                                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(if (dark) "花灯月夜" else "晴光小院", fontSize = 14.sp, color = jade, fontWeight = FontWeight.Bold)
-                                    if (current) Icon(Icons.Outlined.Check,"当前场景", tint = jade, modifier = Modifier.padding(start = 4.dp).size(16.dp))
-                                }
-                            }
-                        }
-                    }
-                }
+                GardenPanel.WORLD -> WorldOptions(pose.scene, onScene)
                 GardenPanel.GOALS -> {
                     Text("每项每天领一次，轻点可撤销手动打卡。", fontSize = 12.sp, color = Muted)
                     state.goals.forEach { goal ->

@@ -7,6 +7,14 @@ import com.rehealth.genie.ui.HomeDailyBriefing
 internal const val WATER = "garden_water"
 internal const val STRETCH = "garden_stretch"
 
+internal enum class GardenScene(val label: String) {
+    MINT("默认背景"), DAY("晴光小院"), NIGHT("花灯月夜");
+
+    companion object {
+        fun fromSaved(name: String?): GardenScene = entries.firstOrNull { it.name == name } ?: MINT
+    }
+}
+
 internal enum class SpiritMood { WAITING, CALM, BRIGHT, REST }
 
 internal data class GardenState(

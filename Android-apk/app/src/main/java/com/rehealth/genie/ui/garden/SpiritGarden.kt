@@ -2,6 +2,7 @@ package com.rehealth.genie.ui.garden
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -49,11 +50,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -96,7 +95,11 @@ internal fun SpiritGarden(
     onBriefing: () -> Unit,
 ) {
     val prefs = LocalContext.current.getSharedPreferences("spirit_garden", Context.MODE_PRIVATE)
-    var night by remember(owner) { mutableStateOf(prefs.getBoolean("$owner.night", false)) }
+    // The previous day/night toggle had no default scene. Start on mint
+    // until this owner makes a choice in the three-scene picker.
+    val sceneKey = "$owner.scene"
+    var scene by remember(owner) { mutableStateOf(GardenScene.fromSaved(prefs.getString(sceneKey, null))) }
+    val night = scene == GardenScene.NIGHT
     var hat by remember(owner) { mutableStateOf(Headwear.entries.firstOrNull { it.name == prefs.getString("$owner.hat", "") } ?: Headwear.NONE) }
     var glasses by remember(owner) { mutableStateOf(Eyewear.entries.firstOrNull { it.name == prefs.getString("$owner.eyes", "") } ?: Eyewear.NONE) }
     var accessory by remember(owner) { mutableStateOf(Accessory.entries.firstOrNull { it.name == prefs.getString("$owner.bag", "") } ?: Accessory.NONE) }
@@ -135,7 +138,7 @@ internal fun SpiritGarden(
         }
     }
     BackHandler(enabled = panel != null) { panel = null }
-    val pose = GardenPose(night, hat, glasses, accessory, state.mood, state.earned,
+    val pose = GardenPose(scene, hat, glasses, accessory, state.mood, state.earned,
         panel != null, action, drinking, turn, dragging)
     BoxWithConstraints(modifier) {
         val height = maxHeight
@@ -143,16 +146,9 @@ internal fun SpiritGarden(
         val ground = height * if (panel == null) .623f else .498f
         val small = width < 350.dp || height < 630.dp
         val bar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        Image(
-            painterResource(if (night) R.drawable.garden_night else R.drawable.garden_day),
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color(0xEDFFFDEB), .087f to Color.Transparent, .68f to Color.Transparent,
-            1f to (if (night) Color(0x88484B76) else Color(0xB3FFFEF7)),
-        )))
+        Crossfade(targetState = scene, modifier = Modifier.fillMaxSize(), label = "garden scene") {
+            GardenBackground(it, Modifier.fillMaxSize())
+        }
         GardenSurface(pose, Modifier.fillMaxSize()) {
             Image(painterResource(R.drawable.xiaohelin), null, Modifier.align(Alignment.TopCenter)
                 .offset(y = ground - height * .36f).size(height * .36f))
@@ -264,7 +260,11 @@ internal fun SpiritGarden(
                 .clip(RoundedCornerShape(14.dp)).clickable { panel = GardenPanel.GOALS }.padding(vertical = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("今日元气  ${state.earned}/${state.goals.size}", fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                    color = if (night) Color.White else Color(0xFF534226))
+                    color = when (scene) {
+                        GardenScene.MINT -> jade
+                        GardenScene.DAY -> Color(0xFF534226)
+                        GardenScene.NIGHT -> Color.White
+                    })
                 Row(Modifier.padding(top = 7.dp).fillMaxWidth(.83f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     repeat(state.goals.size) { index ->
                         Box(Modifier.weight(1f).height(6.dp).clip(CircleShape)
@@ -281,7 +281,13 @@ internal fun SpiritGarden(
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height * .464f),
                 onClose = { panel = null }, onToggle = ::checkIn,
                 onDevice = onDevice, onMetric = onMetric, onSync = onSync,
-                onNight = { night = it; prefs.edit().putBoolean("$owner.night", it).apply(); react() },
+                onScene = { selected ->
+                    if (scene != selected) {
+                        scene = selected
+                        prefs.edit().putString(sceneKey, selected.name).apply()
+                        react()
+                    }
+                },
                 onHat = { hat = it; prefs.edit().putString("$owner.hat", it.name).apply(); react() },
                 onGlasses = { glasses = it; prefs.edit().putString("$owner.eyes", it.name).apply(); react() },
                 onAccessory = { accessory = it; prefs.edit().putString("$owner.bag", it.name).apply(); react() },

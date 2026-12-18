@@ -24,7 +24,7 @@ internal enum class Eyewear(val label: String) { NONE("自然"), ROUND("圆框")
 internal enum class Accessory(val label: String) { NONE("轻装"), SCARF("围巾"), SATCHEL("挎包") }
 
 internal data class GardenPose(
-    val night: Boolean,
+    val scene: GardenScene,
     val hat: Headwear,
     val glasses: Eyewear,
     val accessory: Accessory,

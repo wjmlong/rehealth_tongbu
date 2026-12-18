@@ -41,7 +41,7 @@ internal class SpiritRenderer(resources: Resources) {
         if (animate) time += dt
         val easing = if (animate) 1f - exp(-dt * 11f) else 1f
         panel += ((if (pose.panel) 1f else 0f) - panel) * easing
-        night += ((if (pose.night) 1f else 0f) - night) * easing
+        night += ((if (pose.scene == GardenScene.NIGHT) 1f else 0f) - night) * easing
         if (pose.action != lastAction) {
             lastAction = pose.action
             reaction = 0f
@@ -64,24 +64,13 @@ internal class SpiritRenderer(resources: Resources) {
         val openness = (abs(blink).coerceAtMost(1f) * if (quiet) .76f else 1f).coerceAtLeast(.05f)
         val smiling = reaction in .05f.. .68f
         val tint = if (quiet) 0xDDEFFF else 0xFFFFFF
-        // Slow drifting pollen, with two little glints framing the head.
-        for (i in 0..11) {
-            val phase = i * 3.67f + time * .88f
-            val radius = (.015f + .009f * cos(phase)) * if (i < 2) 1.23f else .76f
-            val x = signs[i % 2] * (.89f + .15f * sin(phase * .54f) + if (i > 1) .34f else 0f)
-            val y = if (i < 2) 1.78f - .57f * i + .056f * sin(phase) else .44f + (i * .477f % 2.24f) + .136f * sin(phase)
-            val color = if (i % 2 == 0) 0xFFCF55 else 0xFFFFDA
-            draw(world, x, y, -.83f, radius, radius, radius, color, finish = LIGHT)
-            if (i < 2) {
-                draw(world, x, y, -.82f, radius * 2.3f, radius * .43f, radius, color, finish = LIGHT)
-                draw(world, x, y, -.82f, radius * .43f, radius * 3f, radius, color, finish = LIGHT)
-            }
-        }
+        val mint = pose.scene == GardenScene.MINT
+        if (!mint) drawPollen()
         val shadowWidth = .86f - lift * .55f
-        draw(world, .03f, 0f, -.7f, shadowWidth, .136f, .01f, 0x66381B,
-            finish = SHADOW, strength = .35f - lift * .59f)
-        draw(world, .03f, 0f, -.68f, .48f, .074f, .01f, 0x77381C,
-            finish = SHADOW, strength = .23f - lift * .38f)
+        draw(world, .03f, 0f, -.7f, shadowWidth, .136f, .01f, if (mint) 0x419A82 else 0x66381B,
+            finish = SHADOW, strength = (if (mint) .19f else .35f) - lift * .59f)
+        draw(world, .03f, 0f, -.68f, .48f, .074f, .01f, if (mint) 0x35816E else 0x77381C,
+            finish = SHADOW, strength = (if (mint) .14f else .23f) - lift * .38f)
 
         Matrix.setIdentityM(root, 0)
         Matrix.translateM(root, 0, 0f, .22f + lift, 0f)
@@ -113,7 +102,7 @@ internal class SpiritRenderer(resources: Resources) {
             draw(face, .04f, .951f, 0f, .31f, .285f, .195f, 0xFFCC56, hoop, pitch = 77f)
         }
         if (panel < .99f) {
-            props(side, pose.petals, -panel * 1.4f)
+            props(side, pose.petals, -panel * 1.4f, mint)
         }
         if (reaction < .78f) {
             val fraction = reaction / .78f
@@ -128,6 +117,22 @@ internal class SpiritRenderer(resources: Resources) {
                 val k = (fraction * 2f).coerceAtMost(1f)
                 if (k < 1f) draw(world, (1f - k) * side, k + sin(k * PI.toFloat()) * .51f, .86f,
                     .081f, .099f, .078f, 0x64DFFE, sprout)
+            }
+        }
+    }
+
+    private fun drawPollen() = with(gl) {
+        // Slow drifting pollen, with two little glints framing the head.
+        for (i in 0..11) {
+            val phase = i * 3.67f + time * .88f
+            val radius = (.015f + .009f * cos(phase)) * if (i < 2) 1.23f else .76f
+            val x = signs[i % 2] * (.89f + .15f * sin(phase * .54f) + if (i > 1) .34f else 0f)
+            val y = if (i < 2) 1.78f - .57f * i + .056f * sin(phase) else .44f + (i * .477f % 2.24f) + .136f * sin(phase)
+            val color = if (i % 2 == 0) 0xFFCF55 else 0xFFFFDA
+            draw(world, x, y, -.83f, radius, radius, radius, color, finish = LIGHT)
+            if (i < 2) {
+                draw(world, x, y, -.82f, radius * 2.3f, radius * .43f, radius, color, finish = LIGHT)
+                draw(world, x, y, -.82f, radius * .43f, radius * 3f, radius, color, finish = LIGHT)
             }
         }
     }
@@ -220,8 +225,9 @@ internal class SpiritRenderer(resources: Resources) {
         draw(parent, x, y, z + r * .21f, r * .435f, r * .435f, r * .34f, 0xFFBD34)
     }
 
-    private fun props(side: Float, petals: Int, y: Float) = with(gl) {
-        for (s in signs) draw(world, s * side, y - .064f, -.4f, .49f, .102f, .01f, 0x573728, finish = SHADOW, strength = .38f)
+    private fun props(side: Float, petals: Int, y: Float, mint: Boolean) = with(gl) {
+        for (s in signs) draw(world, s * side, y - .064f, -.4f, .49f, .102f, .01f,
+            if (mint) 0x35816E else 0x573728, finish = SHADOW, strength = if (mint) .22f else .38f)
         draw(world, -side, y + .05f, 0f, .192f, .15f, .19f, 0xE99254, body, roll = 180f)
         draw(world, -side, y + .126f, 0f, .2f, .197f, .41f, 0xFFC079, hoop, pitch = 73f)
         draw(world, -side, y + .128f, 0f, .195f, .043f, .065f, 0x965C37)
