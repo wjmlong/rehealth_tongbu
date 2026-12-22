@@ -256,6 +256,14 @@ Profile -> Device binding. The Debug mock provider seeds 118 days (90 visible
 days plus 28 warm-up days) of clearly marked synthetic records to Room
 before invoking real device binding, durable telemetry upload, local/remote RHI,
 90 daily local RDI-16 evaluations, and PIAS. The Release source-set factory is a no-op.
+An owner-bound full-chain Debug replay reuses its provisioned timeline across restarts.
+The wearable inputs for CVD requests are restricted to the bound device and
+`synthetic_qa` rows of the signed-in owner. The UI requests server inference with
+the full-chain QA request prefix and disables the local factor fallback.
+Only this replay path sends up to 90 historical points to the individual PIAS endpoint
+in place of the normal server-history lookup request. Server history policy still applies.
+Non-mock inference on a simulated timeline remains demonstration data.
+
 Room v17 adds `pias_attribution_cache`, keyed by authenticated user, for the latest
 PIAS display payload, model version, update time, and explicit `is_mock` provenance.
 The seeded Debug preview is persisted before display. Ordinary Debug and Release

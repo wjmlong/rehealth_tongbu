@@ -1,5 +1,6 @@
 package com.rehealth.genie.ring.provider
 
+import com.rehealth.genie.ring.simulationDevice
 import kotlinx.coroutines.flow.StateFlow
 
 class ActiveWearableManager(
@@ -17,6 +18,9 @@ class ActiveWearableManager(
     /** True when the stored binding address belongs to the currently signed-in user. */
     val boundToCurrentUser: Boolean
         get() = store.boundToCurrentUser()
+
+    internal val replayingHistory: Boolean
+        get() = store.simulationDevice() != null
 
     suspend fun switchProduct(productCode: String) {
         val profile = availableProducts.firstOrNull { it.productCode == productCode }

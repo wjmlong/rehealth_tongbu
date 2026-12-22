@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rehealth.genie.BuildConfig
 import com.rehealth.genie.ReHealthApplication
+import com.rehealth.genie.ring.simulationDevice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +47,11 @@ internal class AttributionHistoryViewModel(application: Application) : AndroidVi
             val data = async(Dispatchers.IO) {
                 runCatching {
                     val history = app.riskHistoryRepository.attributionHistory(limit = 90)
+                    if (app.sessionStore.userId != owner) return@runCatching AttributionRemoteData(emptyList(), null)
                     val pias = when {
                         !app.sessionStore.isLoggedIn -> null
+                        app.activeWearableStore.simulationDevice() != null ->
+                            app.remotePhmService.attributeIndividual(history)
                         BuildConfig.DEBUG && BuildConfig.SEED_FAKE_HEALTH_DATA ->
                             runtimeAttributionPiasResult(app.piasAttributionCacheRepository, history.size)
                         else -> app.remotePhmService.attributeIndividual(emptyList())

@@ -37,6 +37,9 @@ Scope: Android MVP, backend services, model-service, contract gates, and release
 - Record ordinary bottom-tab navigation in both directions, cold start, cached return, slow response, failed request and retry. Compare title bounds frame by frame.
 - Verify the visible blood oxygen card against original Room samples on Today and 7/30/90-day windows. Check source, owner, local day and exact recent mirrors independently.
 - Test the 118-day simulator only in an isolated Debug package/account. Restart the process and verify the existing 7/30/90-day selectors read the stored history.
+- For an owner-bound full-chain replay, compare row counts before and after cold start and sync. Verify no extra mock history, upload, or cloud mirrors. Switch users and verify the replay and meals are isolated.
+- Check simulation labels on Home, Data, Insights, meals and sample ECG. Check the six-digit step total, inset-safe scrolling, ECG hardware back and toolbar back. Verify each trend window independently.
+- Verify CVD and PIAS provenance separately from RHI/RDI charts. Test delayed plan generation and a failed evaluation without local fallback.
 
 ## Test Environment
 

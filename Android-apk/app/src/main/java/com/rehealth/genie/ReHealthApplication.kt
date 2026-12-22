@@ -24,6 +24,7 @@ import com.rehealth.genie.phm.PiasAttributionCacheRepository
 import com.rehealth.genie.rhi.RhiManualHealthInputRepository
 import com.rehealth.genie.ring.RingBackgroundCollectionSettings
 import com.rehealth.genie.ring.RingRepository
+import com.rehealth.genie.ring.simulationDevice
 import com.rehealth.genie.ring.createRuntimeRingProviderFactories
 import com.rehealth.genie.ring.mrd.MrdProtocolAdapter
 import com.rehealth.genie.ring.provider.ActiveRingRepository
@@ -113,6 +114,7 @@ class ReHealthApplication : Application() {
     val dietRecordRepository by lazy {
         DietRecordRepository(
             dao = database.dietRecordDao(),
+            replayEnabled = { activeWearableStore.simulationDevice() != null },
             syncRepository = syncRepository,
             userIdProvider = { sessionStore.userId },
             wearableBindingProvider = { activeWearableStore.activeBinding.value },

@@ -43,6 +43,9 @@ Foreground guest measurements, ECG, sleep and activity use local Room rows for t
 - Raw signal bytes and entity `rawPayload` fields are excluded.
 - Device addresses are SHA-256 hashed before cloud binding/upload.
 - Synthetic QA provenance is labelled `synthetic_qa`.
+- After full-chain provisioning, the same owner's Debug simulator reconnects to
+  the stored device without seeding another history, scheduling another upload
+  or restoring cloud mirrors. Real-device sync and login restore are unchanged.
 - Room v11 adds user-scoped `diet_records`. Manual meal entry persists locally
   before creating a stable `telemetry-v2 dietRecords` queue item. When no real
   wearable identity is bound, the row remains local and is queued after binding;

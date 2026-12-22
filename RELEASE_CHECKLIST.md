@@ -5,6 +5,7 @@
 
 ## Android 启动
 
+- [ ] 检查 [Debug 演练回放隔离](QA_TEST_PLAN.md#oneplus-tab-and-history-regression)。Release 和切换后的其他账号不能激活原账号的回放。核对 ECG 返回、状态栏留白、累计步数和个性化计划超时处理。
 - [ ] 按 [启动视觉测试](QA_TEST_PLAN.md#android-启动视觉) 核对冷启动、图标边缘、点按跳过和首登隐私流程。
 - [ ] 按 [小禾灵庭院测试](QA_TEST_PLAN.md#android-小禾灵庭院) 核对内置 GLB 模型加载、侧脸与后脑曲面、颈肩动作和贴图、[Meshy 署名](Android-apk/tools/spirit/README.md#来源与署名)、首页「健康概览」滚动定位、精灵旋转、换装、升级后的默认背景、「世界」三场景切换与保存、微行动进度、手表同步、聊天入口与切换账号后的隔离。
 

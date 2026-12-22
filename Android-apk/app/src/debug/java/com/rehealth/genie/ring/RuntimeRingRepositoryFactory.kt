@@ -28,7 +28,9 @@ internal fun createRuntimeRingProviderFactories(
     apiClient: AuthenticatedApiClient,
     userIdProvider: () -> String?,
 ): Map<WearableVendor, () -> RingRepository> = mapOf(
-    WearableVendor.MOCK to { MockRingRepository(dao, userIdProvider) },
+    WearableVendor.MOCK to {
+        MockRingRepository(dao, userIdProvider, activeWearableStore::simulationDevice)
+    },
     WearableVendor.MRD to {
         MrdBleRingRepository(context, dao, protocolAdapter, activeWearableStore, userIdProvider)
     },

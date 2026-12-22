@@ -80,6 +80,7 @@ import com.rehealth.genie.rdi.RdiPeriodImpactFactor
 import com.rehealth.genie.rdi.RdiScenarioIntervention
 import com.rehealth.genie.rhi.RhiDailyScore
 import com.rehealth.genie.ring.RingUiState
+import com.rehealth.genie.ring.simulationDevice
 import com.rehealth.genie.ui.theme.AttributionDimensions as Dimensions
 import com.rehealth.genie.ui.theme.AttributionMotion as Motion
 import com.rehealth.genie.ui.theme.AttributionOpacity as Opacity
@@ -296,6 +297,7 @@ fun AttributionScreen(
         state = uiState,
         evaluation = evaluation,
         isGuest = isGuest,
+        simulated = application.activeWearableStore.simulationDevice() != null,
         rhiImprovement = rhiImprovement,
         rhiError = rhiRefreshError,
         dietEntryState = dietEntryState,
@@ -332,6 +334,7 @@ internal fun AttributionContent(
     state: AttributionUiState,
     evaluation: AttributionRiskEvaluation?,
     isGuest: Boolean = evaluation?.isGuest == true,
+    simulated: Boolean = false,
     rhiImprovement: AttributionRhiImprovementUi,
     rhiError: String?,
     dietEntryState: DietEntryUiState,
@@ -375,7 +378,8 @@ internal fun AttributionContent(
                 Column(Modifier.weight(1f)) {
                     Text("健康洞察", color = Palette.TextPrimary, style = Type.PageTitle)
                     Text(
-                        "个人健康趋势与影响因素分析 · 近 ${state.period.selectorLabel}",
+                        if (simulated) "模拟数据 · 近 ${state.period.selectorLabel} · 仅供演示"
+                        else "个人健康趋势与影响因素分析 · 近 ${state.period.selectorLabel}",
                         color = Palette.TextSecondary,
                         style = Type.PageSubtitle,
                         modifier = Modifier.padding(top = Dimensions.PageSubtitleTop),

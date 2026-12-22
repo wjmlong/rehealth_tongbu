@@ -80,6 +80,7 @@ internal val milk = Color(0xF8FFFEF8)
 @Composable
 internal fun SpiritGarden(
     owner: String,
+    simulated: Boolean,
     greeting: String,
     ring: RingUiState,
     briefing: HomeDailyBriefing,
@@ -195,7 +196,7 @@ internal fun SpiritGarden(
             }
             Spacer(Modifier.weight(1f))
             val watch = watchStatusPillPresentation(ring)
-            val deviceText = when (watch.tone) {
+            val deviceText = if (simulated) "模拟数据" else when (watch.tone) {
                 WatchPillTone.CONNECTED -> watch.batteryLevel?.let { if (watch.isCharging) "充电 $it%" else "电量 $it%" } ?: "已连接"
                 WatchPillTone.SYNCING -> "同步 ${ring.syncProgress.coerceIn(0,100)}%"
                 WatchPillTone.PENDING -> "连接中"
@@ -204,7 +205,7 @@ internal fun SpiritGarden(
             }
             Row(Modifier.glass().clickable(onClick = onDevice).height(39.dp).padding(horizontal = 11.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Watch, watch.text, tint = jade, modifier = Modifier.size(17.dp))
+                Icon(Icons.Outlined.Watch, if (simulated) null else watch.text, tint = jade, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(deviceText, fontSize = 12.sp, color = jade, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }

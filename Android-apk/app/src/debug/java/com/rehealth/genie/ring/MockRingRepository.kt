@@ -31,6 +31,7 @@ import kotlinx.coroutines.sync.withLock
 class MockRingRepository(
     private val dao: RingDataDao,
     private val userIdProvider: () -> String? = { "local-device" },
+    private val simulationDevice: () -> RingDevice? = { null },
 ) : RingRepository, SimulatedRingProfileSink {
     private val mutableConnectionState = MutableStateFlow(RingConnectionState.DISCONNECTED)
     private val mutableConnectedDevice = MutableStateFlow<RingDevice?>(null)
@@ -66,7 +67,7 @@ class MockRingRepository(
         delay(450)
         mutableConnectedDevice.value = device
         mutableConnectionState.value = RingConnectionState.CONNECTED
-        seedBaselineIfNeeded()
+        if (simulationDevice() == null) seedBaselineIfNeeded()
     }
 
     override suspend fun disconnect() {
@@ -76,7 +77,7 @@ class MockRingRepository(
 
     override suspend fun autoConnect(): Boolean {
         if (mutableConnectionState.value == RingConnectionState.CONNECTED) return true
-        connect(RingDevice("MOCK:RING:01", "睿禾智能戒指 Mock", -42))
+        connect(simulationDevice() ?: RingDevice("MOCK:RING:01", "睿禾智能戒指 Mock", -42))
         return mutableConnectionState.value == RingConnectionState.CONNECTED
     }
 
@@ -86,6 +87,11 @@ class MockRingRepository(
     }
 
     override suspend fun syncAll(): RingSyncResult {
+        // The full-chain runner already wrote its own longitudinal data. Do not mix in
+        // the generic 118-day history, current batch or a new upload on every cold start.
+        if (simulationDevice() != null) {
+            return RingSyncResult(emptySet(), 0, System.currentTimeMillis(), requiresUpload = false)
+        }
         mutableConnectionState.value = RingConnectionState.SYNCING
         delay(900)
         seedBaselineIfNeeded()

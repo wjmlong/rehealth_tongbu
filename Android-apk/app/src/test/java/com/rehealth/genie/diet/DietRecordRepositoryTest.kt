@@ -14,6 +14,7 @@ import com.rehealth.genie.ring.provider.ActiveWearableBinding
 import com.rehealth.genie.ring.provider.WearableVendor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
@@ -26,6 +27,20 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class DietRecordRepositoryTest {
+    @Test
+    fun replayMealsAreOnlyInTheEnabledOwnersDiary() = runTest {
+        val meals = FakeDietRecordDao()
+        val queue = FakeUploadQueueDao()
+        val normal = repository(meals, queue, binding = { null })
+        val meal = normal.save(validDraft()).record
+        meals.insert(meal.copy(id = "demo", source = "synthetic_qa"))
+        val preview = repository(meals, queue, binding = { null }, replay = true)
+        val other = repository(meals, queue, binding = { null }, userId = "user-2", replay = true)
+        assertEquals(listOf(meal.id), normal.observeToday().first().map { it.record.id })
+        assertEquals(setOf(meal.id, "demo"), preview.observeToday().first().map { it.record.id }.toSet())
+        assertTrue(other.observeToday().first().isEmpty())
+    }
+
     @Test
     fun savePersistsLocallyBeforeDeviceBindingIsAvailable() = runTest {
         val dietDao = FakeDietRecordDao()
@@ -147,11 +162,13 @@ class DietRecordRepositoryTest {
         queueDao: FakeUploadQueueDao,
         binding: () -> ActiveWearableBinding?,
         userId: String = "user-1",
+        replay: Boolean = false,
     ): DietRecordRepository = DietRecordRepository(
         dao = dietDao,
         syncRepository = SyncRepository(queueDao, FakeMeasurementUploadClient()),
         userIdProvider = { userId },
         wearableBindingProvider = binding,
+        replayEnabled = { replay },
         triggerSync = {},
         nowProvider = { NOW },
     )

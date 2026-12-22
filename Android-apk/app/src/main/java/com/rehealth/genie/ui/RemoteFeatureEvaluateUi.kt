@@ -26,6 +26,7 @@ import com.rehealth.genie.features.CvdFeatureVector
 import com.rehealth.genie.rhi.toClinicalBloodPressureValues
 import com.rehealth.genie.rhi.toClinicalLabValues
 import com.rehealth.genie.ring.isDisplayableSource
+import com.rehealth.genie.ring.simulationDevice
 import com.rehealth.genie.data.sync.withoutRestoreMirrors
 import com.rehealth.genie.ring.RingUiState
 import com.rehealth.genie.ring.provider.WearableVendor
@@ -176,6 +177,10 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
     }
     val isDebugMockWearable =
         application.activeWearableStore.activeBinding.value.vendor == WearableVendor.MOCK
+    val replay = application.activeWearableStore.simulationDevice()
+    fun matchesSource(source: String, deviceId: String?): Boolean =
+        if (replay == null) isDisplayableSource(source, allowPreview = false)
+        else source == "synthetic_qa" && deviceId == replay.address
     val remoteProfile = AttributionDataProvenance.trustedProfile(state.patientMvp)
     val debugMockProfile = DebugMockFactor16Replay.completeBaselineProfile(
         profile = application.activeWearableStore.readUserProfile(application.sessionStore.userId),
@@ -186,9 +191,9 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
             profile = AttributionDataProvenance.trustedProfile(state.patientMvp),
             labs = manualInput?.toClinicalLabValues(),
             clinicalBloodPressure = manualInput?.toClinicalBloodPressureValues(),
-            ringMeasurements = measurements.filter { isDisplayableSource(it.source, allowPreview = false) }.withoutRestoreMirrors(),
-            ringActivities = activities.filter { isDisplayableSource(it.source, allowPreview = false) },
-            ringSleepSessions = state.sleep?.takeIf { isDisplayableSource(it.source, allowPreview = false) }?.let { listOf(it) }.orEmpty(),
+            ringMeasurements = measurements.filter { matchesSource(it.source, it.deviceId) }.withoutRestoreMirrors(),
+            ringActivities = activities.filter { matchesSource(it.source, it.deviceId) },
+            ringSleepSessions = state.sleep?.takeIf { matchesSource(it.source, it.deviceId) }?.let { listOf(it) }.orEmpty(),
         ).let { base ->
             if (base.profile == null && debugMockProfile != null) {
                 base.copy(profile = debugMockProfile)
@@ -216,12 +221,15 @@ internal suspend fun refreshRemoteFeatureEvaluateStatus(
         return
     }
 
-    val outcome = application.remotePhmService.evaluateFeatures(vector)
+    if (ownerUserId != application.sessionStore.userId) return
+    // The server excludes this existing full-chain request namespace from clinical history.
+    val replayId = replay?.let { "qa-50m-${java.util.UUID.randomUUID()}" }
+    val outcome = application.remotePhmService.evaluateFeatures(vector, replayId)
     if (ownerUserId != application.sessionStore.userId) return
     val result = outcome.result
     val debugReplayCandidate = DebugMockFactor16Replay.evaluate(
         vector = vector,
-        enabled = isDebugMockWearable,
+        enabled = isDebugMockWearable && replay == null,
         nowMillis = now,
     )
     if (result != null) {

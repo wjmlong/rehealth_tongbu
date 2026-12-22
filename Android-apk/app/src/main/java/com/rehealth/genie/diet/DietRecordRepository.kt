@@ -23,6 +23,7 @@ class DietRecordRepository(
     private val wearableBindingProvider: () -> ActiveWearableBinding?,
     private val triggerSync: () -> Unit,
     private val gson: Gson = Gson(),
+    private val replayEnabled: () -> Boolean = { false },
     private val nowProvider: () -> Long = System::currentTimeMillis,
 ) {
     fun observeToday(zoneId: ZoneId = ZoneId.systemDefault()): Flow<List<DietRecordWithUploadState>> {
@@ -30,7 +31,11 @@ class DietRecordRepository(
         val today = Instant.ofEpochMilli(nowProvider()).atZone(zoneId).toLocalDate()
         val from = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
         val to = today.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        return dao.observeBetween(userId, from, to).map { rows -> rows.filter { isDisplayableSource(it.record.source) } }
+        return dao.observeBetween(userId, from, to).map { rows ->
+            if (userIdProvider() != userId) return@map emptyList()
+            val replay = replayEnabled()
+            rows.filter { isDisplayableSource(it.record.source) || (replay && it.record.source == "synthetic_qa") }
+        }
     }
 
     suspend fun save(draft: DietRecordDraft): DietSaveResult {

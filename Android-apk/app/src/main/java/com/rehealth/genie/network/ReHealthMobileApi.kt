@@ -110,8 +110,8 @@ class ReHealthMobileApi(
         .callTimeout(PHOTO_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
-    // Health-agent calls may execute several authorized tool rounds before the model writes
-    // the answer. Keep this timeout separate from the short telemetry/API defaults.
+    // Health chats and personalized plans both wait for model inference. Keep the longer
+    // timeout scoped to those calls, separate from telemetry and other mobile APIs.
     private val healthAgentClient = authenticatedClient.newBuilder()
         .readTimeout(HEALTH_AGENT_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .callTimeout(HEALTH_AGENT_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -190,7 +190,7 @@ suspend fun uploadRhiSnapshot(
     suspend fun generateIntervention(
         request: InterventionGenerateRequestDto,
     ): RemotePhmOutcome<InterventionPlanDto> =
-        unwrap { api.generateIntervention(request) }
+        unwrap { healthAgentApi.generateIntervention(request) }
 
     suspend fun submitInterventionFeedback(
         interventionId: String,

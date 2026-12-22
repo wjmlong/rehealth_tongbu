@@ -491,6 +491,27 @@ class ReHealthMobileApiRouteContractTest {
     }
 
     @Test
+    fun `personalized plan waits for model inference beyond the default API timeout`() = runTest {
+        server.start()
+        server.enqueue(
+            MockResponse()
+                .setBody("""{"success":true,"code":200,"result":{"planId":"plan-slow"}}""")
+                .setBodyDelay(300, TimeUnit.MILLISECONDS),
+        )
+        val api = ReHealthMobileApi(
+            baseUrl = server.url("/jeecg-boot/").toString(),
+            httpClient = OkHttpClient.Builder().readTimeout(100, TimeUnit.MILLISECONDS).build(),
+            apiToken = "synthetic-test-token",
+        )
+
+        val plan = assertIs<RemotePhmOutcome.Success<*>>(
+            api.generateIntervention(InterventionGenerateRequestDto()),
+        ).data as com.rehealth.genie.network.dto.InterventionPlanDto
+        assertEquals("plan-slow", plan.normalizedPlanId)
+        assertRequest("/jeecg-boot/rehealth/mobile/interventions/generate", "POST")
+    }
+
+    @Test
     fun `uses authenticated software loop routes and parses persistence acknowledgements`() = runTest {
         server.start()
         listOf(

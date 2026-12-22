@@ -106,6 +106,7 @@ import com.rehealth.genie.phm.Intervention
 import com.rehealth.genie.ring.RingConnectionState
 import com.rehealth.genie.ring.RingMetricType
 import com.rehealth.genie.ring.RingUiState
+import com.rehealth.genie.ring.simulationDevice
 import com.rehealth.genie.ui.garden.SpiritGarden
 import com.rehealth.genie.ui.garden.gardenState
 import com.rehealth.genie.ui.theme.Canvas
@@ -281,6 +282,7 @@ internal fun HomeScreen(
     val chatOwnerKey = remember(application.sessionStore.userId, application.sessionStore.username) {
         accountOwnerKey(application.sessionStore.userId, application.sessionStore.username)
     }
+    val simulated = application.activeWearableStore.simulationDevice() != null
     var input by remember(chatOwnerKey) { mutableStateOf("") }
     var showActions by remember(chatOwnerKey) { mutableStateOf(false) }
     var guestGuideVisible by remember(chatOwnerKey) { mutableStateOf(false) }
@@ -497,6 +499,7 @@ internal fun HomeScreen(
                     item(key = "hero") {
                         SpiritGarden(
                             owner = chatOwnerKey,
+                            simulated = simulated,
                             greeting = greetingPrefix,
                             ring = ringState,
                             briefing = dailyBriefing,
@@ -517,6 +520,7 @@ internal fun HomeScreen(
                     item(key = "today-vitals") {
                         HomeTodayVitalsCard(
                             state = ringState,
+                            simulated = simulated,
                             onSyncDevice = onSyncDevice,
                             onNavigateToData = onNavigateToData,
                             onOpenMetricDetail = onOpenMetricDetail,
@@ -1060,6 +1064,7 @@ private fun HomeNoticeBanner(
 @Composable
 private fun HomeTodayVitalsCard(
     state: RingUiState,
+    simulated: Boolean,
     onSyncDevice: () -> Unit,
     onNavigateToData: () -> Unit,
     onOpenMetricDetail: (RingMetricType) -> Unit,
@@ -1093,7 +1098,8 @@ private fun HomeTodayVitalsCard(
             Column(Modifier.weight(1f)) {
                 Text("今日健康概览", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = presentation.lastSyncLabel?.let { "最近同步 $it" } ?: "连接手表同步后自动更新",
+                    text = if (simulated) "模拟数据 · 仅供演示"
+                        else presentation.lastSyncLabel?.let { "最近同步 $it" } ?: "连接手表同步后自动更新",
                     color = Muted,
                     fontSize = 10.sp,
                     modifier = Modifier.padding(top = 2.dp),
@@ -1103,7 +1109,7 @@ private fun HomeTodayVitalsCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (presentation.showSyncAction) {
+                if (presentation.showSyncAction && !simulated) {
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)

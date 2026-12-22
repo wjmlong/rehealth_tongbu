@@ -1,5 +1,6 @@
 package com.rehealth.genie.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +75,7 @@ internal fun EcgDetailScreen(
     onBack: () -> Unit,
     onMeasure: (RingMetricType) -> Unit,
 ) {
+    BackHandler(onBack = onBack)
     var selectedId by remember { mutableStateOf<String?>(null) }
     var showMeasurementInstructions by remember {
         mutableStateOf(showMeasurementInstructionsOnOpen)
@@ -118,7 +121,7 @@ internal fun EcgDetailScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(AppCanvas),
+        modifier = Modifier.fillMaxSize().background(AppCanvas).statusBarsPadding(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -153,7 +156,11 @@ internal fun EcgDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Favorite, null, tint = ECG_RED, modifier = Modifier.size(20.dp))
                         Text(
-                            if (isMeasuring) "实时波形" else "历史波形",
+                            when {
+                                isMeasuring -> "实时波形"
+                                selected?.source == "synthetic_qa" -> "模拟波形 · 仅供演示"
+                                else -> "历史波形"
+                            },
                             color = Ink,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,

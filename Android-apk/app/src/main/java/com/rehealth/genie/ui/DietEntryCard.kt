@@ -122,7 +122,8 @@ private fun DietRecordRow(item: DietRecordWithUploadState) {
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
             )
-            Text(uploadLabel(item.uploadStatus), color = Palette.Accent, fontSize = 9.sp)
+            val label = if (record.source == "synthetic_qa") "模拟记录" else uploadLabel(item.uploadStatus)
+            Text(label, color = Palette.Accent, fontSize = 9.sp)
         }
         Text(
             record.description,

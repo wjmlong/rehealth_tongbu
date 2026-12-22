@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -89,6 +90,7 @@ import com.rehealth.genie.ring.RingUiState
 import com.rehealth.genie.ring.RingViewModel
 import com.rehealth.genie.ring.PeriodAggregate
 import com.rehealth.genie.ring.isDisplayableSource
+import com.rehealth.genie.ring.simulationDevice
 import com.rehealth.genie.ring.provider.DEFAULT_MRD_PRODUCT_CODE
 import com.rehealth.genie.ui.components.WatchStatusPill
 import com.rehealth.genie.ui.theme.Canvas
@@ -288,7 +290,8 @@ internal fun DataScreen(
         cloudMode -> "云米云端 · $fallback"
         else -> fallback
     }
-    val allowSyntheticMetrics = BuildConfig.DEBUG && BuildConfig.SEED_FAKE_HEALTH_DATA
+    val simulated = application.activeWearableStore.simulationDevice() != null
+    val allowSyntheticMetrics = (BuildConfig.DEBUG && BuildConfig.SEED_FAKE_HEALTH_DATA) || simulated
     val hrvRecord = windowMeasurements[RingMetricType.HRV]
         ?.takeIf { isDisplayableAdvancedMeasurement(RingMetricType.HRV, it, allowSyntheticMetrics) }
     val stressRecord = windowMeasurements[RingMetricType.STRESS]
@@ -388,7 +391,11 @@ internal fun DataScreen(
     )
     val dailyMetrics = listOf(
         RingMetricUi(RingMetricType.SLEEP, "睡眠", sleepValue, "", periodLabel, Icons.Outlined.Bedtime, Color(0xFF9668EF)),
-        RingMetricUi(RingMetricType.STEPS, "步数", stepsText, "步", periodLabel, Icons.AutoMirrored.Outlined.DirectionsWalk, Color(0xFF20B77A)),
+        RingMetricUi(
+            RingMetricType.STEPS, if (periodDays == 0) "步数" else "累计步数", stepsText, "步",
+            periodLabel, Icons.AutoMirrored.Outlined.DirectionsWalk, Color(0xFF20B77A),
+            showChart = stepsText.length < 5,
+        ),
         RingMetricUi(RingMetricType.ACTIVITY, "运动/活动", activityText, activityUnit, periodLabel, Icons.Outlined.Timeline, Color(0xFFFF8A32)),
     )
 
@@ -411,10 +418,10 @@ internal fun DataScreen(
         ),
     ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().statusBarsPadding(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 16.dp,
-            top = 32.dp,
+            top = 12.dp,
             end = 16.dp,
             bottom = 12.dp,
         ),
@@ -468,7 +475,7 @@ internal fun DataScreen(
                     error = rhiRefreshError,
                     modifier = Modifier.weight(1f),
                 )
-                SmartRingOverviewCard(state, Modifier.weight(1f), onClick = onOpenDeviceBinding)
+                SmartRingOverviewCard(state, Modifier.weight(1f), simulated, onClick = onOpenDeviceBinding)
             }
         }
         item {
@@ -1084,6 +1091,7 @@ internal fun dataHealthIndexPresentation(
 private fun SmartRingOverviewCard(
     state: RingUiState,
     modifier: Modifier,
+    simulated: Boolean,
     onClick: () -> Unit = {},
 ) {
     val cloudMode = state.acquisitionMode == RingAcquisitionMode.CLOUD
@@ -1153,7 +1161,7 @@ private fun SmartRingOverviewCard(
         ) {
             Icon(Icons.Outlined.Timeline, null, tint = Mint, modifier = Modifier.size(17.dp))
             Text(
-                if (state.lastSyncAt == null) "待同步" else "已同步",
+                if (simulated) "模拟数据" else if (state.lastSyncAt == null) "待同步" else "已同步",
                 color = Ink,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1161,7 +1169,7 @@ private fun SmartRingOverviewCard(
             )
             Spacer(Modifier.weight(1f))
             Text(
-                state.lastSyncAt?.let { "上次同步 ${formatSyncTime(it)}" } ?: "上次同步 --:--",
+                if (simulated) "仅供演示" else state.lastSyncAt?.let { "上次同步 ${formatSyncTime(it)}" } ?: "上次同步 --:--",
                 color = Muted,
                 fontSize = 8.sp,
             )
@@ -1327,7 +1335,11 @@ private fun DashboardMetricCard(
                     Text(
                         metric.value,
                         color = Ink,
-                        fontSize = if (metric.type == RingMetricType.BLOOD_PRESSURE) 12.sp else 18.sp,
+                        fontSize = when {
+                            metric.type == RingMetricType.BLOOD_PRESSURE -> 12.sp
+                            metric.type == RingMetricType.STEPS && metric.value.length >= 6 -> 15.sp
+                            else -> 18.sp
+                        },
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
